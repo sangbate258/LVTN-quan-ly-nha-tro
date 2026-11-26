@@ -7,6 +7,12 @@
     "mobile",
     "packages/*"
   ],
+  "scripts": {
+    "build:shared": "npm run build --workspace @lvtn/shared",
+    "typecheck": "npm run build:shared && npm run typecheck --workspace @lvtn/shared && npm run typecheck --workspace backend && npm run typecheck --workspace mobile",
+    "dev:backend": "npm run dev --workspace backend",
+    "dev:mobile": "npm run start --workspace mobile"
+  },
   "overrides": {
     "react": "19.3.0",
     "react-dom": "19.3.0"
