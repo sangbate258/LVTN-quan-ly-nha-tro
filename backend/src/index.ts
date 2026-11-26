@@ -1,19 +1,8 @@
-import { config } from 'dotenv';
-import path from 'node:path';
-import express from 'express';
+import { env } from './lib/env.js';
+import { createApp } from './app.js';
 
-const envPath = path.basename(path.dirname(import.meta.dirname)) === 'dist'
-  ? '../../../.env'
-  : '../../.env';
-config({ path: path.resolve(import.meta.dirname, envPath) });
+const app = createApp();
 
-const app = express();
-const port = Number(process.env.PORT) || 3000;
-
-app.get('/health', (_req, res) => {
-  res.json({ ok: true });
-});
-
-app.listen(port, () => {
-  console.log(`Server listening on port ${port}`);
+app.listen(env.PORT, () => {
+  console.log(`Server listening on port ${env.PORT}`);
 });

@@ -1,0 +1,20 @@
+export enum VaiTro {
+  CHU_TRO = 'CHU_TRO',
+  KHACH_THUE = 'KHACH_THUE',
+}
+
+export enum MucDichOtp {
+  DANG_KY = 'DANG_KY',
+  XAC_MINH = 'XAC_MINH',
+  QUEN_MAT_KHAU = 'QUEN_MAT_KHAU',
+}
+
+export const AUTH_LIMITS = {
+  PASSWORD_MIN_LENGTH: 6,
+  PASSWORD_MAX_LENGTH: 72,
+  HO_TEN_MAX_LENGTH: 100,
+  OTP_LENGTH: 6,
+  OTP_TTL_SECONDS: 300,
+  OTP_RESEND_COOLDOWN_SECONDS: 60,
+  OTP_MAX_ATTEMPTS: 5,
+} as const;

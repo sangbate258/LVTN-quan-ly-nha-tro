@@ -22,6 +22,7 @@ Schema chỉ thể hiện kiểu dữ liệu, khóa và quan hệ; các điều 
 - Bàn giao nhận phòng phải có ngày bàn giao; chỉ được sửa khi hợp đồng chưa thanh lý. Cập nhật hợp đồng đang hiệu lực phải ghi nhật ký trước/sau, chỉ áp dụng số liệu mới cho phiếu lập sau đó; thành viên rời phải ghi `ngayRoi`, ngừng quyền xem và nhận thông báo, không chia hoàn riêng tiền cọc. Nguồn: SPEC 2.3.1.17, dòng 2323–2333; 2.3.1.32, dòng 2703–2719.
 - Quá `ngayKetThuc` không tự chuyển hợp đồng sang đã thanh lý: nếu chưa gia hạn và chưa ghi ngày chấm dứt thì vẫn hiệu lực và tiếp tục lập phiếu. Nguồn: SPEC 2.3.1.32, dòng 2720–2723.
 - Chủ trọ chỉ truy cập dữ liệu thuộc nhà trọ của mình; Khách thuê chỉ truy cập hợp đồng mình là thành viên chưa rời, không xem ngày sinh, số giấy tờ hoặc quê quán thành viên khác; thành viên hợp đồng đã thanh lý vẫn được xem lịch sử nếu chưa rời. Nguồn: SPEC 2.3.1.12, dòng 2199–2202; 2.3.1.22, dòng 2460–2477; 2.3.1.32, dòng 2715–2718.
+- Tài khoản từng có bản ghi trong `THANHVIENHOPDONG` (kể cả khi tất cả đều đã có `ngayRoi`) vẫn được xác định là có vai trò Khách thuê để đăng nhập vào giao diện Khách thuê; mọi API xem hợp đồng, phiếu báo phí, chỉ số điện nước và thông báo liên quan phải lọc `ngayRoi IS NULL` (chưa rời hợp đồng). Quy tắc chốt theo quyết định chủ dự án ngày 26/11/2026, phù hợp SPEC 2.3.1.22 (dòng 2460–2463) và 4.1.13 TC 3 (dòng 8716–8721).
 
 ## Chỉ số, phiếu báo phí và chi tiết
 
