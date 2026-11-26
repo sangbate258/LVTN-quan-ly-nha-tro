@@ -45,24 +45,36 @@ export async function issueOtp(
   const maBam = await hashPassword(maOtp);
   const thoiDiemHetHan = new Date(Date.now() + AUTH_LIMITS.OTP_TTL_SECONDS * 1000);
 
-  const created = await prisma.$transaction(async (tx) => {
-    await tx.maOtp.updateMany({
-      where: { soDienThoai, mucDich: prismaMucDich, daSuDung: false },
-      data: { daSuDung: true },
-    });
+  const created = await prisma.$transaction(
+    async (tx) => {
+      const activeIds = (
+        await tx.maOtp.findMany({
+          where: { soDienThoai, mucDich: prismaMucDich, daSuDung: false },
+          select: { maOTP: true },
+        })
+      ).map((row) => row.maOTP);
 
-    return tx.maOtp.create({
-      data: {
-        soDienThoai,
-        maBam,
-        mucDich: prismaMucDich,
-        thoiDiemHetHan,
-        soLanNhapSai: 0,
-        daSuDung: false,
-      },
-      select: { maOTP: true },
-    });
-  });
+      if (activeIds.length > 0) {
+        await tx.maOtp.updateMany({
+          where: { maOTP: { in: activeIds } },
+          data: { daSuDung: true },
+        });
+      }
+
+      return tx.maOtp.create({
+        data: {
+          soDienThoai,
+          maBam,
+          mucDich: prismaMucDich,
+          thoiDiemHetHan,
+          soLanNhapSai: 0,
+          daSuDung: false,
+        },
+        select: { maOTP: true },
+      });
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+  );
 
   try {
     await getSmsSender().sendOtp(soDienThoai, maOtp, mucDich);

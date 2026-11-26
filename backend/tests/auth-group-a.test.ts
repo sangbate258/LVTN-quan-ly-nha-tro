@@ -12,6 +12,7 @@ import { prisma } from '../src/lib/prisma.js';
 import { resetSmsSender, setSmsSenderForTest } from '../src/lib/sms.js';
 import { clearPendingRegistrationsForTest } from '../src/modules/tai-khoan/pending-register.store.js';
 import { requireAuth, requireRole } from '../src/middlewares/auth.js';
+import { verifyReAuthToken } from '../src/lib/jwt.js';
 
 async function createTestContractForTenant(
   landlordId: number,
@@ -596,5 +597,147 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
       refreshToken: loginNewPass.data.refreshToken,
     });
     assert.equal(refreshAfterLogout.status, 401);
+  });
+
+  it('Hồ sơ, cập nhật họ tên, đổi mật khẩu, Re-Auth (SCR-10) và device token (2.3.1.5 - 2.3.1.6)', async () => {
+    await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220001',
+        hoTen: 'Tên Ban Đầu',
+        matKhau: await hashPassword('PassBanDau1'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+
+    // Thiết bị 1 đăng nhập
+    const dev1 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220001',
+      matKhau: 'PassBanDau1',
+      vaiTro: VaiTro.CHU_TRO,
+    });
+    assert.equal(dev1.status, 200);
+    const dev1Refresh = String(dev1.data.refreshToken);
+
+    // Thiết bị 2 đăng nhập
+    const dev2 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220001',
+      matKhau: 'PassBanDau1',
+      vaiTro: VaiTro.CHU_TRO,
+    });
+    assert.equal(dev2.status, 200);
+    const dev2Access = String(dev2.data.accessToken);
+
+    // GET /api/account/me
+    const meRes = await apiJson(baseUrl, 'GET', '/api/account/me', undefined, dev2Access);
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.data.hoTen, 'Tên Ban Đầu');
+    assert.equal('matKhau' in meRes.data, false);
+
+    // Chặn sửa soDienThoai và họ tên rỗng
+    const tryChangePhone = await apiJson(
+      baseUrl,
+      'PATCH',
+      '/api/account/me',
+      { hoTen: 'Tên Mới', soDienThoai: '0988888888' },
+      dev2Access,
+    );
+    assert.equal(tryChangePhone.status, 400);
+    assert.equal((tryChangePhone.data.error as { code: string }).code, 'KHONG_DUOC_SUA_SO_DIEN_THOAI');
+
+    const emptyName = await apiJson(baseUrl, 'PATCH', '/api/account/me', { hoTen: '   ' }, dev2Access);
+    assert.equal(emptyName.status, 400);
+
+    // Cập nhật họ tên hợp lệ
+    const updateName = await apiJson(
+      baseUrl,
+      'PATCH',
+      '/api/account/me',
+      { hoTen: 'Nguyễn Đã Sửa' },
+      dev2Access,
+    );
+    assert.equal(updateName.status, 200);
+    assert.equal(updateName.data.hoTen, 'Nguyễn Đã Sửa');
+    assert.equal(updateName.data.soDienThoai, '0922220001');
+
+    // Device token
+    const saveDevice = await apiJson(
+      baseUrl,
+      'PATCH',
+      '/api/account/device-token',
+      { maThietBiNhanThongBao: 'ExponentPushToken[xyz]' },
+      dev2Access,
+    );
+    assert.equal(saveDevice.status, 200);
+
+    // Re-Auth (SCR-10)
+    const reAuthWrong = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'SaiPass' },
+      dev2Access,
+    );
+    assert.equal(reAuthWrong.status, 401);
+
+    const reAuthOk = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'PassBanDau1' },
+      dev2Access,
+    );
+    assert.equal(reAuthOk.status, 200);
+    const reAuthClaims = verifyReAuthToken(String(reAuthOk.data.reAuthToken));
+    assert.equal(reAuthClaims.vaiTro, VaiTro.CHU_TRO);
+
+    // Đổi mật khẩu: sai mật khẩu hiện tại -> 400
+    const changeWrong = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/change-password',
+      {
+        matKhauHienTai: 'SaiPass',
+        matKhauMoi: 'PassMoi123',
+        xacNhanMatKhauMoi: 'PassMoi123',
+      },
+      dev2Access,
+    );
+    assert.equal(changeWrong.status, 400);
+
+    // Đổi mật khẩu thành công
+    const changeOk = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/change-password',
+      {
+        matKhauHienTai: 'PassBanDau1',
+        matKhauMoi: 'PassMoi123',
+        xacNhanMatKhauMoi: 'PassMoi123',
+      },
+      dev2Access,
+    );
+    assert.equal(changeOk.status, 200);
+    assert.ok(changeOk.data.accessToken);
+    assert.ok(changeOk.data.refreshToken);
+
+    // Thiết bị 2 dùng refreshToken mới vẫn làm mới được
+    const dev2RefreshOk = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: changeOk.data.refreshToken,
+    });
+    assert.equal(dev2RefreshOk.status, 200);
+
+    // Thiết bị 1 dùng refreshToken cũ bị vô hiệu hóa
+    const dev1RefreshFail = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: dev1Refresh,
+    });
+    assert.equal(dev1RefreshFail.status, 401);
+
+    // TC 6 mục 4.1.13: mật khẩu trong DB luôn băm, không lưu dạng rõ
+    const dbRow = await prisma.taiKhoan.findUnique({ where: { soDienThoai: '0922220001' } });
+    assert.ok(dbRow);
+    assert.notEqual(dbRow.matKhau, 'PassMoi123');
+    assert.ok(dbRow.matKhau.startsWith('$2'));
+    assert.equal(dbRow.maThietBiNhanThongBao, 'ExponentPushToken[xyz]');
   });
 });

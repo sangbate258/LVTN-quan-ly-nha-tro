@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express from 'express';
 import { AppError, errorHandler } from './lib/errors.js';
+import { accountRouter } from './modules/tai-khoan/account.routes.js';
 import { authRouter } from './modules/tai-khoan/auth.routes.js';
 
 export function createApp() {
@@ -14,6 +15,7 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/account', accountRouter);
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'KHONG_TIM_THAY', 'Không tìm thấy đường dẫn API được yêu cầu.'));
