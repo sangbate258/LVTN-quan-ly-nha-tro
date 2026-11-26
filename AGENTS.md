@@ -9,7 +9,7 @@ Hai vai trò dùng chung một app: **Chủ trọ** và **Khách thuê**.
   - Nghiệp vụ: mục 2.3.1. Mô hình dữ liệu 20 bảng: mục 3.1.3. Use case: mục 3.2.1.
   - File rất lớn (~440 KB). Chỉ đọc đúng mục cần, không đọc cả file.
 - `docs/SCREEN_INVENTORY.md` là danh sách màn hình (SCR-01 … SCR-65).
-- **Không sửa bất kỳ file nào trong `docs/`.** Thấy đặc tả mâu thuẫn hoặc thiếu thì dừng lại và báo, không tự đoán.
+- **Không sửa tay file nào trong `docs/`. `docs/SCHEMA_20_BANG.md` chỉ được sinh lại bằng `scripts/extract-schema.mjs`.** Thấy đặc tả mâu thuẫn hoặc thiếu thì dừng lại và báo, không tự đoán.
 
 ## 2. Cách làm việc
 
@@ -37,6 +37,7 @@ docs/             đặc tả (chỉ đọc)
 ## 4. Cơ sở dữ liệu
 
 - **Sửa `schema.prisma` phải có sự đồng ý của chủ dự án.** Mọi thay đổi đi qua migration (`prisma migrate dev`), không sửa database bằng tay, không dùng `db push`.
+- Ràng buộc mà schema không thể hiện được nằm ở `backend/prisma/RANG_BUOC_SERVICE.md`; service phải kiểm tra.
 - Đặt tên **giữ đúng đặc tả** để bảng khớp với luận văn:
   - Model viết PascalCase từ tên bảng, map về tên bảng gốc: `model TaiKhoan { … @@map("TAIKHOAN") }`.
   - Tên trường giữ nguyên như đặc tả: `maTaiKhoan`, `soDienThoai`, `matKhau`…

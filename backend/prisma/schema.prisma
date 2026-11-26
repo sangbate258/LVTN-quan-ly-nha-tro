@@ -6,3 +6,491 @@ generator client {
 datasource db {
   provider = "mysql"
 }
+
+enum TrangThaiPhong {
+  TRONG
+  DA_GIU_CHO
+  DANG_THUE
+  TAM_NGUNG
+}
+
+enum LoaiDichVu {
+  DIEN
+  NUOC
+  KHAC
+}
+
+enum CachTinhDichVu {
+  THEO_CHI_SO
+  THEO_SO_SUAT
+  CO_DINH_THANG
+}
+
+enum TrangThaiDichVu {
+  DANG_DUNG
+  NGUNG
+}
+
+enum TrangThaiHopDong {
+  DANG_HIEU_LUC
+  DA_THANH_LY
+}
+
+enum LoaiGhiNhanChiSo {
+  DINH_KY
+  BAN_DAU
+  TRA_PHONG
+}
+
+enum TrangThaiChiSoDienNuoc {
+  NHAP
+  DA_CHOT
+}
+
+enum LoaiPhieu {
+  DINH_KY
+  THANH_LY
+}
+
+enum TrangThaiPhieuBaoPhi {
+  NHAP
+  DA_PHAT_HANH
+  DA_CHUYEN_THANH_LY
+}
+
+enum LoaiKhoan {
+  TIEN_PHONG
+  DICH_VU
+  SU_CO
+  CONG_NO_DAU_KY
+  CONG_NO_CU
+  KHAU_TRU_COC
+  DIEU_CHINH
+}
+
+enum HinhThucThanhToan {
+  CHUYEN_KHOAN
+  TIEN_MAT
+}
+
+enum TrangThaiThanhToan {
+  CHO_THANH_TOAN
+  CHO_XAC_NHAN
+  DA_XAC_NHAN
+  TU_CHOI
+  HET_HAN
+}
+
+enum TrangThaiDoiChieu {
+  DA_KHOP
+  CAN_DOI_CHIEU
+  KHONG_GHI_NHAN
+}
+
+enum TrangThaiSuCo {
+  MOI
+  DANG_XU_LY
+  CHO_KHACH_XAC_NHAN
+  HOAN_TAT
+}
+
+enum BenChiuChiPhi {
+  CHU_TRO
+  KHACH_THUE
+}
+
+enum LoaiKhoanThuChi {
+  THU
+  CHI
+}
+
+enum LoaiThongBao {
+  CHUNG
+  PHIEU_BAO_PHI
+  THANH_TOAN
+  SU_CO
+  HOP_DONG
+  NHAC_NO
+}
+
+enum LoaiHinhAnhHopDong {
+  CHUNG_TU
+  BAN_GIAO_NHAN
+  BAN_GIAO_TRA
+}
+
+enum MucDichOtp {
+  DANG_KY
+  XAC_MINH
+  QUEN_MAT_KHAU
+}
+
+enum LoaiDoiTuongNhatKy {
+  CHI_SO
+  DICH_VU
+  PHIEU_BAO_PHI
+  HOP_DONG
+}
+
+model TaiKhoan {
+  maTaiKhoan            Int      @id @default(autoincrement())
+  soDienThoai           String   @unique @db.VarChar(15)
+  matKhau               String   @db.VarChar(255)
+  hoTen                 String   @db.VarChar(100)
+  laChuTro              Boolean
+  daXacMinhSoDienThoai  Boolean  @default(false)
+  maThietBiNhanThongBao String?  @db.VarChar(255)
+  ngayTao               DateTime @default(now()) @db.DateTime(0)
+  ngayCapNhat           DateTime @updatedAt @db.DateTime(0)
+
+  nhaTro            NhaTro[]
+  thanhVienHopDong  ThanhVienHopDong[]
+  suCo              SuCo[]
+  thongBaoNguoiNhan ThongBaoNguoiNhan[]
+  nhatKyThayDoi     NhatKyThayDoi[]
+
+  @@map("TAIKHOAN")
+}
+
+model NhaTro {
+  maNhaTro           Int      @id @default(autoincrement())
+  maTaiKhoan         Int
+  tenNhaTro          String   @db.VarChar(100)
+  diaChi             String   @db.VarChar(255)
+  ngayLapPhieu       Int      @db.TinyInt
+  soNgayHanThanhToan Int
+  maNganHang         String?  @db.VarChar(20)
+  soTaiKhoan         String?  @db.VarChar(30)
+  tenChuTaiKhoan     String?  @db.VarChar(100)
+  khoaXacThucWebhook String?  @db.VarChar(255)
+  ngayTao            DateTime @default(now()) @db.DateTime(0)
+  ngayCapNhat        DateTime @updatedAt @db.DateTime(0)
+
+  chuTro           TaiKhoan           @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
+  phong            Phong[]
+  dichVu           DichVu[]
+  giaoDichNganHang GiaoDichNganHang[]
+  khoanThuChi      KhoanThuChi[]
+  thongBao         ThongBao[]
+
+  // theo SPEC 2.3.1.9
+  @@unique([maTaiKhoan, tenNhaTro])
+  @@map("NHATRO")
+}
+
+model Phong {
+  maPhong        Int            @id @default(autoincrement())
+  maNhaTro       Int
+  tenPhong       String         @db.VarChar(50)
+  khuDay         String?        @db.VarChar(50)
+  dienTich       Decimal?       @db.Decimal(6, 2)
+  soNguoiToiDa   Int
+  giaThueNiemYet Decimal        @db.Decimal(15, 0)
+  trangThai      TrangThaiPhong
+  ghiChu         String?        @db.VarChar(255)
+  ngayTao        DateTime       @default(now()) @db.DateTime(0)
+  ngayCapNhat    DateTime       @updatedAt @db.DateTime(0)
+
+  nhaTro        NhaTro          @relation(fields: [maNhaTro], references: [maNhaTro], onDelete: Restrict)
+  hopDong       HopDong[]
+  chiSoDienNuoc ChiSoDienNuoc[]
+  suCo          SuCo[]
+
+  @@unique([maNhaTro, tenPhong])
+  @@map("PHONG")
+}
+
+model DichVu {
+  maDichVu    Int             @id @default(autoincrement())
+  maNhaTro    Int
+  tenDichVu   String          @db.VarChar(100)
+  loaiDichVu  LoaiDichVu
+  cachTinh    CachTinhDichVu
+  donViTinh   String          @db.VarChar(30)
+  donGia      Decimal         @db.Decimal(15, 0)
+  trangThai   TrangThaiDichVu
+  ngayTao     DateTime        @default(now()) @db.DateTime(0)
+  ngayCapNhat DateTime        @updatedAt @db.DateTime(0)
+
+  nhaTro        NhaTro          @relation(fields: [maNhaTro], references: [maNhaTro], onDelete: Restrict)
+  dichVuHopDong DichVuHopDong[]
+  chiTietPhieu  ChiTietPhieu[]
+
+  @@unique([maNhaTro, tenDichVu])
+  @@map("DICHVU")
+}
+
+model HopDong {
+  maHopDong         Int              @id @default(autoincrement())
+  maPhong           Int
+  ngayBatDau        DateTime         @db.Date
+  ngayKetThuc       DateTime         @db.Date
+  giaThue           Decimal          @db.Decimal(15, 0)
+  tienCoc           Decimal          @db.Decimal(15, 0)
+  ngayNhanCoc       DateTime?        @db.Date
+  congNoDauKy       Decimal          @default(0) @db.Decimal(15, 0)
+  dieuKhoanKhac     String?          @db.Text
+  ngayBanGiaoNhan   DateTime?        @db.Date
+  ghiChuBanGiaoNhan String?          @db.Text
+  ngayChamDut       DateTime?        @db.Date
+  ngayBanGiaoTra    DateTime?        @db.Date
+  ghiChuBanGiaoTra  String?          @db.Text
+  trangThai         TrangThaiHopDong
+  ngayTao           DateTime         @default(now()) @db.DateTime(0)
+  ngayCapNhat       DateTime         @updatedAt @db.DateTime(0)
+
+  phong         Phong              @relation(fields: [maPhong], references: [maPhong], onDelete: Restrict)
+  thanhVien     ThanhVienHopDong[]
+  dichVuHopDong DichVuHopDong[]
+  phieuBaoPhi   PhieuBaoPhi[]
+  hinhAnh       HinhAnhHopDong[]
+
+  @@index([maPhong, trangThai])
+  @@map("HOPDONG")
+}
+
+model ThanhVienHopDong {
+  maThanhVien    Int       @id @default(autoincrement())
+  maHopDong      Int
+  maTaiKhoan     Int?
+  hoTen          String    @db.VarChar(100)
+  ngaySinh       DateTime? @db.Date
+  soGiayTo       String?   @db.VarChar(20)
+  queQuan        String?   @db.VarChar(255)
+  laNguoiDungTen Boolean
+  ngayRoi        DateTime? @db.Date
+
+  hopDong  HopDong   @relation(fields: [maHopDong], references: [maHopDong], onDelete: Restrict)
+  taiKhoan TaiKhoan? @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
+
+  @@map("THANHVIENHOPDONG")
+}
+
+model DichVuHopDong {
+  maHopDong Int
+  maDichVu  Int
+  soSuat    Int @default(1)
+
+  hopDong HopDong @relation(fields: [maHopDong], references: [maHopDong], onDelete: Restrict)
+  dichVu  DichVu  @relation(fields: [maDichVu], references: [maDichVu], onDelete: Restrict)
+
+  @@id([maHopDong, maDichVu])
+  @@map("DICHVUHOPDONG")
+}
+
+model ChiSoDienNuoc {
+  maChiSo     Int                    @id @default(autoincrement())
+  maPhong     Int
+  loaiGhiNhan LoaiGhiNhanChiSo
+  kyThang     String?                @db.Char(7)
+  ngayGhi     DateTime               @db.Date
+  chiSoDien   Int?
+  chiSoNuoc   Int?
+  hinhAnhDien String?                @db.VarChar(255)
+  hinhAnhNuoc String?                @db.VarChar(255)
+  trangThai   TrangThaiChiSoDienNuoc
+  ngayTao     DateTime               @default(now()) @db.DateTime(0)
+
+  phong Phong @relation(fields: [maPhong], references: [maPhong], onDelete: Restrict)
+
+  @@unique([maPhong, kyThang])
+  @@map("CHISODIENNUOC")
+}
+
+model PhieuBaoPhi {
+  maPhieu      Int                  @id @default(autoincrement())
+  maHopDong    Int
+  loaiPhieu    LoaiPhieu
+  kyThang      String               @db.Char(7)
+  ngayPhatHanh DateTime?            @db.Date
+  hanThanhToan DateTime?            @db.Date
+  trangThai    TrangThaiPhieuBaoPhi
+  ghiChu       String?              @db.VarChar(255)
+  ngayTao      DateTime             @default(now()) @db.DateTime(0)
+  ngayCapNhat  DateTime             @updatedAt @db.DateTime(0)
+
+  hopDong      HopDong        @relation(fields: [maHopDong], references: [maHopDong], onDelete: Restrict)
+  chiTietPhieu ChiTietPhieu[]
+  thanhToan    ThanhToan[]
+
+  @@unique([maHopDong, loaiPhieu, kyThang])
+  @@map("PHIEUBAOPHI")
+}
+
+model ChiTietPhieu {
+  maChiTiet     Int       @id @default(autoincrement())
+  maPhieu       Int
+  maDichVu      Int?
+  maSuCo        Int?      @unique
+  loaiKhoan     LoaiKhoan
+  noiDung       String    @db.VarChar(255)
+  soLuong       Decimal   @db.Decimal(10, 2)
+  donGia        Decimal   @db.Decimal(15, 0)
+  soTien        Decimal   @db.Decimal(15, 0)
+  lyDoDieuChinh String?   @db.VarChar(255)
+
+  phieuBaoPhi PhieuBaoPhi @relation(fields: [maPhieu], references: [maPhieu], onDelete: Restrict)
+  dichVu      DichVu?     @relation(fields: [maDichVu], references: [maDichVu], onDelete: Restrict)
+  suCo        SuCo?       @relation(fields: [maSuCo], references: [maSuCo], onDelete: Restrict)
+
+  @@map("CHITIETPHIEU")
+}
+
+model ThanhToan {
+  maThanhToan     Int                @id @default(autoincrement())
+  maPhieu         Int
+  hinhThuc        HinhThucThanhToan
+  soTien          Decimal            @db.Decimal(15, 0)
+  maThamChieu     String?            @unique @db.VarChar(20)
+  trangThai       TrangThaiThanhToan
+  thoiDiemTao     DateTime           @default(now()) @db.DateTime(0)
+  thoiDiemHetHan  DateTime?          @db.DateTime(0)
+  hinhAnhChungTu  String?            @db.VarChar(255)
+  tenNguoiTra     String?            @db.VarChar(100)
+  lyDoTuChoi      String?            @db.VarChar(255)
+  thoiDiemXacNhan DateTime?          @db.DateTime(0)
+  ghiChu          String?            @db.VarChar(255)
+
+  phieuBaoPhi      PhieuBaoPhi       @relation(fields: [maPhieu], references: [maPhieu], onDelete: Restrict)
+  giaoDichNganHang GiaoDichNganHang?
+
+  @@index([trangThai, thoiDiemHetHan])
+  @@map("THANHTOAN")
+}
+
+model GiaoDichNganHang {
+  maGiaoDich         Int               @id @default(autoincrement())
+  maNhaTro           Int
+  maThanhToan        Int?              @unique
+  maGiaoDichNganHang String            @unique @db.VarChar(50)
+  soTien             Decimal           @db.Decimal(15, 0)
+  thoiDiemGiaoDich   DateTime          @db.DateTime(0)
+  noiDungChuyenKhoan String            @db.VarChar(255)
+  trangThaiDoiChieu  TrangThaiDoiChieu
+  lyDo               String?           @db.VarChar(255)
+  ngayTao            DateTime          @default(now()) @db.DateTime(0)
+
+  nhaTro    NhaTro     @relation(fields: [maNhaTro], references: [maNhaTro], onDelete: Restrict)
+  thanhToan ThanhToan? @relation(fields: [maThanhToan], references: [maThanhToan], onDelete: Restrict)
+
+  @@index([maNhaTro, trangThaiDoiChieu])
+  @@map("GIAODICHNGANHANG")
+}
+
+model SuCo {
+  maSuCo        Int            @id @default(autoincrement())
+  maPhong       Int
+  maTaiKhoan    Int
+  moTa          String         @db.Text
+  trangThai     TrangThaiSuCo
+  nguyenNhan    String?        @db.Text
+  ketQua        String?        @db.Text
+  chiPhi        Decimal?       @db.Decimal(15, 0)
+  benChiuChiPhi BenChiuChiPhi?
+  phanHoi       String?        @db.Text
+  ngayTao       DateTime       @default(now()) @db.DateTime(0)
+  ngayCapNhat   DateTime       @updatedAt @db.DateTime(0)
+
+  phong        Phong         @relation(fields: [maPhong], references: [maPhong], onDelete: Restrict)
+  nguoiBao     TaiKhoan      @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
+  chiTietPhieu ChiTietPhieu?
+  hinhAnh      HinhAnhSuCo[]
+
+  @@index([maPhong, trangThai])
+  @@map("SUCO")
+}
+
+model KhoanThuChi {
+  maKhoanThuChi Int             @id @default(autoincrement())
+  maNhaTro      Int
+  loai          LoaiKhoanThuChi
+  noiDung       String          @db.VarChar(255)
+  soTien        Decimal         @db.Decimal(15, 0)
+  ngayPhatSinh  DateTime        @db.Date
+  ghiChu        String?         @db.VarChar(255)
+  ngayTao       DateTime        @default(now()) @db.DateTime(0)
+
+  nhaTro NhaTro @relation(fields: [maNhaTro], references: [maNhaTro], onDelete: Restrict)
+
+  @@map("KHOANTHUCHI")
+}
+
+model ThongBao {
+  maThongBao   Int          @id @default(autoincrement())
+  maNhaTro     Int
+  loaiThongBao LoaiThongBao
+  tieuDe       String       @db.VarChar(150)
+  noiDung      String       @db.Text
+  maDoiTuong   Int?
+  thoiDiemGui  DateTime     @default(now()) @db.DateTime(0)
+
+  nhaTro    NhaTro              @relation(fields: [maNhaTro], references: [maNhaTro], onDelete: Restrict)
+  nguoiNhan ThongBaoNguoiNhan[]
+
+  @@map("THONGBAO")
+}
+
+model ThongBaoNguoiNhan {
+  maThongBao  Int
+  maTaiKhoan  Int
+  daDoc       Boolean   @default(false)
+  thoiDiemDoc DateTime? @db.DateTime(0)
+
+  thongBao ThongBao @relation(fields: [maThongBao], references: [maThongBao], onDelete: Restrict)
+  taiKhoan TaiKhoan @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
+
+  @@id([maThongBao, maTaiKhoan])
+  @@index([maTaiKhoan, daDoc])
+  @@map("THONGBAONGUOINHAN")
+}
+
+model HinhAnhHopDong {
+  maHinhAnh   Int                @id @default(autoincrement())
+  maHopDong   Int
+  loaiHinhAnh LoaiHinhAnhHopDong
+  duongDan    String             @db.VarChar(255)
+
+  hopDong HopDong @relation(fields: [maHopDong], references: [maHopDong], onDelete: Restrict)
+
+  @@map("HINHANHHOPDONG")
+}
+
+model HinhAnhSuCo {
+  maHinhAnh Int    @id @default(autoincrement())
+  maSuCo    Int
+  duongDan  String @db.VarChar(255)
+
+  suCo SuCo @relation(fields: [maSuCo], references: [maSuCo], onDelete: Restrict)
+
+  @@map("HINHANHSUCO")
+}
+
+model MaOtp {
+  maOTP          Int        @id @default(autoincrement())
+  soDienThoai    String     @db.VarChar(15)
+  maBam          String     @db.VarChar(255)
+  mucDich        MucDichOtp
+  thoiDiemHetHan DateTime   @db.DateTime(0)
+  soLanNhapSai   Int        @default(0)
+  daSuDung       Boolean    @default(false)
+  ngayTao        DateTime   @default(now()) @db.DateTime(0)
+
+  @@index([soDienThoai, mucDich])
+  @@map("MAOTP")
+}
+
+model NhatKyThayDoi {
+  maNhatKy     Int                @id @default(autoincrement())
+  maTaiKhoan   Int
+  loaiDoiTuong LoaiDoiTuongNhatKy
+  maDoiTuong   Int
+  duLieuTruoc  Json
+  duLieuSau    Json
+  lyDo         String?            @db.VarChar(255)
+  ngayTao      DateTime           @default(now()) @db.DateTime(0)
+
+  taiKhoan TaiKhoan @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
+
+  @@index([loaiDoiTuong, maDoiTuong])
+  @@map("NHATKYTHAYDOI")
+}
