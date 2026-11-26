@@ -13,11 +13,12 @@
   - Tạo `packages/shared/src/auth.ts`, `backend/src/lib/{env,prisma,errors,password,jwt}.ts`, `backend/src/middlewares/auth.ts`, `backend/src/app.ts`.
 - **Việc 2 — Dịch vụ giả lập SMS, xử lý mã OTP (`MAOTP`) và database test** — commit `08dd2ff`
   - Tạo `backend/src/lib/sms.ts`, `backend/src/modules/tai-khoan/otp.service.ts` và thiết lập DB test `quan_ly_nha_tro_test` trên MySQL Docker cổng 3307.
-- **Việc 3 — API đăng ký Chủ trọ mới, bổ sung vai trò Chủ trọ & xác minh/gửi lại OTP (2.3.1.1)** — đã hoàn thành (sẽ ghi hash commit ở lượt kế).
+- **Việc 3 — API đăng ký Chủ trọ mới, bổ sung vai trò Chủ trọ & xác minh/gửi lại OTP (2.3.1.1)** — commit `6c62862`
   - Tạo `backend/src/modules/tai-khoan/{pending-register.store,auth.validation,auth.service,auth.routes}.ts`, gắn `/api/auth` vào `backend/src/app.ts`.
+- **Việc 4 — API đăng nhập theo vai trò, làm mới token, đăng xuất và quên mật khẩu (2.3.1.2 – 2.3.1.4)** — đã hoàn thành (sẽ ghi hash commit ở lượt kế).
+  - Bổ sung `/login`, `/refresh`, `/logout`, `/forgot-password/request-otp`, `/forgot-password/reset` và luồng OTP cho đăng nhập lần đầu / quên mật khẩu.
 
 ### Việc tiếp theo
-- **Việc 4**: API đăng nhập theo vai trò, làm mới token, đăng xuất và quên mật khẩu (mục 2.3.1.2 – 2.3.1.4).
 - **Việc 5**: API hồ sơ, cập nhật họ tên, đổi mật khẩu, re-auth (`SCR-10`) và bộ kiểm thử tự động Nhóm A.
 
 ### Hạn chế / Chỗ đang vướng

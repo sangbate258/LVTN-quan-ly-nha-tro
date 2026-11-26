@@ -11,6 +11,52 @@ import { hashPassword, verifyPassword } from '../src/lib/password.js';
 import { prisma } from '../src/lib/prisma.js';
 import { resetSmsSender, setSmsSenderForTest } from '../src/lib/sms.js';
 import { clearPendingRegistrationsForTest } from '../src/modules/tai-khoan/pending-register.store.js';
+import { requireAuth, requireRole } from '../src/middlewares/auth.js';
+
+async function createTestContractForTenant(
+  landlordId: number,
+  tenantId: number,
+  options?: { ngayRoi?: Date | null; roomName?: string },
+) {
+  const nhaTro = await prisma.nhaTro.create({
+    data: {
+      maTaiKhoan: landlordId,
+      tenNhaTro: `Nhà trọ test ${Date.now()}-${Math.random()}`,
+      diaChi: '123 Đường Test',
+      ngayLapPhieu: 1,
+      soNgayHanThanhToan: 5,
+    },
+  });
+  const phong = await prisma.phong.create({
+    data: {
+      maNhaTro: nhaTro.maNhaTro,
+      tenPhong: options?.roomName ?? 'P101',
+      soNguoiToiDa: 2,
+      giaThueNiemYet: 3000000,
+      trangThai: 'DANG_THUE',
+    },
+  });
+  const hopDong = await prisma.hopDong.create({
+    data: {
+      maPhong: phong.maPhong,
+      ngayBatDau: new Date('2026-01-01'),
+      ngayKetThuc: new Date('2026-12-31'),
+      giaThue: 3000000,
+      tienCoc: 3000000,
+      congNoDauKy: 0,
+      trangThai: 'DANG_HIEU_LUC',
+    },
+  });
+  await prisma.thanhVienHopDong.create({
+    data: {
+      maHopDong: hopDong.maHopDong,
+      maTaiKhoan: tenantId,
+      hoTen: 'Khách Test',
+      laNguoiDungTen: true,
+      ngayRoi: options?.ngayRoi ?? null,
+    },
+  });
+}
 
 const TEST_PHONES = [
   '0922220001',
@@ -298,5 +344,257 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     });
     assert.equal(verifyNew.status, 200);
     assert.equal(verifyNew.data.vaiTro, VaiTro.CHU_TRO);
+  });
+
+  it('TC 5 & TC 6: đăng nhập sai mật khẩu bị 401; lần đầu Khách thuê đăng nhập bắt buộc OTP rồi vào giao diện Khách thuê', async () => {
+    const landlord = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220005',
+        hoTen: 'Chủ Trọ Test',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    const tenant = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220006',
+        hoTen: 'Khách Thuê Mới',
+        matKhau: await hashPassword('MatKhauBanDau'),
+        laChuTro: false,
+        daXacMinhSoDienThoai: false,
+      },
+    });
+    await createTestContractForTenant(landlord.maTaiKhoan, tenant.maTaiKhoan);
+
+    const wrongPass = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220006',
+      matKhau: 'SaiMatKhau',
+      vaiTro: VaiTro.KHACH_THUE,
+    });
+    assert.equal(wrongPass.status, 401);
+
+    const firstLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220006',
+      matKhau: 'MatKhauBanDau',
+      vaiTro: VaiTro.KHACH_THUE,
+    });
+    assert.equal(firstLogin.status, 200);
+    assert.equal(firstLogin.data.canXacMinhOtp, true);
+    assert.match(lastOtp, /^\d{6}$/);
+
+    const verify = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
+      otpToken: firstLogin.data.otpToken,
+      maOtp: lastOtp,
+    });
+    assert.equal(verify.status, 200);
+    assert.equal(verify.data.vaiTro, VaiTro.KHACH_THUE);
+    assert.ok(verify.data.accessToken);
+
+    const refreshedDb = await prisma.taiKhoan.findUnique({ where: { maTaiKhoan: tenant.maTaiKhoan } });
+    assert.equal(refreshedDb?.daXacMinhSoDienThoai, true);
+  });
+
+  it('TC 7, TC 8, TC 9 & khách đã rời hợp đồng: kiểm soát vai trò khi đăng nhập và gọi API', async () => {
+    const landlordOnly = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220007',
+        hoTen: 'Chỉ Chủ Trọ',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    const tenantLeft = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220008',
+        hoTen: 'Khách Đã Rời',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: false,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    await createTestContractForTenant(landlordOnly.maTaiKhoan, tenantLeft.maTaiKhoan, {
+      ngayRoi: new Date('2026-05-01'),
+    });
+
+    const bothRoles = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220009',
+        hoTen: 'Hai Vai Trò',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    await createTestContractForTenant(landlordOnly.maTaiKhoan, bothRoles.maTaiKhoan, { roomName: 'P102' });
+
+    // TC 7: chỉ có vai trò Khách thuê đăng nhập với vai trò Chủ trọ -> 403 CHUA_CO_VAI_TRO_CHU_TRO
+    const tc7 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220008',
+      matKhau: 'MatKhau123',
+      vaiTro: VaiTro.CHU_TRO,
+    });
+    assert.equal(tc7.status, 403);
+    assert.equal((tc7.data.error as { code: string }).code, 'CHUA_CO_VAI_TRO_CHU_TRO');
+
+    // Khách đã rời hết hợp đồng vẫn có vai trò Khách thuê và đăng nhập được giao diện Khách thuê
+    const leftLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220008',
+      matKhau: 'MatKhau123',
+      vaiTro: VaiTro.KHACH_THUE,
+    });
+    assert.equal(leftLogin.status, 200);
+    assert.equal(leftLogin.data.vaiTro, VaiTro.KHACH_THUE);
+
+    // TC 8: chỉ có vai trò Chủ trọ đăng nhập với vai trò Khách thuê -> 403 CHUA_CO_VAI_TRO_KHACH_THUE
+    const tc8 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220007',
+      matKhau: 'MatKhau123',
+      vaiTro: VaiTro.KHACH_THUE,
+    });
+    assert.equal(tc8.status, 403);
+    assert.equal((tc8.data.error as { code: string }).code, 'CHUA_CO_VAI_TRO_KHACH_THUE');
+
+    // TC 9: tài khoản 2 vai trò đăng nhập vai trò Khách thuê -> token bị chặn trên route Chủ trọ
+    const tc9Login = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220009',
+      matKhau: 'MatKhau123',
+      vaiTro: VaiTro.KHACH_THUE,
+    });
+    assert.equal(tc9Login.status, 200);
+    assert.equal(tc9Login.data.vaiTro, VaiTro.KHACH_THUE);
+
+    const expressMod = await import('express');
+    const roleTestApp = expressMod.default();
+    roleTestApp.get('/chu-tro', requireAuth, requireRole(VaiTro.CHU_TRO), (_req, res) => {
+      res.json({ ok: true });
+    });
+    const { errorHandler } = await import('../src/lib/errors.js');
+    roleTestApp.use(errorHandler);
+    const roleSrv: http.Server = await new Promise((resolve) => {
+      const s = roleTestApp.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const rolePort = (roleSrv.address() as AddressInfo).port;
+      const callLandlordApi = await apiJson(
+        `http://127.0.0.1:${rolePort}`,
+        'GET',
+        '/chu-tro',
+        undefined,
+        String(tc9Login.data.accessToken),
+      );
+      assert.equal(callLandlordApi.status, 403);
+    } finally {
+      await new Promise<void>((resolve, reject) => roleSrv.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
+
+  it('TC 10 + Refresh token rotation + Đăng xuất: quên mật khẩu, làm mới phiên và thu hồi token', async () => {
+    await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220010',
+        hoTen: 'Quên Mật Khẩu',
+        matKhau: await hashPassword('MatKhauCu1'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+        maThietBiNhanThongBao: 'ExponentPushToken[abc]',
+      },
+    });
+
+    const loginOld = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220010',
+      matKhau: 'MatKhauCu1',
+      vaiTro: VaiTro.CHU_TRO,
+    });
+    assert.equal(loginOld.status, 200);
+    const oldRefresh = String(loginOld.data.refreshToken);
+
+    const refreshRes = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: oldRefresh,
+    });
+    assert.equal(refreshRes.status, 200);
+    const rotatedRefresh = String(refreshRes.data.refreshToken);
+    assert.notEqual(rotatedRefresh, oldRefresh);
+
+    // Refresh token cũ sau khi xoay vòng không dùng lại được
+    const replayRefresh = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: oldRefresh,
+    });
+    assert.equal(replayRefresh.status, 401);
+
+    // Quên mật khẩu: SĐT chưa đăng ký -> 404
+    const notFoundForgot = await apiJson(baseUrl, 'POST', '/api/auth/forgot-password/request-otp', {
+      soDienThoai: '0999999999',
+    });
+    assert.equal(notFoundForgot.status, 404);
+
+    // Quên mật khẩu TC 10
+    const forgotReq = await apiJson(baseUrl, 'POST', '/api/auth/forgot-password/request-otp', {
+      soDienThoai: '0922220010',
+    });
+    assert.equal(forgotReq.status, 200);
+    assert.match(lastOtp, /^\d{6}$/);
+
+    const verifyForgot = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
+      otpToken: forgotReq.data.otpToken,
+      maOtp: lastOtp,
+    });
+    assert.equal(verifyForgot.status, 200);
+    const resetToken = String(verifyForgot.data.resetToken);
+
+    const resetRes = await apiJson(baseUrl, 'POST', '/api/auth/forgot-password/reset', {
+      resetToken,
+      matKhauMoi: 'MatKhauMoi2',
+      xacNhanMatKhauMoi: 'MatKhauMoi2',
+    });
+    assert.equal(resetRes.status, 200);
+
+    // resetToken không dùng lại được
+    const reuseReset = await apiJson(baseUrl, 'POST', '/api/auth/forgot-password/reset', {
+      resetToken,
+      matKhauMoi: 'MatKhauMoi3',
+      xacNhanMatKhauMoi: 'MatKhauMoi3',
+    });
+    assert.equal(reuseReset.status, 401);
+
+    // Refresh token trước khi đặt lại mật khẩu bị vô hiệu hóa do pwv thay đổi
+    const refreshAfterReset = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: rotatedRefresh,
+    });
+    assert.equal(refreshAfterReset.status, 401);
+
+    // Mật khẩu cũ bị từ chối, mật khẩu mới đăng nhập thành công
+    const loginOldPass = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220010',
+      matKhau: 'MatKhauCu1',
+      vaiTro: VaiTro.CHU_TRO,
+    });
+    assert.equal(loginOldPass.status, 401);
+
+    const loginNewPass = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220010',
+      matKhau: 'MatKhauMoi2',
+      vaiTro: VaiTro.CHU_TRO,
+    });
+    assert.equal(loginNewPass.status, 200);
+
+    // Đăng xuất: xóa maThietBiNhanThongBao và thu hồi refreshToken
+    const logoutRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/auth/logout',
+      { refreshToken: loginNewPass.data.refreshToken },
+      String(loginNewPass.data.accessToken),
+    );
+    assert.equal(logoutRes.status, 200);
+
+    const dbAfterLogout = await prisma.taiKhoan.findUnique({ where: { soDienThoai: '0922220010' } });
+    assert.equal(dbAfterLogout?.maThietBiNhanThongBao, null);
+
+    const refreshAfterLogout = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: loginNewPass.data.refreshToken,
+    });
+    assert.equal(refreshAfterLogout.status, 401);
   });
 });

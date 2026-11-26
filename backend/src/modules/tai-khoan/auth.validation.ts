@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AUTH_LIMITS } from '@lvtn/shared';
+import { AUTH_LIMITS, VaiTro } from '@lvtn/shared';
 
 export function normalizePhone(raw: string): string {
   const cleaned = raw.trim().replace(/[\s.-]/g, '');
@@ -64,3 +64,38 @@ export const verifyOtpSchema = z.object({
 export const resendOtpSchema = z.object({
   otpToken: z.string({ error: 'Thiếu phiên xác minh OTP.' }).min(1, 'Thiếu phiên xác minh OTP.'),
 });
+
+export const loginSchema = z.object({
+  soDienThoai: phoneSchema,
+  matKhau: z.string({ error: 'Vui lòng nhập mật khẩu.' }).min(1, 'Vui lòng nhập mật khẩu.'),
+  vaiTro: z.enum([VaiTro.CHU_TRO, VaiTro.KHACH_THUE], {
+    error: 'Vai trò đăng nhập không hợp lệ.',
+  }),
+});
+
+export const refreshSchema = z.object({
+  refreshToken: z.string({ error: 'Thiếu mã làm mới phiên.' }).min(1, 'Thiếu mã làm mới phiên.'),
+});
+
+export const logoutSchema = z.object({
+  refreshToken: z.string().min(1).optional(),
+});
+
+export const forgotPasswordRequestOtpSchema = z.object({
+  soDienThoai: phoneSchema,
+});
+
+export const forgotPasswordResetSchema = z
+  .object({
+    resetToken: z
+      .string({ error: 'Thiếu phiên đặt lại mật khẩu.' })
+      .min(1, 'Thiếu phiên đặt lại mật khẩu.'),
+    matKhauMoi: passwordSchema('Mật khẩu mới'),
+    xacNhanMatKhauMoi: z
+      .string({ error: 'Vui lòng xác nhận mật khẩu mới.' })
+      .min(1, 'Vui lòng xác nhận mật khẩu mới.'),
+  })
+  .refine((data) => data.matKhauMoi === data.xacNhanMatKhauMoi, {
+    path: ['xacNhanMatKhauMoi'],
+    message: 'Mật khẩu xác nhận không khớp.',
+  });

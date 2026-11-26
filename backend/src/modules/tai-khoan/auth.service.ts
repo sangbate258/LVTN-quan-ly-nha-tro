@@ -1,7 +1,18 @@
 import { MucDichOtp, VaiTro } from '@lvtn/shared';
 import { Prisma, type TaiKhoan } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
-import { signAccessToken, signOtpToken, signRefreshToken, verifyOtpToken } from '../../lib/jwt.js';
+import {
+  TOKEN_TTL,
+  passwordVersion,
+  revokeJti,
+  signAccessToken,
+  signOtpToken,
+  signRefreshToken,
+  signResetToken,
+  verifyOtpToken,
+  verifyRefreshToken,
+  verifyResetToken,
+} from '../../lib/jwt.js';
 import { hashPassword, verifyPassword } from '../../lib/password.js';
 import { prisma } from '../../lib/prisma.js';
 import { issueOtp, verifyAndConsumeOtpInTx } from './otp.service.js';
@@ -79,6 +90,34 @@ export async function issueSession(
     taiKhoan: toSafeTaiKhoan(tk, laKhachThue, vaiTro),
     ...(soNhaTro !== undefined ? { soNhaTro } : {}),
   };
+}
+
+export async function checkRoleAndIssueSession(
+  tk: TaiKhoan,
+  vaiTro: VaiTro,
+  db: DbClient = prisma,
+): Promise<AuthSessionResponse> {
+  if (vaiTro === VaiTro.CHU_TRO) {
+    if (!tk.laChuTro) {
+      throw new AppError(
+        403,
+        'CHUA_CO_VAI_TRO_CHU_TRO',
+        'Tài khoản chưa có vai trò Chủ trọ. Vui lòng đăng ký bổ sung vai trò Chủ trọ.',
+        { soDienThoai: tk.soDienThoai },
+      );
+    }
+    return issueSession(tk, VaiTro.CHU_TRO, db);
+  }
+
+  const laKhachThue = await hasKhachThueRole(tk.maTaiKhoan, db);
+  if (!laKhachThue) {
+    throw new AppError(
+      403,
+      'CHUA_CO_VAI_TRO_KHACH_THUE',
+      'Vai trò Khách thuê chỉ được cấp khi Chủ trọ thêm bạn vào một hợp đồng.',
+    );
+  }
+  return issueSession(tk, VaiTro.KHACH_THUE, db);
 }
 
 export async function requestRegisterOtp(input: {
@@ -285,7 +324,59 @@ export async function verifyOtp(input: { otpToken: string; maOtp: string }) {
     };
   }
 
-  throw new AppError(400, 'HANH_DONG_OTP_CHUA_HO_TRO', 'Luồng xác minh OTP này chưa được kích hoạt.');
+  if (claims.hanhDong === 'DANG_NHAP') {
+    if (!claims.maTaiKhoan || !claims.vaiTro) {
+      throw new AppError(401, 'OTP_TOKEN_KHONG_HOP_LE', 'Phiên xác minh OTP không hợp lệ.');
+    }
+
+    const maTaiKhoan = claims.maTaiKhoan;
+    const updated = await verifyAndConsumeOtpInTx(
+      claims.soDienThoai,
+      claims.mucDich,
+      input.maOtp,
+      async (tx) => {
+        const tk = await tx.taiKhoan.findUnique({ where: { maTaiKhoan } });
+        if (!tk) {
+          throw new AppError(404, 'KHONG_TIM_THAY_TAI_KHOAN', 'Không tìm thấy tài khoản.');
+        }
+        return tx.taiKhoan.update({
+          where: { maTaiKhoan },
+          data: { daXacMinhSoDienThoai: true },
+        });
+      },
+    );
+
+    // Kiểm tra vai trò sau khi đã commit xác minh SĐT để lỗi 403 không làm mất trạng thái đã xác minh
+    return checkRoleAndIssueSession(updated, claims.vaiTro);
+  }
+
+  if (claims.hanhDong === 'QUEN_MAT_KHAU') {
+    if (!claims.maTaiKhoan) {
+      throw new AppError(401, 'OTP_TOKEN_KHONG_HOP_LE', 'Phiên xác minh OTP không hợp lệ.');
+    }
+
+    const maTaiKhoan = claims.maTaiKhoan;
+    const tk = await verifyAndConsumeOtpInTx(
+      claims.soDienThoai,
+      claims.mucDich,
+      input.maOtp,
+      async (tx) => {
+        const account = await tx.taiKhoan.findUnique({ where: { maTaiKhoan } });
+        if (!account) {
+          throw new AppError(404, 'KHONG_TIM_THAY_TAI_KHOAN', 'Không tìm thấy tài khoản.');
+        }
+        return account;
+      },
+    );
+
+    const resetToken = signResetToken(tk.maTaiKhoan, tk.matKhau);
+    return {
+      resetToken,
+      hetHanSauGiay: TOKEN_TTL.RESET_TOKEN_SECONDS,
+    };
+  }
+
+  throw new AppError(400, 'HANH_DONG_OTP_KHONG_HOP_LE', 'Hành động xác minh OTP không hợp lệ.');
 }
 
 export async function resendOtp(input: { otpToken: string }) {
@@ -305,5 +396,142 @@ export async function resendOtp(input: { otpToken: string }) {
   return {
     ok: true,
     ...otpMeta,
+  };
+}
+
+export async function login(input: { soDienThoai: string; matKhau: string; vaiTro: VaiTro }) {
+  const tk = await prisma.taiKhoan.findUnique({
+    where: { soDienThoai: input.soDienThoai },
+  });
+
+  if (!tk || !(await verifyPassword(input.matKhau, tk.matKhau))) {
+    throw new AppError(401, 'THONG_TIN_DANG_NHAP_KHONG_DUNG', 'Số điện thoại hoặc mật khẩu không đúng.');
+  }
+
+  if (!tk.daXacMinhSoDienThoai) {
+    const otpMeta = await issueOtp(tk.soDienThoai, MucDichOtp.XAC_MINH);
+    const otpToken = signOtpToken({
+      mucDich: MucDichOtp.XAC_MINH,
+      hanhDong: 'DANG_NHAP',
+      maTaiKhoan: tk.maTaiKhoan,
+      soDienThoai: tk.soDienThoai,
+      vaiTro: input.vaiTro,
+    });
+    return {
+      canXacMinhOtp: true as const,
+      otpToken,
+      ...otpMeta,
+    };
+  }
+
+  const session = await checkRoleAndIssueSession(tk, input.vaiTro);
+  return {
+    canXacMinhOtp: false as const,
+    ...session,
+  };
+}
+
+export async function refreshSession(input: { refreshToken: string }) {
+  const claims = verifyRefreshToken(input.refreshToken);
+  revokeJti(claims.jti, claims.exp);
+
+  const tk = await prisma.taiKhoan.findUnique({
+    where: { maTaiKhoan: claims.maTaiKhoan },
+  });
+
+  if (!tk || claims.pwv !== passwordVersion(tk.matKhau)) {
+    throw new AppError(401, 'PHIEN_HET_HAN', 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+  }
+
+  return checkRoleAndIssueSession(tk, claims.vaiTro);
+}
+
+export async function logout(maTaiKhoan: number, input: { refreshToken?: string }) {
+  await prisma.taiKhoan.update({
+    where: { maTaiKhoan },
+    data: { maThietBiNhanThongBao: null },
+  });
+
+  if (input.refreshToken) {
+    try {
+      const claims = verifyRefreshToken(input.refreshToken);
+      if (claims.maTaiKhoan === maTaiKhoan) {
+        revokeJti(claims.jti, claims.exp);
+      }
+    } catch {
+      // Bỏ qua nếu refresh token đã hết hạn hoặc đã thu hồi trước đó
+    }
+  }
+
+  return { ok: true };
+}
+
+export async function requestForgotPasswordOtp(input: { soDienThoai: string }) {
+  const tk = await prisma.taiKhoan.findUnique({
+    where: { soDienThoai: input.soDienThoai },
+    select: { maTaiKhoan: true, soDienThoai: true },
+  });
+
+  if (!tk) {
+    throw new AppError(
+      404,
+      'KHONG_TIM_THAY_TAI_KHOAN',
+      'Không tìm thấy tài khoản với số điện thoại này.',
+    );
+  }
+
+  const otpMeta = await issueOtp(tk.soDienThoai, MucDichOtp.QUEN_MAT_KHAU);
+  const otpToken = signOtpToken({
+    mucDich: MucDichOtp.QUEN_MAT_KHAU,
+    hanhDong: 'QUEN_MAT_KHAU',
+    maTaiKhoan: tk.maTaiKhoan,
+    soDienThoai: tk.soDienThoai,
+  });
+
+  return {
+    canXacMinhOtp: true as const,
+    otpToken,
+    ...otpMeta,
+  };
+}
+
+export async function resetForgotPassword(input: { resetToken: string; matKhauMoi: string }) {
+  const claims = verifyResetToken(input.resetToken);
+  const tk = await prisma.taiKhoan.findUnique({
+    where: { maTaiKhoan: claims.maTaiKhoan },
+  });
+
+  if (!tk || claims.pwv !== passwordVersion(tk.matKhau)) {
+    throw new AppError(
+      401,
+      'RESET_TOKEN_KHONG_HOP_LE',
+      'Phiên đặt lại mật khẩu không hợp lệ hoặc đã được sử dụng.',
+    );
+  }
+
+  const matKhauMoiBam = await hashPassword(input.matKhauMoi);
+  const updated = await prisma.taiKhoan.updateMany({
+    where: {
+      maTaiKhoan: tk.maTaiKhoan,
+      matKhau: tk.matKhau,
+    },
+    data: {
+      matKhau: matKhauMoiBam,
+      daXacMinhSoDienThoai: true,
+    },
+  });
+
+  if (updated.count !== 1) {
+    throw new AppError(
+      401,
+      'RESET_TOKEN_KHONG_HOP_LE',
+      'Phiên đặt lại mật khẩu không hợp lệ hoặc đã được sử dụng.',
+    );
+  }
+
+  revokeJti(claims.jti, claims.exp);
+  return {
+    ok: true,
+    message: 'Đặt lại mật khẩu thành công, vui lòng đăng nhập lại.',
   };
 }

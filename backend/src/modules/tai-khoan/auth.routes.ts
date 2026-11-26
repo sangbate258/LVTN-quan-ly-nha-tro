@@ -1,5 +1,11 @@
 import { Router } from 'express';
+import { requireAuth } from '../../middlewares/auth.js';
 import {
+  forgotPasswordRequestOtpSchema,
+  forgotPasswordResetSchema,
+  loginSchema,
+  logoutSchema,
+  refreshSchema,
   registerRequestOtpSchema,
   resendOtpSchema,
   upgradeLandlordSchema,
@@ -21,6 +27,12 @@ authRouter.post('/register/upgrade-landlord', async (req, res) => {
   res.json(result);
 });
 
+authRouter.post('/login', async (req, res) => {
+  const input = loginSchema.parse(req.body);
+  const result = await authService.login(input);
+  res.json(result);
+});
+
 authRouter.post('/otp/verify', async (req, res) => {
   const input = verifyOtpSchema.parse(req.body);
   const result = await authService.verifyOtp(input);
@@ -30,5 +42,29 @@ authRouter.post('/otp/verify', async (req, res) => {
 authRouter.post('/otp/resend', async (req, res) => {
   const input = resendOtpSchema.parse(req.body);
   const result = await authService.resendOtp(input);
+  res.json(result);
+});
+
+authRouter.post('/refresh', async (req, res) => {
+  const input = refreshSchema.parse(req.body);
+  const result = await authService.refreshSession(input);
+  res.json(result);
+});
+
+authRouter.post('/logout', requireAuth, async (req, res) => {
+  const input = logoutSchema.parse(req.body ?? {});
+  const result = await authService.logout(req.auth!.maTaiKhoan, input);
+  res.json(result);
+});
+
+authRouter.post('/forgot-password/request-otp', async (req, res) => {
+  const input = forgotPasswordRequestOtpSchema.parse(req.body);
+  const result = await authService.requestForgotPasswordOtp(input);
+  res.json(result);
+});
+
+authRouter.post('/forgot-password/reset', async (req, res) => {
+  const input = forgotPasswordResetSchema.parse(req.body);
+  const result = await authService.resetForgotPassword(input);
   res.json(result);
 });
