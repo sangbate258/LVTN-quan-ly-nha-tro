@@ -11,13 +11,12 @@
 - **Việc 1 — Nền tảng bảo mật, JWT, xử lý lỗi và enum dùng chung** — commit `8e03646`
   - Bổ sung quy tắc vai trò Khách thuê (`ngayRoi IS NULL` khi xem hợp đồng/phiếu/thông báo) vào `backend/prisma/RANG_BUOC_SERVICE.md`.
   - Tạo `packages/shared/src/auth.ts`, `backend/src/lib/{env,prisma,errors,password,jwt}.ts`, `backend/src/middlewares/auth.ts`, `backend/src/app.ts`.
-- **Việc 2 — Dịch vụ giả lập SMS, xử lý mã OTP (`MAOTP`) và database test** — đã hoàn thành (sẽ ghi hash commit ở lượt kế).
-  - Tạo `backend/src/lib/sms.ts` (giả lập SMS in console khi phát triển; chặn in OTP và báo 503 khi `NODE_ENV=production`).
-  - Tạo `backend/src/modules/tai-khoan/otp.service.ts` (OTP 6 số, băm bcrypt, hạn 5 phút, chờ gửi lại 60s, vô hiệu sau 5 lần sai, tiêu thụ OTP nguyên tử trong transaction).
-  - Tạo database riêng `quan_ly_nha_tro_test` trên MySQL Docker cổng 3307 và áp dụng migration `init` lên database test (không đụng database chính `quan_ly_nha_tro`).
+- **Việc 2 — Dịch vụ giả lập SMS, xử lý mã OTP (`MAOTP`) và database test** — commit `08dd2ff`
+  - Tạo `backend/src/lib/sms.ts`, `backend/src/modules/tai-khoan/otp.service.ts` và thiết lập DB test `quan_ly_nha_tro_test` trên MySQL Docker cổng 3307.
+- **Việc 3 — API đăng ký Chủ trọ mới, bổ sung vai trò Chủ trọ & xác minh/gửi lại OTP (2.3.1.1)** — đã hoàn thành (sẽ ghi hash commit ở lượt kế).
+  - Tạo `backend/src/modules/tai-khoan/{pending-register.store,auth.validation,auth.service,auth.routes}.ts`, gắn `/api/auth` vào `backend/src/app.ts`.
 
 ### Việc tiếp theo
-- **Việc 3**: API đăng ký Chủ trọ mới, bổ sung vai trò Chủ trọ, xác minh & gửi lại OTP (mục 2.3.1.1).
 - **Việc 4**: API đăng nhập theo vai trò, làm mới token, đăng xuất và quên mật khẩu (mục 2.3.1.2 – 2.3.1.4).
 - **Việc 5**: API hồ sơ, cập nhật họ tên, đổi mật khẩu, re-auth (`SCR-10`) và bộ kiểm thử tự động Nhóm A.
 
