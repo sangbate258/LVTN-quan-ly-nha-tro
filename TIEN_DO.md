@@ -51,3 +51,14 @@
 
 ### Đã chốt: vai trò Khách thuê và thành viên đã rời (29/11)
 - Rời giữa chừng (`ngayRoi` có giá trị): vẫn đăng nhập nhưng mất quyền xem dữ liệu hợp đồng đó. Ở đến lúc thanh lý (`ngayRoi` rỗng): vẫn xem lịch sử. Tài khoản hai vai trò đã rời hết thì vào thẳng Chủ trọ, không còn nút chuyển vai trò. Đã sửa `hasKhachThueRole`, thêm test, cập nhật `RANG_BUOC_SERVICE.md`.
+
+## 2026-11-29 (tiếp)
+
+### Nhóm A — Mobile (SCR-01 đến SCR-10) đã có bản chức năng
+- Nền tảng: `mobile/src/lib` (api client, lưu token SecureStore, làm mới phiên), nhóm route `(auth)` và `(app)` có tab theo vai trò.
+- SCR-01..06 (splash, chào, đăng nhập, đăng ký/bổ sung vai trò Chủ trọ, OTP, quên mật khẩu); SCR-07..10 (Tôi + chuyển vai trò + đăng xuất, thông tin tài khoản, đổi mật khẩu, popup xác thực lại).
+- Kiểm tra bằng script với backend và MySQL test thật; CHƯA thử trên điện thoại/giả lập. Giao diện mới là bản chức năng, chưa trau chuốt bằng Impeccable.
+
+### Việc tiếp theo
+- Chủ dự án thử trên điện thoại/web và duyệt Nhóm A; trau chuốt giao diện bằng Impeccable.
+- Nhóm B backend: nhà trọ, tài khoản nhận tiền, webhook, dịch vụ và đơn giá.
