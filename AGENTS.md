@@ -15,6 +15,8 @@ Hai vai trò dùng chung một app: **Chủ trọ** và **Khách thuê**.
 - `docs/SCREEN_INVENTORY.md` là danh sách màn hình (SCR-01 … SCR-65), đã đồng bộ với đặc tả mới.
 - `backend/prisma/RANG_BUOC_SERVICE.md`: ràng buộc nghiệp vụ mà service phải kiểm tra, trích từ đặc tả theo số mục. `backend/QUY_UOC_TRIEN_KHAI.md`: quy ước kỹ thuật đặc tả không nêu (định dạng API, cron, mã tham chiếu VietQR, làm tròn tiền, che log). Làm task nào thì đọc phần liên quan của hai file này.
 - **Không sửa tay file nào trong `docs/`. `docs/SCHEMA_20_BANG.md` chỉ được sinh lại bằng `scripts/extract-schema.mjs`.** Thấy đặc tả mâu thuẫn hoặc thiếu thì dừng lại và báo, không tự đoán.
+- Khi chủ dự án quyết làm khác đặc tả: ghi một dòng vào `CAN_SUA_LUAN_VAN.md` (chủ dự án dùng file này để sửa lại luận văn), và cập nhật `docs/SCREEN_INVENTORY.md` nếu đổi màn hình.
+- Thấy chỗ thừa, trùng lặp hoặc bất hợp lý (giao diện, nghiệp vụ, code) thì nói với chủ dự án kèm đề xuất, không tự lặng lẽ sửa và cũng không bỏ qua.
 
 ## 2. Cách làm việc
 

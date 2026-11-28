@@ -1,0 +1,11 @@
+# Những chỗ cần sửa lại trong luận văn (LVTN.docx)
+
+App đã làm khác với bản nghiệp vụ trong luận văn ở các mục dưới đây, theo quyết định của chủ dự án. Sửa xong trong file Word thì đánh dấu `[x]`. Khi gửi bản docx mới, AI sẽ chuyển lại thành `docs/SPEC_LUAN_VAN.md`.
+
+**Quy tắc cho AI:** mỗi khi app làm khác đặc tả theo quyết định của chủ dự án, thêm một dòng vào đây (ngày, mục luận văn, nội dung cũ → nội dung mới).
+
+| Xong | Ngày | Mục trong luận văn | Nội dung hiện tại trong luận văn | Cần sửa thành |
+| --- | --- | --- | --- | --- |
+| [ ] | 29/11/2026 | 2.3.1.5 Quy trình đổi mật khẩu (và use case, sơ đồ tuần tự/hoạt động tương ứng ở 3.2) | Người dùng vào mục "Tôi", chọn "Thông tin tài khoản" rồi chọn "Đổi mật khẩu". | Người dùng vào mục "Tôi" và chọn "Đổi mật khẩu" (không qua màn "Thông tin tài khoản"). |
+| [ ] | 29/11/2026 | 2.3.1.6 Quy trình cập nhật thông tin tài khoản (và use case, sơ đồ tương ứng ở 3.2) | Người dùng vào mục "Tôi", chọn "Thông tin tài khoản"; hệ thống hiển thị họ tên và số điện thoại; người dùng sửa họ tên và chọn "Lưu". | Mục "Tôi" hiển thị sẵn họ tên và số điện thoại. Người dùng bấm biểu tượng bút chì cạnh họ tên, sửa họ tên và chọn "Lưu". Không còn màn "Thông tin tài khoản" riêng. |
+| [ ] | 29/11/2026 | 3.3 Hệ thống màn hình (Hình "Giao diện mục Tôi") | Mục "Tôi" có dòng vai trò hiện tại và nút "Thông tin tài khoản". | Mục "Tôi" có ô họ tên + số điện thoại kèm nút bút chì, danh sách mục (Đổi mật khẩu, các mục quản lý), nút "Chuyển sang giao diện …" khi có hai vai trò, "Đăng xuất" ở cuối. Cập nhật lại ảnh chụp màn hình. |
