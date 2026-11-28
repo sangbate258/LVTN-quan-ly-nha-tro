@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { errorMessage } from '@/lib/api';
 
@@ -7,7 +7,7 @@ export function useAuthAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  async function run(action: () => Promise<void>) {
+  const run = useCallback(async (action: () => Promise<void>) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -20,7 +20,7 @@ export function useAuthAction() {
       running.current = false;
       setBusy(false);
     }
-  }
+  }, []);
 
   return { busy, error, run, setError };
 }

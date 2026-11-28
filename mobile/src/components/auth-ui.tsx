@@ -40,6 +40,11 @@ export function FormError({ message }: { message: string }) {
   return <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{message}</Text>;
 }
 
+export function FormStatus({ message }: { message: string }) {
+  if (!message) return null;
+  return <Text accessibilityLiveRegion="polite" role="status" style={styles.body}>{message}</Text>;
+}
+
 export function Button({ title, onPress, disabled = false, secondary = false }: {
   title: string;
   onPress: () => void;

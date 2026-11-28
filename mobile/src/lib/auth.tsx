@@ -18,6 +18,8 @@ interface AuthContextValue {
   signIn: (session: Session) => Promise<void>;
   signOut: () => Promise<void>;
   request: ReturnType<typeof createSessionClient>['request'];
+  account: Pick<ReturnType<typeof createSessionClient>,
+    'getAccount' | 'updateProfile' | 'changePassword' | 'reAuth' | 'switchRole'>;
   otp: OtpChallenge | null;
   setOtp: (otp: OtpChallenge | null) => void;
   startOtp: (result: OtpRequired, soDienThoai: string, returnTo: OtpChallenge['returnTo']) => void;
@@ -69,6 +71,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       },
       signOut: client.signOut,
       request: client.request,
+      account: client,
       otp,
       setOtp,
       startOtp: (result, soDienThoai, returnTo) => {

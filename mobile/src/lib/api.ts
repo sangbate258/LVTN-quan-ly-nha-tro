@@ -1,10 +1,29 @@
 import type { VaiTro } from '@lvtn/shared';
 
-export interface Session {
-  accessToken: string;
-  refreshToken: string;
+export interface Account {
+  maTaiKhoan: number;
+  hoTen: string;
+  soDienThoai: string;
+  laChuTro: boolean;
+  laKhachThue: boolean;
+}
+
+type SessionTokens = { accessToken: string; refreshToken: string };
+
+export interface Session extends SessionTokens {
   vaiTro: VaiTro;
-  taiKhoan: { maTaiKhoan: number; hoTen: string; soDienThoai: string };
+  taiKhoan: Account;
+}
+
+interface ChangePasswordInput {
+  matKhauHienTai: string;
+  matKhauMoi: string;
+  xacNhanMatKhauMoi: string;
+}
+
+interface ReAuthResult {
+  reAuthToken: string;
+  hetHanSauGiay: number;
 }
 
 export interface OtpTiming {
@@ -41,6 +60,7 @@ async function apiRequest<T>(
   path: string,
   body?: object,
   accessToken?: string,
+  method = body ? 'POST' : 'GET',
 ): Promise<T> {
   const baseUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) {
@@ -55,7 +75,7 @@ async function apiRequest<T>(
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch(baseUrl + path, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
@@ -127,11 +147,18 @@ export function createSessionClient(persist: (session: Session | null) => Promis
       return await send(original);
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401 ||
+          error.code === 'MAT_KHAU_HIEN_TAI_SAI' ||
           startedAt !== generation || !session) throw error;
       const next = session === original ? await refresh(original.refreshToken) : session;
       if (startedAt !== generation) throw error;
       return send(next);
     }
+  }
+
+  async function updateSession(send: (current: Session) => Promise<Session | null>) {
+    const startedAt = generation;
+    const next = await authenticated(send);
+    if (startedAt === generation) await setSession(next);
   }
 
   return {
@@ -140,15 +167,40 @@ export function createSessionClient(persist: (session: Session | null) => Promis
     request<T>(path: string, body?: object) {
       return authenticated((current) => apiRequest<T>(path, body, current.accessToken));
     },
-    async signOut() {
-      try {
-        await authenticated((current) => apiRequest('/api/auth/logout', {
+    getAccount() {
+      return authenticated((current) => apiRequest<Account>('/api/account/me', undefined, current.accessToken));
+    },
+    updateProfile(hoTen: string) {
+      return updateSession(async (current) => {
+        const taiKhoan = await apiRequest<Account>('/api/account/me', { hoTen }, current.accessToken, 'PATCH');
+        return { ...current, taiKhoan };
+      });
+    },
+    changePassword(input: ChangePasswordInput) {
+      return updateSession(async (current) => {
+        const { accessToken, refreshToken } = await apiRequest<SessionTokens>(
+          '/api/account/change-password', input, current.accessToken,
+        );
+        return { ...current, accessToken, refreshToken };
+      });
+    },
+    reAuth(matKhauHienTai: string) {
+      return authenticated((current) => apiRequest<ReAuthResult>('/api/account/re-auth', {
+        matKhauHienTai,
+      }, current.accessToken));
+    },
+    switchRole(vaiTro: VaiTro) {
+      return updateSession((current) => apiRequest<Session>('/api/auth/switch-role', {
+        vaiTro, refreshToken: current.refreshToken,
+      }, current.accessToken));
+    },
+    signOut() {
+      return updateSession(async (current) => {
+        await apiRequest('/api/auth/logout', {
           refreshToken: current.refreshToken,
-        }, current.accessToken));
-      } finally {
-        if (refreshInFlight) await refreshInFlight.catch(() => undefined);
-        await setSession(null);
-      }
+        }, current.accessToken);
+        return null;
+      });
     },
   };
 }
