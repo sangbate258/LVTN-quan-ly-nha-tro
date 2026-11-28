@@ -11,3 +11,4 @@ dist/
 
 # Tệp tạm do chủ dự án chép vào, không đưa lên git
 _inbox/
+.claude/settings.local.json
