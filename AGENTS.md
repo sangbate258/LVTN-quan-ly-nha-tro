@@ -3,6 +3,10 @@
 Dự án: ứng dụng di động quản lý nhà trọ quy mô nhỏ (luận văn tốt nghiệp).
 Hai vai trò dùng chung một app: **Chủ trọ** và **Khách thuê**.
 
+## 0. Bắt đầu / tiếp tục công việc
+
+Đọc `TIEN_DO.md` trước (trạng thái hiện tại, bước tiếp theo, cách chạy). Xong task thì cập nhật lại mục "Trạng thái hiện tại" và "Nhật ký" trong file đó.
+
 ## 1. Nguồn sự thật
 
 - `docs/SPEC_LUAN_VAN.md` là đặc tả gốc, **bản nghiệp vụ mới nhất (29/11/2026)**. Khi code và đặc tả khác nhau, đặc tả đúng.
