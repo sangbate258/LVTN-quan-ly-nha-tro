@@ -8,7 +8,8 @@ Số đã trả, số còn thiếu và công nợ **không lưu thành cột**: 
 
 ## Tài khoản và vai trò
 
-- Vai trò Chủ trọ là `laChuTro = true`. Vai trò Khách thuê là tài khoản từng có bản ghi trong `THANHVIENHOPDONG` (kể cả khi đã có `ngayRoi` hoặc hợp đồng đã thanh lý, để xem lịch sử). Nguồn: 2.3.1.2.
+- Vai trò Chủ trọ là `laChuTro = true`. Khách thuê là thành viên `THANHVIENHOPDONG`. Hai trường hợp khác nhau (chủ dự án chốt 29/11/2026): (1) thành viên **rời giữa chừng** (`ngayRoi` có giá trị) mất quyền xem hợp đồng, phiếu, chỉ số, thanh toán và không nhận thông báo mới của hợp đồng đó, chỉ còn xem nội dung chữ các thông báo cũ và mục "Tôi"; (2) thành viên **ở đến lúc thanh lý** (hợp đồng `DA_THANH_LY`, `ngayRoi` vẫn rỗng; thanh lý không ghi `ngayRoi`) vẫn xem toàn bộ lịch sử hợp đồng đó. Mọi API tra cứu dữ liệu thuê lọc `{ maTaiKhoan, ngayRoi: null }`; thêm điều kiện hợp đồng `DANG_HIEU_LUC` ở thao tác phát sinh mới (gửi sự cố, yêu cầu trả phòng). Nguồn: 2.3.1.2, 2.3.1.30.
+- Đăng nhập giao diện Khách thuê: tài khoản chỉ có vai trò Khách thuê và đã rời hết hợp đồng vẫn đăng nhập được, thấy "chưa có dữ liệu thuê". Tài khoản có cả `laChuTro`: chỉ có hai vai trò (nút "Chuyển vai trò", `laKhachThue`) khi còn ít nhất một bản ghi `ngayRoi` rỗng; đã rời hết thì vào thẳng Chủ trọ. Code: `hasKhachThueRole` trong `auth.service.ts`.
 - Đăng nhập không chọn vai trò. Một vai trò thì vào thẳng; hai vai trò thì mở vai trò dùng gần nhất trên thiết bị (chưa có thì Chủ trọ); đổi bằng nút "Chuyển vai trò", chỉ đổi giao diện, quyền luôn kiểm tra theo dữ liệu. Nguồn: 2.3.1.2.
 - Máy chủ không lưu phiên đăng nhập. Đăng xuất xóa `maThietBiNhanThongBao` của tài khoản. Nguồn: 2.3.1.3.
 - Đăng ký Chủ trọ bằng số đã có tài khoản Khách thuê: nhập mật khẩu hiện tại, xác minh OTP nếu số chưa xác minh, rồi bổ sung vai trò, giữ nguyên mật khẩu và họ tên. Nguồn: 2.3.1.1.

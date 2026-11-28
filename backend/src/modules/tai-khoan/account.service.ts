@@ -18,7 +18,7 @@ export async function getMe(auth: AuthContext) {
     throw new AppError(404, 'KHONG_TIM_THAY_TAI_KHOAN', 'Không tìm thấy tài khoản.');
   }
 
-  const laKhachThue = await hasKhachThueRole(tk.maTaiKhoan);
+  const laKhachThue = await hasKhachThueRole(tk);
   return toSafeTaiKhoan(tk, laKhachThue, auth.vaiTro);
 }
 
@@ -28,7 +28,7 @@ export async function updateProfile(auth: AuthContext, input: { hoTen: string })
     data: { hoTen: input.hoTen },
   });
 
-  const laKhachThue = await hasKhachThueRole(updated.maTaiKhoan);
+  const laKhachThue = await hasKhachThueRole(updated);
   return toSafeTaiKhoan(updated, laKhachThue, auth.vaiTro);
 }
 

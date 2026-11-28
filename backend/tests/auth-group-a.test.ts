@@ -425,11 +425,37 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
         daXacMinhSoDienThoai: true,
       },
     });
+    // Ở đến lúc thanh lý: ngayRoi vẫn rỗng nên vẫn có hai vai trò.
     await createTestContractForTenant(landlordOnly.maTaiKhoan, bothRoles.maTaiKhoan, {
       roomName: 'P102',
-      ngayRoi: new Date('2026-05-01'),
       trangThai: 'DA_THANH_LY',
     });
+
+    // Có hai vai trò nhưng đã rời hết hợp đồng: không còn vai trò Khách thuê để chuyển, vào thẳng Chủ trọ.
+    const bothLeft = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220010',
+        hoTen: 'Hai Vai Trò Đã Rời',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    await createTestContractForTenant(landlordOnly.maTaiKhoan, bothLeft.maTaiKhoan, {
+      roomName: 'P103',
+      ngayRoi: new Date('2026-05-01'),
+    });
+    const bothLeftLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220010',
+      matKhau: 'MatKhau123',
+      vaiTroGanNhat: VaiTro.KHACH_THUE,
+    });
+    assert.equal(bothLeftLogin.status, 200);
+    assert.equal(bothLeftLogin.data.vaiTro, VaiTro.CHU_TRO);
+    assert.equal((bothLeftLogin.data.taiKhoan as { laKhachThue: boolean }).laKhachThue, false);
+    const bothLeftSwitch = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.KHACH_THUE, refreshToken: bothLeftLogin.data.refreshToken }, String(bothLeftLogin.data.accessToken));
+    assert.equal(bothLeftSwitch.status, 403);
 
     const leftLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220008',

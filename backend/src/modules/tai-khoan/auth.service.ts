@@ -63,9 +63,14 @@ export function toSafeTaiKhoan(
   };
 }
 
-export async function hasKhachThueRole(maTaiKhoan: number, db: DbClient = prisma): Promise<boolean> {
+// Tài khoản chỉ có vai trò Khách thuê: còn đăng nhập được giao diện Khách thuê khi từng là thành viên (kể cả đã rời).
+// Tài khoản có thêm vai trò Chủ trọ: chỉ tính là có hai vai trò khi còn là thành viên chưa rời (ngayRoi rỗng); xem 2.3.1.2.
+export async function hasKhachThueRole(
+  tk: Pick<TaiKhoan, 'maTaiKhoan' | 'laChuTro'>,
+  db: DbClient = prisma,
+): Promise<boolean> {
   const count = await db.thanhVienHopDong.count({
-    where: { maTaiKhoan },
+    where: { maTaiKhoan: tk.maTaiKhoan, ...(tk.laChuTro ? { ngayRoi: null } : {}) },
   });
   return count > 0;
 }
@@ -75,7 +80,7 @@ export async function issueSession(
   vaiTro: VaiTro,
   db: DbClient = prisma,
 ): Promise<AuthSessionResponse> {
-  const laKhachThue = await hasKhachThueRole(tk.maTaiKhoan, db);
+  const laKhachThue = await hasKhachThueRole(tk, db);
   const accessToken = signAccessToken(tk.maTaiKhoan, vaiTro);
   const refreshToken = signRefreshToken(tk.maTaiKhoan, vaiTro, tk.matKhau);
   const soNhaTro =
@@ -109,7 +114,7 @@ export async function checkRoleAndIssueSession(
     return issueSession(tk, VaiTro.CHU_TRO, db);
   }
 
-  const laKhachThue = await hasKhachThueRole(tk.maTaiKhoan, db);
+  const laKhachThue = await hasKhachThueRole(tk, db);
   if (!laKhachThue) {
     throw new AppError(
       403,
@@ -122,7 +127,7 @@ export async function checkRoleAndIssueSession(
 
 async function issueLoginSession(tk: TaiKhoan, vaiTroGanNhat?: VaiTro) {
   const vaiTro = tk.laChuTro && (
-    vaiTroGanNhat !== VaiTro.KHACH_THUE || !(await hasKhachThueRole(tk.maTaiKhoan))
+    vaiTroGanNhat !== VaiTro.KHACH_THUE || !(await hasKhachThueRole(tk))
   ) ? VaiTro.CHU_TRO : VaiTro.KHACH_THUE;
   return checkRoleAndIssueSession(tk, vaiTro);
 }

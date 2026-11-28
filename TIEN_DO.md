@@ -49,5 +49,5 @@
 - Sửa lỗi cooldown OTP bị bỏ qua khi `ngayTao` làm tròn lên (DATETIME(0)).
 - Kiểm tra: `prisma validate`, typecheck backend/shared đạt; test backend 16/16 đạt.
 
-### Cần chủ dự án quyết
-- Tài khoản chỉ còn là thành viên đã rời (`ngayRoi` có giá trị) có còn đăng nhập được vai trò Khách thuê không? Code hiện giữ quyết định 26/11 (còn), đặc tả mới (2.3.1.2, bảng TAIKHOAN) ghi "chưa rời".
+### Đã chốt: vai trò Khách thuê và thành viên đã rời (29/11)
+- Rời giữa chừng (`ngayRoi` có giá trị): vẫn đăng nhập nhưng mất quyền xem dữ liệu hợp đồng đó. Ở đến lúc thanh lý (`ngayRoi` rỗng): vẫn xem lịch sử. Tài khoản hai vai trò đã rời hết thì vào thẳng Chủ trọ, không còn nút chuyển vai trò. Đã sửa `hasKhachThueRole`, thêm test, cập nhật `RANG_BUOC_SERVICE.md`.
