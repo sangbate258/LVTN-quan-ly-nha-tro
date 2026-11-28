@@ -3,22 +3,21 @@ import { useEffect, useState } from 'react';
 
 import { Body, Button, FormError, FormStatus, TextField } from '@/components/auth-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
-import { ApiError, authRequest, type OtpResult, type OtpTiming } from '@/lib/api';
-import type { OtpChallenge } from '@/lib/auth';
+import { ApiError, authRequest, isOtpSessionError, resendOtp, type OtpResult } from '@/lib/api';
+import { createOtpChallenge, type OtpChallenge } from '@/lib/auth';
 
-export function OtpForm({ challenge, onChallengeChange, onVerified, onRestart, restartTitle, submitTitle }: {
+export function OtpForm({ challenge, onChallengeChange, onVerified, onChangePhone, submitTitle }: {
   challenge: OtpChallenge;
   onChallengeChange: (challenge: OtpChallenge) => void;
   onVerified: (result: OtpResult) => Promise<void>;
-  onRestart: () => void;
-  restartTitle?: string;
+  onChangePhone?: () => void;
   submitTitle: string;
 }) {
   const { busy, error, run, setError } = useAuthAction();
   const [maOtp, setCode] = useState('');
   const [now, setNow] = useState(Date.now);
-  const [invalidChallenge, setInvalidChallenge] = useState(false);
   const [notice, setNotice] = useState('');
+  const [needsNewCode, setNeedsNewCode] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 250);
@@ -26,38 +25,38 @@ export function OtpForm({ challenge, onChallengeChange, onVerified, onRestart, r
   }, []);
 
   const wait = Math.max(0, Math.ceil((challenge.resendAt - now) / 1000));
-  const expired = now >= challenge.expiresAt;
-  const canVerify = !busy && !expired && !invalidChallenge && maOtp.length === AUTH_LIMITS.OTP_LENGTH;
+  const expired = needsNewCode || now >= challenge.expiresAt;
+  const canVerify = !busy && !expired && maOtp.length === AUTH_LIMITS.OTP_LENGTH;
 
   function submit() {
     if (!canVerify) return;
     void run(async () => {
-      const result = await send<OtpResult>('/otp/verify', { otpToken: challenge.otpToken, maOtp });
-      await onVerified(result);
+      const result = await authRequest<OtpResult>('/otp/verify', { otpToken: challenge.otpToken, maOtp })
+        .catch((error: unknown) => {
+          if (!isOtpSessionError(error) && !(error instanceof ApiError && error.code === 'OTP_HET_HAN')) throw error;
+          setNotice('');
+          setNeedsNewCode(true);
+          return null;
+        });
+      if (result) await onVerified(result);
     });
-  }
-
-  async function send<T>(path: string, body: object) {
-    try {
-      return await authRequest<T>(path, body);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) setInvalidChallenge(true);
-      throw error;
-    }
   }
 
   function resend() {
     void run(async () => {
       setNotice('');
       try {
-        const timing = await send<OtpTiming>('/otp/resend', { otpToken: challenge.otpToken });
-        const sentAt = Date.now();
-        setNow(sentAt);
-        onChallengeChange({
-          ...challenge,
-          resendAt: sentAt + timing.guiLaiSauGiay * 1000,
-          expiresAt: sentAt + timing.hetHanSauGiay * 1000,
+        const result = await resendOtp(challenge.otpToken, () => {
+          setNeedsNewCode(true);
+          return challenge.requestNewOtp();
         });
+        if (!result.canXacMinhOtp) {
+          await onVerified(result);
+          return;
+        }
+        setNow(Date.now());
+        onChallengeChange(createOtpChallenge(result, challenge.soDienThoai, challenge.requestNewOtp));
+        setNeedsNewCode(false);
         setCode('');
         setNotice('Đã gửi mã OTP mới.');
       } catch (error) {
@@ -82,17 +81,14 @@ export function OtpForm({ challenge, onChallengeChange, onVerified, onRestart, r
         maxLength={AUTH_LIMITS.OTP_LENGTH} value={maOtp} onChangeText={(value) => {
           setCode(value.replace(/\D/g, ''));
           setError('');
-        }} editable={!busy && !invalidChallenge} onSubmitEditing={submit} />
-      <FormStatus message={notice} />
-      {expired && !invalidChallenge && <Body>Mã OTP đã hết hạn. Hãy yêu cầu mã mới.</Body>}
+        }} editable={!busy} onSubmitEditing={submit} />
+      <FormStatus message={expired ? 'Mã OTP đã hết hạn, bấm Gửi lại mã để nhận mã mới' : notice} />
       <FormError message={error} />
       <Button title={busy ? 'Đang xử lý…' : submitTitle} onPress={submit} disabled={!canVerify} />
-      {!invalidChallenge && (
-        <Button title={wait ? `Gửi lại sau ${wait} giây` : 'Gửi lại mã OTP'}
-          secondary disabled={busy || wait > 0} onPress={resend} />
-      )}
-      {(invalidChallenge || restartTitle) && (
-        <Button title={restartTitle ?? 'Quay lại để bắt đầu lại'} secondary disabled={busy} onPress={onRestart} />
+      <Button title={wait ? `Gửi lại mã (${wait} giây)` : 'Gửi lại mã'}
+        secondary disabled={busy || wait > 0} onPress={resend} />
+      {onChangePhone && (
+        <Button title="Đổi số điện thoại" secondary disabled={busy} onPress={onChangePhone} />
       )}
     </>
   );

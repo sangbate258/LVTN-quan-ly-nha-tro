@@ -52,14 +52,12 @@ export default function RegisterScreen() {
     setConfirming(false);
     void run(async () => {
       try {
-        const result = upgradeMessage
-          ? await authRequest<LoginResult>('/register/upgrade-landlord', { soDienThoai: phone, matKhauHienTai })
-          : await authRequest<OtpRequired>('/register/request-otp', { hoTen, soDienThoai: phone, matKhau, xacNhanMatKhau });
+        const requestNewOtp = () => upgradeMessage
+          ? authRequest<LoginResult>('/register/upgrade-landlord', { soDienThoai: phone, matKhauHienTai })
+          : authRequest<OtpRequired>('/register/request-otp', { hoTen, soDienThoai: phone, matKhau, xacNhanMatKhau });
+        const result = await requestNewOtp();
         if (result.canXacMinhOtp) {
-          setPassword('');
-          setConfirmation('');
-          setCurrentPassword('');
-          setChallenge(createOtpChallenge(result, phone, '/dang-ky'));
+          setChallenge(createOtpChallenge(result, phone, requestNewOtp));
         } else {
           await signIn(result);
         }
@@ -80,6 +78,10 @@ export default function RegisterScreen() {
   }
 
   function changePhone() {
+    if (challenge) {
+      setPassword('');
+      setConfirmation('');
+    }
     setChallenge(null);
     setUpgradeMessage('');
     setCurrentPassword('');
@@ -95,8 +97,7 @@ export default function RegisterScreen() {
           challenge={challenge}
           onChallengeChange={setChallenge}
           submitTitle="Đăng ký ngay"
-          restartTitle="Đổi số điện thoại"
-          onRestart={changePhone}
+          onChangePhone={changePhone}
           onVerified={async (result) => {
             if ('resetToken' in result) throw new Error('Không thể hoàn tất đăng ký. Vui lòng thử lại.');
             await signIn(result);
@@ -131,9 +132,9 @@ export default function RegisterScreen() {
       <FormError message={error} />
       <Button title={busy ? 'Đang xử lý…' : upgradeMessage ? 'Bổ sung vai trò' : 'Đăng ký ngay'}
         disabled={busy || confirming} onPress={submit} />
-      {upgradeMessage && (
+      {upgradeMessage ? (
         <Button title="Dùng số điện thoại khác" secondary disabled={busy} onPress={changePhone} />
-      )}
+      ) : null}
       {existingLandlord && <Button title="Đến màn hình đăng nhập" secondary onPress={() => router.replace('/dang-nhap')} />}
       <ConfirmDialog
         visible={confirming}

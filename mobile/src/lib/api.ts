@@ -52,6 +52,11 @@ export class ApiError extends Error {
   }
 }
 
+export function isOtpSessionError(error: unknown) {
+  return error instanceof ApiError &&
+    (error.code === 'OTP_TOKEN_KHONG_HOP_LE' || error.code === 'PHIEN_DANG_KY_HET_HAN');
+}
+
 export function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : 'Đã xảy ra lỗi. Vui lòng thử lại.';
 }
@@ -103,6 +108,16 @@ async function apiRequest<T>(
 
 export function authRequest<T>(path: string, body: object) {
   return apiRequest<T>(`/api/auth${path}`, body);
+}
+
+export async function resendOtp(otpToken: string, requestNewOtp: () => Promise<LoginResult>): Promise<LoginResult> {
+  try {
+    const timing = await authRequest<OtpTiming>('/otp/resend', { otpToken });
+    return { ...timing, canXacMinhOtp: true, otpToken };
+  } catch (error) {
+    if (!isOtpSessionError(error)) throw error;
+    return requestNewOtp();
+  }
 }
 
 export function createSessionClient(persist: (session: Session | null) => Promise<void>) {

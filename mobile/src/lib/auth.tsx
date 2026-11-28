@@ -1,23 +1,23 @@
-import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, type Dispatch, type PropsWithChildren, type SetStateAction, useCallback, useContext, useEffect, useState } from 'react';
 
-import { ApiError, createSessionClient, errorMessage, type OtpRequired, type Session } from './api';
+import { ApiError, createSessionClient, errorMessage, type LoginResult, type OtpRequired, type Session } from './api';
 import { persistSession, readRefreshToken } from './auth-storage';
 
 export type OtpChallenge = OtpRequired & {
   soDienThoai: string;
-  returnTo: '/dang-nhap' | '/dang-ky' | '/quen-mat-khau';
+  requestNewOtp: () => Promise<LoginResult>;
   resendAt: number;
   expiresAt: number;
 };
 
 export function createOtpChallenge(
-  result: OtpRequired, soDienThoai: string, returnTo: OtpChallenge['returnTo'],
+  result: OtpRequired, soDienThoai: string, requestNewOtp: OtpChallenge['requestNewOtp'],
 ): OtpChallenge {
   const now = Date.now();
   return {
     ...result,
     soDienThoai,
-    returnTo,
+    requestNewOtp,
     resendAt: now + result.guiLaiSauGiay * 1000,
     expiresAt: now + result.hetHanSauGiay * 1000,
   };
@@ -34,8 +34,8 @@ interface AuthContextValue {
   account: Pick<ReturnType<typeof createSessionClient>,
     'getAccount' | 'updateProfile' | 'changePassword' | 'reAuth' | 'switchRole'>;
   otp: OtpChallenge | null;
-  setOtp: (otp: OtpChallenge | null) => void;
-  startOtp: (result: OtpRequired, soDienThoai: string, returnTo: OtpChallenge['returnTo']) => void;
+  setOtp: Dispatch<SetStateAction<OtpChallenge | null>>;
+  startOtp: (result: OtpRequired, soDienThoai: string, requestNewOtp: OtpChallenge['requestNewOtp']) => void;
   resetToken: string | null;
   setResetToken: (token: string | null) => void;
 }
@@ -87,8 +87,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
       account: client,
       otp,
       setOtp,
-      startOtp: (result, soDienThoai, returnTo) => {
-        setOtp(createOtpChallenge(result, soDienThoai, returnTo));
+      startOtp: (result, soDienThoai, requestNewOtp) => {
+        setOtp(createOtpChallenge(result, soDienThoai, requestNewOtp));
       },
       resetToken,
       setResetToken,

@@ -19,9 +19,10 @@ export default function LoginScreen() {
   function submit() {
     void run(async () => {
       const vaiTroGanNhat = await readLastRole();
-      const result = await authRequest<LoginResult>('/login', { soDienThoai, matKhau, vaiTroGanNhat });
+      const requestNewOtp = () => authRequest<LoginResult>('/login', { soDienThoai, matKhau, vaiTroGanNhat });
+      const result = await requestNewOtp();
       if (result.canXacMinhOtp) {
-        startOtp(result, soDienThoai, '/dang-nhap');
+        startOtp(result, soDienThoai, requestNewOtp);
         setPassword('');
         router.push('/xac-minh-otp');
       } else {

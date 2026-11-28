@@ -24,8 +24,9 @@ export default function ForgotPasswordScreen() {
         setOtp(null);
         router.dismissTo({ pathname: '/dang-nhap', params: { datLai: '1' } });
       } else {
-        const result = await authRequest<OtpRequired>('/forgot-password/request-otp', { soDienThoai });
-        startOtp(result, soDienThoai, '/quen-mat-khau');
+        const requestNewOtp = () => authRequest<OtpRequired>('/forgot-password/request-otp', { soDienThoai });
+        const result = await requestNewOtp();
+        startOtp(result, soDienThoai, requestNewOtp);
         router.push('/xac-minh-otp');
       }
     });
