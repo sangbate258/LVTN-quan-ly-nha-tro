@@ -25,7 +25,6 @@ export interface RefreshTokenClaims {
   vaiTro: VaiTro;
   pwv: string;
   jti: string;
-  exp?: number;
 }
 
 export interface OtpTokenClaims {
@@ -44,7 +43,6 @@ export interface ResetTokenClaims {
   maTaiKhoan: number;
   pwv: string;
   jti: string;
-  exp?: number;
 }
 
 export interface ReAuthTokenClaims {
@@ -62,44 +60,8 @@ export const TOKEN_TTL = {
   REAUTH_TOKEN_SECONDS: 5 * 60,
 } as const;
 
-// shortcut: danh sách thu hồi token nằm trên RAM (mất khi khởi động lại server) vì giữ nguyên 20 bảng schema.prisma
-const revokedJtis = new Map<string, number>();
-
 function deriveSecret(purpose: TokenPurpose): string {
   return crypto.createHmac('sha256', env.JWT_SECRET).update(`lvtn:${purpose}`).digest('hex');
-}
-
-function pruneRevokedJtis(nowMs = Date.now()): void {
-  for (const [jti, expMs] of revokedJtis.entries()) {
-    if (expMs <= nowMs) {
-      revokedJtis.delete(jti);
-    }
-  }
-}
-
-export function revokeJti(jti: string, expSeconds?: number): void {
-  const nowMs = Date.now();
-  pruneRevokedJtis(nowMs);
-  const expMs = expSeconds ? expSeconds * 1000 : nowMs + TOKEN_TTL.REFRESH_SECONDS * 1000;
-  if (expMs > nowMs) {
-    revokedJtis.set(jti, expMs);
-  }
-}
-
-export function isJtiRevoked(jti: string): boolean {
-  const expMs = revokedJtis.get(jti);
-  if (expMs === undefined) {
-    return false;
-  }
-  if (expMs <= Date.now()) {
-    revokedJtis.delete(jti);
-    return false;
-  }
-  return true;
-}
-
-export function clearRevokedJtisForTest(): void {
-  revokedJtis.clear();
 }
 
 export function passwordVersion(passwordHash: string): string {
@@ -215,9 +177,6 @@ function verifyTypedToken<T extends { typ: TokenPurpose; jti: string }>(
   try {
     const decoded = jwt.verify(token, deriveSecret(expectedType));
     if (typeof decoded !== 'object' || decoded === null || decoded.typ !== expectedType || !decoded.jti) {
-      throw new AppError(401, errorCode, errorMessage);
-    }
-    if (isJtiRevoked(decoded.jti)) {
       throw new AppError(401, errorCode, errorMessage);
     }
     return decoded as T;

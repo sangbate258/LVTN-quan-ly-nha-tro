@@ -2,15 +2,18 @@
 import { AUTH_LIMITS } from '@lvtn/shared';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
+import { Keyboard } from 'react-native';
 
 import { Body, Button, FormError, Screen, TextField } from '@/components/auth-ui';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { OtpForm } from '@/components/otp-form';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { ApiError, authRequest, type LoginResult, type OtpRequired } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { createOtpChallenge, useAuth, type OtpChallenge } from '@/lib/auth';
 
 export default function RegisterScreen() {
   const router = useRouter();
-  const { signIn, startOtp } = useAuth();
+  const { signIn } = useAuth();
   const { busy, error, run, setError } = useAuthAction();
   const [hoTen, setName] = useState('');
   const [soDienThoai, setPhone] = useState('');
@@ -19,20 +22,44 @@ export default function RegisterScreen() {
   const [matKhauHienTai, setCurrentPassword] = useState('');
   const [upgradeMessage, setUpgradeMessage] = useState('');
   const [existingLandlord, setExistingLandlord] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [challenge, setChallenge] = useState<OtpChallenge | null>(null);
+  const phone = soDienThoai.trim().replace(/[\s.-]/g, '').replace(/^\+84/, '0');
+  const title = upgradeMessage ? 'Bổ sung vai trò Chủ trọ' : 'Đăng ký tài khoản Chủ trọ';
 
   function submit() {
+    if (busy || confirming) return;
+    setExistingLandlord(false);
+    if (upgradeMessage) {
+      if (!matKhauHienTai) return setError('Vui lòng nhập mật khẩu hiện tại.');
+      requestRegistration();
+      return;
+    }
+    if (!hoTen.trim()) return setError('Họ tên không được để trống.');
+    if (!/^0\d{9}$/.test(phone)) return setError('Số điện thoại không hợp lệ.');
+    if (!matKhau.trim() ||
+        matKhau.length < AUTH_LIMITS.PASSWORD_MIN_LENGTH || matKhau.length > AUTH_LIMITS.PASSWORD_MAX_LENGTH) {
+      return setError(`Mật khẩu phải có từ ${AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến ${AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.`);
+    }
+    if (matKhau !== xacNhanMatKhau) return setError('Mật khẩu xác nhận không khớp.');
+
+    setError('');
+    Keyboard.dismiss();
+    setConfirming(true);
+  }
+
+  function requestRegistration() {
+    setConfirming(false);
     void run(async () => {
-      setExistingLandlord(false);
       try {
         const result = upgradeMessage
-          ? await authRequest<LoginResult>('/register/upgrade-landlord', { soDienThoai, matKhauHienTai })
-          : await authRequest<OtpRequired>('/register/request-otp', { hoTen, soDienThoai, matKhau, xacNhanMatKhau });
+          ? await authRequest<LoginResult>('/register/upgrade-landlord', { soDienThoai: phone, matKhauHienTai })
+          : await authRequest<OtpRequired>('/register/request-otp', { hoTen, soDienThoai: phone, matKhau, xacNhanMatKhau });
         if (result.canXacMinhOtp) {
           setPassword('');
           setConfirmation('');
           setCurrentPassword('');
-          startOtp(result, soDienThoai, '/dang-ky');
-          router.push('/xac-minh-otp');
+          setChallenge(createOtpChallenge(result, phone, '/dang-ky'));
         } else {
           await signIn(result);
         }
@@ -52,8 +79,35 @@ export default function RegisterScreen() {
     });
   }
 
+  function changePhone() {
+    setChallenge(null);
+    setUpgradeMessage('');
+    setCurrentPassword('');
+    setExistingLandlord(false);
+    setError('');
+  }
+
+  if (challenge) {
+    return (
+      <Screen title={title}>
+        {!upgradeMessage && <Body>Họ và tên {hoTen.trim()}</Body>}
+        <OtpForm
+          challenge={challenge}
+          onChallengeChange={setChallenge}
+          submitTitle="Đăng ký ngay"
+          restartTitle="Đổi số điện thoại"
+          onRestart={changePhone}
+          onVerified={async (result) => {
+            if ('resetToken' in result) throw new Error('Không thể hoàn tất đăng ký. Vui lòng thử lại.');
+            await signIn(result);
+          }}
+        />
+      </Screen>
+    );
+  }
+
   return (
-    <Screen title={upgradeMessage ? 'Bổ sung vai trò Chủ trọ' : 'Đăng ký tài khoản Chủ trọ'}>
+    <Screen title={title}>
       {upgradeMessage ? (
         <>
           <Body>{upgradeMessage}</Body>
@@ -66,7 +120,7 @@ export default function RegisterScreen() {
           <TextField label="Họ và tên" autoComplete="name" autoCapitalize="words"
             maxLength={AUTH_LIMITS.HO_TEN_MAX_LENGTH} value={hoTen} onChangeText={setName} editable={!busy} />
           <TextField label="Số điện thoại" autoComplete="tel" keyboardType="phone-pad"
-            value={soDienThoai} onChangeText={setPhone} editable={!busy} />
+            value={soDienThoai} onChangeText={setPhone} editable={!busy && !confirming} />
           <Body>Mật khẩu từ {AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến {AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.</Body>
           <TextField label="Mật khẩu" autoComplete="new-password" secureTextEntry
             value={matKhau} onChangeText={setPassword} editable={!busy} />
@@ -75,17 +129,19 @@ export default function RegisterScreen() {
         </>
       )}
       <FormError message={error} />
-      <Button title={busy ? 'Đang xử lý…' : upgradeMessage ? 'Bổ sung vai trò' : 'Gửi mã OTP'}
-        disabled={busy} onPress={submit} />
+      <Button title={busy ? 'Đang xử lý…' : upgradeMessage ? 'Bổ sung vai trò' : 'Đăng ký ngay'}
+        disabled={busy || confirming} onPress={submit} />
       {upgradeMessage && (
-        <Button title="Dùng số điện thoại khác" secondary disabled={busy} onPress={() => {
-          setUpgradeMessage('');
-          setCurrentPassword('');
-          setExistingLandlord(false);
-          setError('');
-        }} />
+        <Button title="Dùng số điện thoại khác" secondary disabled={busy} onPress={changePhone} />
       )}
       {existingLandlord && <Button title="Đến màn hình đăng nhập" secondary onPress={() => router.replace('/dang-nhap')} />}
+      <ConfirmDialog
+        visible={confirming}
+        message={`Chúng tôi sẽ gửi mã OTP đến số ${phone} để xác minh.`}
+        confirmTitle="Gửi OTP"
+        onCancel={() => setConfirming(false)}
+        onConfirm={requestRegistration}
+      />
     </Screen>
   );
 }

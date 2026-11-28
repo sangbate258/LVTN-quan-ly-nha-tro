@@ -99,11 +99,10 @@ async function run() {
     assert.ok(saved.session === null);
     const result = await prisma.taiKhoan.findUniqueOrThrow({ where: { maTaiKhoan } });
     assert.equal(result.maThietBiNhanThongBao, null);
-    await assert.rejects(
-      authRequest('/refresh', { refreshToken: beforeReAuth?.refreshToken }),
-      (error) => error instanceof ApiError && error.status === 401,
-    );
-    console.log('Đăng xuất, xóa phiên cục bộ và mã thiết bị trên MySQL: đạt');
+    assert.ok(beforeReAuth);
+    const afterLogout = await authRequest<Session>('/refresh', { refreshToken: beforeReAuth.refreshToken });
+    assert.equal(afterLogout.taiKhoan.maTaiKhoan, maTaiKhoan);
+    console.log('Đăng xuất xóa phiên cục bộ và mã thiết bị trên MySQL. Refresh token còn hạn vẫn dùng được.');
   } finally {
     await prisma.thanhVienHopDong.deleteMany({ where: { maTaiKhoan } });
     if (maNhaTro !== undefined) {

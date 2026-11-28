@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { after, before, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type http from 'node:http';
 import express from 'express';
 import { MucDichOtp, VaiTro } from '@lvtn/shared';
 import { hashPassword, verifyPassword } from '../src/lib/password.js';
 import {
-  clearRevokedJtisForTest,
   passwordVersion,
-  revokeJti,
   signAccessToken,
   signOtpToken,
   signReAuthToken,
@@ -25,14 +23,6 @@ import { requireAuth, requireRole } from '../src/middlewares/auth.js';
 import { createApp } from '../src/app.js';
 
 describe('Nền tảng bảo mật Nhóm A', () => {
-  before(() => {
-    clearRevokedJtisForTest();
-  });
-
-  after(() => {
-    clearRevokedJtisForTest();
-  });
-
   it('băm mật khẩu bằng bcryptjs và đối chiếu chính xác', async () => {
     const hash = await hashPassword('MatKhau@123');
     assert.ok(hash.startsWith('$2'));
@@ -76,9 +66,6 @@ describe('Nền tảng bảo mật Nhóm A', () => {
     assert.equal(otpClaims.pendingId, 'pending-123');
     assert.equal(verifyResetToken(reset).maTaiKhoan, 10);
     assert.equal(verifyReAuthToken(reAuth).maTaiKhoan, 10);
-
-    revokeJti(refreshClaims.jti, refreshClaims.exp);
-    assert.throws(() => verifyRefreshToken(refresh), AppError);
   });
 
   it('GET /health trả về { ok: true } và middleware phân quyền chặn sai vai trò', async () => {

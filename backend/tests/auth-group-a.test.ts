@@ -6,7 +6,6 @@ import type http from 'node:http';
 import { VaiTro } from '@lvtn/shared';
 import { createApp } from '../src/app.js';
 import { env } from '../src/lib/env.js';
-import { clearRevokedJtisForTest } from '../src/lib/jwt.js';
 import { hashPassword, verifyPassword } from '../src/lib/password.js';
 import { prisma } from '../src/lib/prisma.js';
 import { resetSmsSender, setSmsSenderForTest } from '../src/lib/sms.js';
@@ -153,7 +152,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
   beforeEach(async () => {
     lastOtp = '';
     clearPendingRegistrationsForTest();
-    clearRevokedJtisForTest();
     setSmsSenderForTest({
       async sendOtp(_phone, maOtp) {
         lastOtp = maOtp;
@@ -165,7 +163,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
   after(async () => {
     resetSmsSender();
     clearPendingRegistrationsForTest();
-    clearRevokedJtisForTest();
     await cleanupTestData();
     if (server) {
       await new Promise<void>((resolve, reject) => {
@@ -528,7 +525,8 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(switchedBack.data.vaiTro, VaiTro.KHACH_THUE);
     const replaySwitch = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
       { vaiTro: VaiTro.CHU_TRO, refreshToken: tc9Login.data.refreshToken }, String(tc9Login.data.accessToken));
-    assert.equal(replaySwitch.status, 401);
+    assert.equal(replaySwitch.status, 200);
+    assert.equal(replaySwitch.data.vaiTro, VaiTro.CHU_TRO);
     const refreshed = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
       refreshToken: switchedBack.data.refreshToken,
     });
@@ -593,7 +591,7 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     }
   });
 
-  it('TC 10 + Refresh token rotation + Đăng xuất: quên mật khẩu, làm mới phiên và thu hồi token', async () => {
+  it('TC 10 + Đăng xuất: đặt lại mật khẩu, làm mới phiên và xóa mã thiết bị', async () => {
     await prisma.taiKhoan.create({
       data: {
         soDienThoai: '0922220010',
@@ -619,11 +617,10 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     const rotatedRefresh = String(refreshRes.data.refreshToken);
     assert.notEqual(rotatedRefresh, oldRefresh);
 
-    // Refresh token cũ sau khi xoay vòng không dùng lại được
     const replayRefresh = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
       refreshToken: oldRefresh,
     });
-    assert.equal(replayRefresh.status, 401);
+    assert.equal(replayRefresh.status, 200);
 
     // Quên mật khẩu: SĐT chưa đăng ký -> 404
     const notFoundForgot = await apiJson(baseUrl, 'POST', '/api/auth/forgot-password/request-otp', {
@@ -682,7 +679,7 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     });
     assert.equal(loginNewPass.status, 200);
 
-    // Đăng xuất: xóa maThietBiNhanThongBao và thu hồi refreshToken
+    // Đăng xuất xóa mã thiết bị và vẫn chấp nhận body từ app cũ.
     const logoutRes = await apiJson(
       baseUrl,
       'POST',
@@ -698,10 +695,10 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     const refreshAfterLogout = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
       refreshToken: loginNewPass.data.refreshToken,
     });
-    assert.equal(refreshAfterLogout.status, 401);
+    assert.equal(refreshAfterLogout.status, 200);
     const switchAfterLogout = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
       { vaiTro: VaiTro.CHU_TRO, refreshToken: loginNewPass.data.refreshToken }, String(loginNewPass.data.accessToken));
-    assert.equal(switchAfterLogout.status, 401);
+    assert.equal(switchAfterLogout.status, 200);
   });
 
   it('Hồ sơ, cập nhật họ tên, đổi mật khẩu, Re-Auth (SCR-10) và device token (2.3.1.5 - 2.3.1.6)', async () => {

@@ -4,7 +4,6 @@ import { AppError } from '../../lib/errors.js';
 import {
   TOKEN_TTL,
   passwordVersion,
-  revokeJti,
   signAccessToken,
   signOtpToken,
   signRefreshToken,
@@ -453,7 +452,6 @@ export async function switchRole(maTaiKhoan: number, input: { vaiTro: VaiTro; re
 
 export async function refreshSession(input: { refreshToken: string; vaiTro?: VaiTro }) {
   const claims = verifyRefreshToken(input.refreshToken);
-  revokeJti(claims.jti, claims.exp);
 
   const tk = await prisma.taiKhoan.findUnique({
     where: { maTaiKhoan: claims.maTaiKhoan },
@@ -466,22 +464,11 @@ export async function refreshSession(input: { refreshToken: string; vaiTro?: Vai
   return checkRoleAndIssueSession(tk, input.vaiTro ?? claims.vaiTro);
 }
 
-export async function logout(maTaiKhoan: number, input: { refreshToken?: string }) {
+export async function logout(maTaiKhoan: number) {
   await prisma.taiKhoan.update({
     where: { maTaiKhoan },
     data: { maThietBiNhanThongBao: null },
   });
-
-  if (input.refreshToken) {
-    try {
-      const claims = verifyRefreshToken(input.refreshToken);
-      if (claims.maTaiKhoan === maTaiKhoan) {
-        revokeJti(claims.jti, claims.exp);
-      }
-    } catch {
-      // Bỏ qua nếu refresh token đã hết hạn hoặc đã thu hồi trước đó
-    }
-  }
 
   return { ok: true };
 }
@@ -549,7 +536,6 @@ export async function resetForgotPassword(input: { resetToken: string; matKhauMo
     );
   }
 
-  revokeJti(claims.jti, claims.exp);
   return {
     ok: true,
     message: 'Đặt lại mật khẩu thành công, vui lòng đăng nhập lại.',

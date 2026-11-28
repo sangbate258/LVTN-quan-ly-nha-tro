@@ -10,6 +10,19 @@ export type OtpChallenge = OtpRequired & {
   expiresAt: number;
 };
 
+export function createOtpChallenge(
+  result: OtpRequired, soDienThoai: string, returnTo: OtpChallenge['returnTo'],
+): OtpChallenge {
+  const now = Date.now();
+  return {
+    ...result,
+    soDienThoai,
+    returnTo,
+    resendAt: now + result.guiLaiSauGiay * 1000,
+    expiresAt: now + result.hetHanSauGiay * 1000,
+  };
+}
+
 interface AuthContextValue {
   session: Session | null;
   checkingSession: boolean;
@@ -75,14 +88,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       otp,
       setOtp,
       startOtp: (result, soDienThoai, returnTo) => {
-        const now = Date.now();
-        setOtp({
-          ...result,
-          soDienThoai,
-          returnTo,
-          resendAt: now + result.guiLaiSauGiay * 1000,
-          expiresAt: now + result.hetHanSauGiay * 1000,
-        });
+        setOtp(createOtpChallenge(result, soDienThoai, returnTo));
       },
       resetToken,
       setResetToken,

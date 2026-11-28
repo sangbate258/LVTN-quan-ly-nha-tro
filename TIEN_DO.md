@@ -26,7 +26,7 @@
 - Triển khai Nhóm A phần Mobile (`SCR-01` đến `SCR-10`) hoặc Nhóm B phần Backend (Quản lý nhà trọ, tài khoản ngân hàng nhận tiền, webhook biến động số dư, dịch vụ & đơn giá).
 
 ### Hạn chế / Chỗ đang vướng
-- **Danh sách thu hồi refresh token nằm trên RAM, mất khi khởi động lại server** (do giữ nguyên 20 bảng trong `schema.prisma`, không thêm bảng session).
+- Máy chủ không lưu phiên đăng nhập. Đăng xuất xóa mã thiết bị trên máy chủ và thông tin xác thực trên app. Refresh token còn hiệu lực đến khi hết hạn hoặc mật khẩu thay đổi.
 - **Dữ liệu đăng ký tạm chờ xác minh OTP** (gồm mật khẩu đã băm) cũng lưu trên RAM server với thời hạn 10 phút, mất nếu server khởi động lại trong lúc người dùng chưa nhập xong OTP (không đặt mật khẩu hay mật khẩu đã băm vào `otpToken`).
 - **Dịch vụ SMS OTP hiện mới giả lập** (in mã OTP ra console ở môi trường phát triển; chặn in OTP và trả lỗi `503` khi `NODE_ENV=production` do chưa kết nối cổng SMS thật).
 
@@ -41,7 +41,7 @@
 
 ### Việc tiếp theo cho Codex sau khi duyệt schema
 - Migration + cập nhật `schema.prisma`, `packages/shared`, test Nhóm A.
-- Sửa code Nhóm A lệch nghiệp vụ mới: đăng nhập không còn tham số `vaiTro` (mục 2.3.1.2; hệ thống tự chọn giao diện, nhớ vai trò gần nhất trên thiết bị); đăng xuất xóa `maThietBiNhanThongBao` (đã có) và máy chủ không lưu phiên (danh sách thu hồi token trên RAM là bổ sung của Nhóm A, giữ hay bỏ do chủ dự án quyết).
+- Sửa code Nhóm A lệch nghiệp vụ mới: đăng nhập không còn tham số `vaiTro` (mục 2.3.1.2; hệ thống tự chọn giao diện, nhớ vai trò gần nhất trên thiết bị). Đăng xuất xóa `maThietBiNhanThongBao` và máy chủ không lưu phiên (mục 2.3.1.3).
 
 ### Đã xong: sửa schema theo nghiệp vụ mới (chủ dự án đã duyệt 11 bảng)
 - Migration `20261128200641_dong_bo_nghiep_vu_moi`; `schema.prisma` khớp `docs/SCHEMA_20_BANG.md` (20 bảng).
