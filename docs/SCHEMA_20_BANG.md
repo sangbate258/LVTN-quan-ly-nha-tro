@@ -2,15 +2,7 @@
 
 # Mô hình dữ liệu vật lý — 20 bảng
 
-Mô hình dữ liệu mức vật lý mô tả chi tiết 20 bảng được cài đặt trên hệ
-quản trị cơ sở dữ liệu MySQL thông qua Prisma ORM. Trong các bảng dưới
-đây, cột K đánh dấu khóa chính, U đánh dấu giá trị không trùng, M đánh
-dấu thuộc tính bắt buộc và F đánh dấu khóa ngoại. Kiểu ENUM liệt kê các
-giá trị hợp lệ của thuộc tính trạng thái hoặc phân loại; kiểu JSON lưu
-dữ liệu có cấu trúc không cần truy vấn riêng. Số tiền được lưu bằng kiểu
-DECIMAL(15,0) theo đơn vị đồng vì tiền Việt Nam không có phần lẻ. Hình
-ảnh được lưu thành tệp trên máy chủ, cơ sở dữ liệu chỉ lưu đường dẫn đến
-tệp.
+Mô hình dữ liệu mức vật lý mô tả chi tiết 20 bảng được cài đặt trên hệ quản trị cơ sở dữ liệu MySQL thông qua Prisma ORM. Trong các bảng dưới đây, cột K đánh dấu khóa chính, U đánh dấu giá trị không trùng, M đánh dấu thuộc tính bắt buộc và F đánh dấu khóa ngoại. Kiểu ENUM liệt kê các giá trị hợp lệ của thuộc tính trạng thái hoặc phân loại; kiểu JSON lưu dữ liệu có cấu trúc không cần truy vấn riêng. Số tiền được lưu bằng kiểu DECIMAL(15,0) theo đơn vị đồng vì tiền Việt Nam không có phần lẻ. Hình ảnh được lưu thành tệp trên máy chủ, cơ sở dữ liệu chỉ lưu đường dẫn đến tệp.
 
 ## TAIKHOAN
 
@@ -22,15 +14,19 @@ Mô tả: Bảng TAIKHOAN lưu tài khoản đăng nhập của Chủ trọ và 
 | soDienThoai | VARCHAR(15) |  | x | x |  | Số điện thoại đăng nhập, không trùng giữa các tài khoản |
 | matKhau | VARCHAR(255) |  |  | x |  | Mật khẩu đã băm, không lưu dạng gốc |
 | hoTen | VARCHAR(100) |  |  | x |  | Họ tên người dùng |
-| laChuTro | BOOLEAN |  |  | x |  | Tài khoản có vai trò Chủ trọ; vai trò Khách thuê được xác định khi tài khoản là thành viên của hợp đồng |
+| laChuTro | BOOLEAN |  |  | x |  | Tài khoản có vai trò Chủ trọ; vai trò Khách thuê được xác định khi tài khoản là thành viên chưa rời của hợp đồng. |
 | daXacMinhSoDienThoai | BOOLEAN |  |  | x |  | Số điện thoại đã được xác minh bằng mã OTP hay chưa |
-| maThietBiNhanThongBao | VARCHAR(255) |  |  |  |  | Mã thiết bị để gửi thông báo đẩy; rỗng nếu chưa cấp quyền |
+| maThietBiNhanThongBao | VARCHAR(255) |  |  |  |  | Mã thiết bị để gửi thông báo đẩy; rỗng nếu chưa cấp quyền hoặc khi người dùng đăng xuất |
+| maNganHang | VARCHAR(20) |  |  |  |  | Mã ngân hàng nhận tiền theo chuẩn VietQR của Chủ trọ; rỗng nếu chưa thiết lập hoặc không phải Chủ trọ |
+| soTaiKhoan | VARCHAR(30) |  |  |  |  | Số tài khoản nhận tiền của Chủ trọ, dùng chung cho các nhà trọ của Chủ trọ |
+| tenChuTaiKhoan | VARCHAR(100) |  |  |  |  | Tên chủ tài khoản nhận tiền |
+| khoaXacThucWebhook | VARCHAR(255) |  |  |  |  | Khóa kiểm tra thông báo biến động số dư; rỗng nếu Chủ trọ chưa kết nối dịch vụ |
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 | ngayCapNhat | DATETIME |  |  | x |  | Thời điểm cập nhật gần nhất |
 
 ## NHATRO
 
-Mô tả: Bảng NHATRO lưu thông tin nhà trọ của Chủ trọ, gồm thiết lập lập phiếu báo phí và tài khoản ngân hàng nhận tiền riêng của từng nhà trọ.
+Mô tả: Bảng NHATRO lưu thông tin nhà trọ của Chủ trọ, gồm thiết lập lập phiếu báo phí.
 
 | Thuộc tính | Kiểu | K | U | M | F | Diễn giải |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -40,12 +36,10 @@ Mô tả: Bảng NHATRO lưu thông tin nhà trọ của Chủ trọ, gồm thi�
 | diaChi | VARCHAR(255) |  |  | x |  | Địa chỉ nhà trọ |
 | ngayLapPhieu | TINYINT |  |  | x |  | Ngày trong tháng dự kiến lập phiếu báo phí, từ 1 đến 28 |
 | soNgayHanThanhToan | INT |  |  | x |  | Số ngày cho phép thanh toán tính từ ngày phát hành phiếu |
-| maNganHang | VARCHAR(20) |  |  |  |  | Mã ngân hàng nhận tiền theo chuẩn VietQR; rỗng nếu chưa thiết lập |
-| soTaiKhoan | VARCHAR(30) |  |  |  |  | Số tài khoản nhận tiền |
-| tenChuTaiKhoan | VARCHAR(100) |  |  |  |  | Tên chủ tài khoản nhận tiền |
-| khoaXacThucWebhook | VARCHAR(255) |  |  |  |  | Khóa kiểm tra thông báo biến động số dư; rỗng nếu chưa kết nối |
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 | ngayCapNhat | DATETIME |  |  | x |  | Thời điểm cập nhật gần nhất |
+
+Ràng buộc bổ sung: Duy nhất theo cặp (maTaiKhoan, tenNhaTro).
 
 ## PHONG
 
@@ -61,7 +55,8 @@ Mô tả: Bảng PHONG lưu thông tin và trạng thái của từng phòng tro
 | soNguoiToiDa | INT |  |  | x |  | Số người ở tối đa |
 | giaThueNiemYet | DECIMAL(15,0) |  |  | x |  | Giá thuê tháng niêm yết, đơn vị đồng |
 | trangThai | ENUM('TRONG', 'DA_GIU_CHO', 'DANG_THUE', 'TAM_NGUNG') |  |  | x |  | Trạng thái: Trống, Đã giữ chỗ, Đang thuê hoặc Tạm ngừng |
-| ghiChu | VARCHAR(255) |  |  |  |  | Ghi chú, ví dụ thông tin người giữ chỗ |
+| ghiChu | VARCHAR(255) |  |  |  |  | Ghi chú về đặc điểm của phòng |
+| ghiChuGiuCho | VARCHAR(255) |  |  |  |  | Ghi chú giữ chỗ (tên khách, số điện thoại, ngày hẹn nhận phòng); xóa khi bỏ giữ chỗ hoặc khi lập hợp đồng |
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 | ngayCapNhat | DATETIME |  |  | x |  | Thời điểm cập nhật gần nhất |
 
@@ -84,7 +79,7 @@ Mô tả: Bảng DICHVU lưu điện, nước và các dịch vụ khác do Ch�
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 | ngayCapNhat | DATETIME |  |  | x |  | Thời điểm cập nhật gần nhất |
 
-Ràng buộc bổ sung: Duy nhất theo cặp (maNhaTro, tenDichVu).
+Ràng buộc bổ sung: Duy nhất theo cặp (maNhaTro, tenDichVu). Mỗi nhà trọ có tối đa một dịch vụ loaiDichVu là DIEN đang ở trạng thái DANG_DUNG và tối đa một dịch vụ loaiDichVu là NUOC có cachTinh là THEO_CHI_SO đang ở trạng thái DANG_DUNG.
 
 ## HOPDONG
 
@@ -94,16 +89,15 @@ Mô tả: Bảng HOPDONG lưu hợp đồng thuê phòng, gồm thời hạn, gi
 | --- | --- | --- | --- | --- | --- | --- |
 | maHopDong | INT | x | x | x |  | Mã hợp đồng, tự tăng |
 | maPhong | INT |  |  | x | x | Phòng được thuê |
-| ngayBatDau | DATE |  |  | x |  | Ngày bắt đầu thuê |
+| ngayBatDau | DATE |  |  | x |  | Ngày bắt đầu thuê; có thể ở quá khứ khi khách đã ở trước khi Chủ trọ dùng ứng dụng |
 | ngayKetThuc | DATE |  |  | x |  | Ngày kết thúc theo hợp đồng |
 | giaThue | DECIMAL(15,0) |  |  | x |  | Giá thuê tháng đã thỏa thuận, đơn vị đồng |
 | tienCoc | DECIMAL(15,0) |  |  | x |  | Tiền cọc bảo đảm, đơn vị đồng |
 | ngayNhanCoc | DATE |  |  |  |  | Ngày Chủ trọ nhận tiền cọc |
-| congNoDauKy | DECIMAL(15,0) |  |  | x |  | Công nợ còn lại trước khi dùng ứng dụng; mặc định 0 |
 | dieuKhoanKhac | TEXT |  |  |  |  | Các điều khoản khác của hợp đồng |
-| ngayBanGiaoNhan | DATE |  |  |  |  | Ngày bàn giao khi nhận phòng |
 | ghiChuBanGiaoNhan | TEXT |  |  |  |  | Hiện trạng, tài sản và chìa khóa khi nhận phòng |
-| ngayChamDut | DATE |  |  |  |  | Ngày chấm dứt hợp đồng, cũng là ngày thanh lý; Khách thuê đề nghị, Chủ trọ xác nhận hoặc sửa thành ngày hai bên thỏa thuận. Chỉ lập được phiếu thanh lý khi ngày này là ngày hiện tại hoặc đã qua |
+| ngayChamDut | DATE |  |  |  |  | Ngày chấm dứt hợp đồng, cũng là ngày thanh lý, do Chủ trọ xác nhận từ đề nghị của Khách thuê hoặc tự nhập theo thỏa thuận của hai bên; rỗng khi chưa có hoặc đã hủy. Chỉ lập được phiếu thanh lý khi ngày này là ngày hiện tại hoặc đã qua |
+| ngayDuKienTra | DATE |  |  |  |  | Ngày Khách thuê đề nghị trả phòng; rỗng nếu chưa có đề nghị hoặc đã hủy báo trả |
 | ngayBanGiaoTra | DATE |  |  |  |  | Ngày bàn giao khi trả phòng, ghi khi lập phiếu thanh lý |
 | ghiChuBanGiaoTra | TEXT |  |  |  |  | Hiện trạng và hư hỏng khi trả phòng, ghi khi lập phiếu thanh lý |
 | trangThai | ENUM('DANG_HIEU_LUC', 'DA_THANH_LY') |  |  | x |  | Trạng thái: Đang hiệu lực hoặc Đã thanh lý |
@@ -140,12 +134,13 @@ Mô tả: Bảng DICHVUHOPDONG lưu các dịch vụ áp dụng cho từng hợp
 
 ## CHISODIENNUOC
 
-Mô tả: Bảng CHISODIENNUOC lưu các lần ghi chỉ số điện và nước của từng phòng.
+Mô tả: Bảng CHISODIENNUOC lưu các lần ghi chỉ số điện và nước đã chốt của từng phòng.
 
 | Thuộc tính | Kiểu | K | U | M | F | Diễn giải |
 | --- | --- | --- | --- | --- | --- | --- |
 | maChiSo | INT | x | x | x |  | Mã lần ghi chỉ số, tự tăng |
 | maPhong | INT |  |  | x | x | Phòng được ghi chỉ số |
+| maHopDong | INT |  |  |  | x | Hợp đồng của lần ghi chỉ số ban đầu hoặc khi trả phòng; rỗng với lần ghi định kỳ |
 | loaiGhiNhan | ENUM('DINH_KY', 'BAN_DAU', 'TRA_PHONG') |  |  | x |  | Lần ghi: chốt định kỳ cuối mỗi tháng, ban đầu khi lập hợp đồng hoặc khi trả phòng (lập phiếu thanh lý) |
 | kyThang | CHAR(7) |  |  |  |  | Kỳ của lần ghi định kỳ, dạng YYYY-MM: chỉ số đọc vào cuối tháng này, dùng tính điện nước của tháng này trên phiếu kỳ kế tiếp; rỗng với lần ghi ban đầu hoặc khi trả phòng |
 | ngayGhi | DATE |  |  | x |  | Ngày ghi chỉ số |
@@ -153,7 +148,6 @@ Mô tả: Bảng CHISODIENNUOC lưu các lần ghi chỉ số điện và nướ
 | chiSoNuoc | INT |  |  |  |  | Chỉ số công tơ nước; rỗng nếu nước không tính theo công tơ |
 | hinhAnhDien | VARCHAR(255) |  |  |  |  | Đường dẫn ảnh công tơ điện |
 | hinhAnhNuoc | VARCHAR(255) |  |  |  |  | Đường dẫn ảnh công tơ nước |
-| trangThai | ENUM('NHAP', 'DA_CHOT') |  |  | x |  | Nháp hoặc Đã chốt; chỉ chỉ số đã chốt được dùng để lập phiếu |
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 
 Ràng buộc bổ sung: Duy nhất theo cặp (maPhong, kyThang) khi kyThang có giá trị, để mỗi phòng chỉ có một lần ghi định kỳ cho mỗi kỳ.
@@ -170,12 +164,12 @@ Mô tả: Bảng PHIEUBAOPHI lưu phiếu báo phí hằng tháng và phiếu th
 | kyThang | CHAR(7) |  |  | x |  | Kỳ tính phí, dạng YYYY-MM: tháng của tiền phòng và dịch vụ thu trước, điện nước theo công tơ là của tháng liền trước; với phiếu thanh lý là tháng chứa ngày chấm dứt |
 | ngayPhatHanh | DATE |  |  |  |  | Ngày phát hành; rỗng khi phiếu còn nháp |
 | hanThanhToan | DATE |  |  |  |  | Hạn thanh toán, xác định một lần khi phát hành |
-| trangThai | ENUM('NHAP', 'DA_PHAT_HANH', 'DA_CHUYEN_THANH_LY') |  |  | x |  | Nháp, Đã phát hành hoặc Đã chuyển vào thanh lý |
+| trangThai | ENUM('NHAP', 'DA_PHAT_HANH', 'DA_CHUYEN_THANH_LY', 'DA_BO') |  |  | x |  | Nháp, Đã phát hành, Đã chuyển vào thanh lý hoặc Đã bỏ (phiếu nháp bị Chủ trọ xóa, không hiển thị và không tính vào công nợ) |
 | ghiChu | VARCHAR(255) |  |  |  |  | Ghi chú |
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 | ngayCapNhat | DATETIME |  |  | x |  | Thời điểm cập nhật gần nhất |
 
-Ràng buộc bổ sung: Duy nhất theo bộ ba (maHopDong, loaiPhieu, kyThang), để mỗi hợp đồng chỉ có một phiếu mỗi loại cho mỗi kỳ.
+Ràng buộc bổ sung: Duy nhất theo bộ ba (maHopDong, loaiPhieu, kyThang), để mỗi hợp đồng chỉ có một phiếu mỗi loại cho mỗi kỳ. Trạng thái DA_BO chỉ áp dụng khi Chủ trọ xóa phiếu báo phí định kỳ (DINH_KY) ở trạng thái nháp: phiếu được chuyển sang trạng thái DA_BO và giữ lại bản ghi để hệ thống không tự lập lại phiếu cho cùng kỳ; các dòng chi tiết của phiếu đó bị xóa. Khi Chủ trọ lập lại phiếu cho kỳ đó, bản ghi DA_BO được dùng lại làm phiếu nháp mới. Đối với phiếu thanh lý (THANH_LY) ở trạng thái nháp, khi Chủ trọ xóa, hệ thống xóa hẳn bản ghi phiếu cùng các dòng chi tiết, đồng thời xóa chỉ số điện nước loại trả phòng (TRA_PHONG), thông tin bàn giao trả phòng trên hợp đồng (ngayBanGiaoTra, ghiChuBanGiaoTra) và các ảnh bàn giao trả phòng (BAN_GIAO_TRA) liên quan; phiếu thanh lý đã phát hành không thể xóa.
 
 ## CHITIETPHIEU
 
@@ -187,31 +181,32 @@ Mô tả: Bảng CHITIETPHIEU lưu từng dòng tiền cấu thành phiếu báo
 | maPhieu | INT |  |  | x | x | Phiếu chứa dòng chi tiết |
 | maDichVu | INT |  |  |  | x | Dịch vụ của dòng; rỗng với dòng không phải dịch vụ |
 | maSuCo | INT |  | x |  | x | Sự cố phát sinh chi phí; rỗng nếu dòng không gắn sự cố |
-| loaiKhoan | ENUM('TIEN_PHONG', 'DICH_VU', 'SU_CO', 'CONG_NO_DAU_KY', 'CONG_NO_CU', 'KHAU_TRU_COC', 'DIEU_CHINH') |  |  | x |  | Tiền phòng, dịch vụ, chi phí sự cố, công nợ đầu kỳ, công nợ các kỳ trước, khấu trừ tiền cọc hoặc điều chỉnh |
-| noiDung | VARCHAR(255) |  |  | x |  | Diễn giải dòng, ví dụ chỉ số cũ và chỉ số mới |
+| maChiSo | INT |  |  |  | x | Lần ghi chỉ số điện nước được dùng cho dòng điện hoặc nước; rỗng với các dòng khác |
+| chiSoCu | INT |  |  |  |  | Chỉ số cũ tại thời điểm lập của dòng điện hoặc nước; rỗng với các dòng khác |
+| chiSoMoi | INT |  |  |  |  | Chỉ số mới tại thời điểm lập của dòng điện hoặc nước; rỗng với các dòng khác |
+| loaiKhoan | ENUM('TIEN_PHONG', 'DICH_VU', 'SU_CO', 'CONG_NO_CU', 'KHAU_TRU_COC', 'DIEU_CHINH') |  |  | x |  | Tiền phòng, dịch vụ, chi phí sự cố, công nợ các kỳ trước, khấu trừ tiền cọc hoặc điều chỉnh |
+| noiDung | VARCHAR(255) |  |  | x |  | Diễn giải dòng, ví dụ cách tính tiền phòng kỳ lẻ; với dòng điện, nước, chỉ số lưu ở các cột riêng |
 | soLuong | DECIMAL(10,2) |  |  | x |  | Số lượng tính tiền |
 | donGia | DECIMAL(15,0) |  |  | x |  | Đơn giá tại thời điểm lập phiếu, đơn vị đồng |
 | soTien | DECIMAL(15,0) |  |  | x |  | Số tiền của dòng; âm với dòng khấu trừ tiền cọc hoặc điều chỉnh giảm |
 | lyDoDieuChinh | VARCHAR(255) |  |  |  |  | Lý do khi Chủ trọ thay đổi số tiền mặc định của dòng |
 
-Ràng buộc bổ sung: maSuCo không trùng khi có giá trị, để mỗi sự cố chỉ được tính vào tối đa một dòng phiếu. Phiếu thanh lý có đúng một dòng loaiKhoan là KHAU_TRU_COC; số tiền của dòng này bằng âm tiền cọc đang giữ và không được sửa. Dòng loaiKhoan là DIEU_CHINH (gồm khấu trừ hư hỏng, giữ lại một phần tiền cọc, hoàn tiền cho những ngày không ở) phải có lyDoDieuChinh.
+Ràng buộc bổ sung: maSuCo không trùng khi có giá trị, để mỗi sự cố chỉ được tính vào tối đa một dòng phiếu. Phiếu thanh lý có đúng một dòng loaiKhoan là KHAU_TRU_COC; số tiền của dòng này bằng âm tiền cọc đang giữ và không được sửa. Dòng loaiKhoan là DIEU_CHINH (gồm khấu trừ hư hỏng, giữ lại một phần tiền cọc, hoàn tiền cho những ngày không ở, công nợ tồn trước khi dùng ứng dụng) phải có lyDoDieuChinh. Dòng tiền phòng tính lẻ theo ngày (phiếu của tháng bắt đầu hợp đồng, phiếu thanh lý) lưu soLuong là 1, donGia và soTien đều là số tiền đã làm tròn.
 
 ## THANHTOAN
 
-Mô tả: Bảng THANHTOAN lưu các lần thanh toán của phiếu báo phí bằng chuyển khoản VietQR hoặc tiền mặt.
+Mô tả: Bảng THANHTOAN lưu các lần thanh toán của phiếu báo phí: báo chuyển khoản của Khách thuê, khoản tự động ghi nhận từ giao dịch ngân hàng hoặc tiền mặt do Chủ trọ ghi nhận.
 
 | Thuộc tính | Kiểu | K | U | M | F | Diễn giải |
 | --- | --- | --- | --- | --- | --- | --- |
 | maThanhToan | INT | x | x | x |  | Mã thanh toán, tự tăng |
 | maPhieu | INT |  |  | x | x | Phiếu được thanh toán |
 | hinhThuc | ENUM('CHUYEN_KHOAN', 'TIEN_MAT') |  |  | x |  | Hình thức: Chuyển khoản hoặc Tiền mặt |
-| soTien | DECIMAL(15,0) |  |  | x |  | Số tiền thanh toán, đơn vị đồng |
-| maThamChieu | VARCHAR(20) |  | x |  |  | Mã tham chiếu trong nội dung chuyển khoản; rỗng với tiền mặt |
-| trangThai | ENUM('CHO_THANH_TOAN', 'CHO_XAC_NHAN', 'DA_XAC_NHAN', 'TU_CHOI', 'HET_HAN') |  |  | x |  | Chờ thanh toán, Chờ xác nhận, Đã xác nhận, Từ chối hoặc Hết hạn |
+| soTien | DECIMAL(15,0) |  |  | x |  | Số tiền thanh toán, đơn vị đồng; với chuyển khoản có thể vượt số còn thiếu của phiếu, phần vượt là tiền dư cần hoàn cho khách |
+| trangThai | ENUM('CHO_XAC_NHAN', 'DA_XAC_NHAN', 'TU_CHOI') |  |  | x |  | Chờ xác nhận (khách đã báo chuyển khoản, chưa làm giảm công nợ), Đã xác nhận hoặc Từ chối |
 | thoiDiemTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
-| thoiDiemHetHan | DATETIME |  |  |  |  | Thời điểm hết hạn mã VietQR, 15 phút sau khi tạo |
 | hinhAnhChungTu | VARCHAR(255) |  |  |  |  | Đường dẫn ảnh chứng từ khi Khách thuê báo đã chuyển |
-| tenNguoiTra | VARCHAR(100) |  |  |  |  | Tên người trả tiền mặt |
+| tenNguoiTra | VARCHAR(100) |  |  |  |  | Họ tên người trả tiền: với tiền mặt do Chủ trọ nhập, với chuyển khoản là họ tên của tài khoản Khách thuê báo chuyển khoản do hệ thống tự ghi; rỗng với khoản tự động ghi nhận từ giao dịch ngân hàng |
 | lyDoTuChoi | VARCHAR(255) |  |  |  |  | Lý do Chủ trọ từ chối báo chuyển khoản |
 | thoiDiemXacNhan | DATETIME |  |  |  |  | Thời điểm thanh toán được xác nhận |
 | ghiChu | VARCHAR(255) |  |  |  |  | Ghi chú |
@@ -223,17 +218,17 @@ Mô tả: Bảng GIAODICHNGANHANG lưu giao dịch tiền vào do dịch vụ th
 | Thuộc tính | Kiểu | K | U | M | F | Diễn giải |
 | --- | --- | --- | --- | --- | --- | --- |
 | maGiaoDich | INT | x | x | x |  | Mã giao dịch, tự tăng |
-| maNhaTro | INT |  |  | x | x | Nhà trọ sở hữu tài khoản nhận tiền |
+| maTaiKhoan | INT |  |  | x | x | Tài khoản Chủ trọ nhận thông báo giao dịch |
 | maThanhToan | INT |  | x |  | x | Thanh toán được khớp; rỗng khi chưa khớp |
-| maGiaoDichNganHang | VARCHAR(50) |  | x | x |  | Mã giao dịch do dịch vụ cung cấp, dùng để bỏ qua thông báo lặp |
+| maGiaoDichNganHang | VARCHAR(50) |  |  | x |  | Mã giao dịch do dịch vụ cung cấp, dùng để bỏ qua thông báo lặp |
 | soTien | DECIMAL(15,0) |  |  | x |  | Số tiền nhận được, đơn vị đồng |
 | thoiDiemGiaoDich | DATETIME |  |  | x |  | Thời điểm ngân hàng ghi nhận giao dịch |
 | noiDungChuyenKhoan | VARCHAR(255) |  |  | x |  | Nội dung chuyển khoản |
-| trangThaiDoiChieu | ENUM('DA_KHOP', 'CAN_DOI_CHIEU', 'KHONG_GHI_NHAN') |  |  | x |  | Đã khớp; Cần đối chiếu (có mã tham chiếu nhưng không tự khớp được); Không ghi nhận (không chứa mã tham chiếu của ứng dụng, hoặc Chủ trọ xác định không phải tiền thuê) |
+| trangThaiDoiChieu | ENUM('DA_KHOP', 'CAN_DOI_CHIEU', 'KHONG_GHI_NHAN') |  |  | x |  | Đã khớp; Cần đối chiếu (có mã tham chiếu của phiếu nhưng không tự ghi nhận được: phiếu đã chuyển vào thanh lý hoặc nghi trùng khoản Chủ trọ đã xác nhận thủ công); Không ghi nhận (không chứa mã tham chiếu của ứng dụng, hoặc Chủ trọ xác định không phải tiền thuê) |
 | lyDo | VARCHAR(255) |  |  |  |  | Nguyên nhân chưa khớp hoặc lý do không ghi nhận |
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 
-Ràng buộc bổ sung: maThanhToan không trùng khi có giá trị, để mỗi giao dịch khớp với tối đa một thanh toán và ngược lại.
+Ràng buộc bổ sung: maThanhToan không trùng khi có giá trị, để mỗi giao dịch khớp với tối đa một thanh toán và ngược lại. Duy nhất theo cặp (maTaiKhoan, maGiaoDichNganHang) để bỏ qua thông báo lặp trong phạm vi cùng một Chủ trọ mà không gây xung đột giữa các Chủ trọ độc lập.
 
 ## SUCO
 
@@ -243,18 +238,19 @@ Mô tả: Bảng SUCO lưu yêu cầu sự cố, kết quả xử lý, chi phí 
 | --- | --- | --- | --- | --- | --- | --- |
 | maSuCo | INT | x | x | x |  | Mã sự cố, tự tăng |
 | maPhong | INT |  |  | x | x | Phòng xảy ra sự cố |
+| maHopDong | INT |  |  |  | x | Hợp đồng đang hiệu lực của phòng tại thời điểm tạo sự cố; rỗng nếu phòng không có hợp đồng đang hiệu lực |
 | maTaiKhoan | INT |  |  | x | x | Người báo sự cố, là Khách thuê hoặc Chủ trọ |
 | moTa | TEXT |  |  | x |  | Mô tả sự cố |
-| trangThai | ENUM('MOI', 'DANG_XU_LY', 'CHO_KHACH_XAC_NHAN', 'HOAN_TAT') |  |  | x |  | Mới, Đang xử lý, Chờ khách xác nhận hoặc Hoàn tất |
+| trangThai | ENUM('MOI', 'DANG_XU_LY', 'HOAN_TAT', 'DA_HUY') |  |  | x |  | Mới, Đang xử lý, Hoàn tất hoặc Đã hủy |
 | nguyenNhan | TEXT |  |  |  |  | Nguyên nhân do Chủ trọ cập nhật |
 | ketQua | TEXT |  |  |  |  | Kết quả xử lý |
 | chiPhi | DECIMAL(15,0) |  |  |  |  | Chi phí sửa chữa, đơn vị đồng; rỗng nếu không phát sinh |
 | benChiuChiPhi | ENUM('CHU_TRO', 'KHACH_THUE') |  |  |  |  | Bên chịu chi phí: Chủ trọ hoặc Khách thuê |
-| phanHoi | TEXT |  |  |  |  | Phản hồi gần nhất của Khách thuê |
+| ngayHoanTat | DATETIME |  |  |  |  | Thời điểm Chủ trọ hoàn tất xử lý sự cố; rỗng khi sự cố chưa đạt trạng thái Hoàn tất; dùng làm mốc lọc thống kê chi phí sự cố theo thời gian |
 | ngayTao | DATETIME |  |  | x |  | Thời điểm tạo bản ghi |
 | ngayCapNhat | DATETIME |  |  | x |  | Thời điểm cập nhật gần nhất |
 
-Ràng buộc bổ sung: Khi benChiuChiPhi là KHACH_THUE, ngày tạo sự cố phải nằm trong thời gian hợp đồng của phòng và hợp đồng đó chưa thanh lý; điều kiện được kiểm tra khi lưu. Chủ trọ chỉ được chuyển sự cố từ trạng thái CHO_KHACH_XAC_NHAN sang HOAN_TAT khi Khách thuê đã xác nhận, hoặc khi đã quá 7 ngày kể từ ngayCapNhat mà Khách thuê chưa phản hồi.
+Ràng buộc bổ sung: Khi benChiuChiPhi là KHACH_THUE, maHopDong phải có giá trị và hợp đồng đó chưa thanh lý; điều kiện được kiểm tra khi lưu. Chỉ chuyển sự cố sang DA_HUY khi trangThai đang là MOI; sự cố DA_HUY không phát sinh chi phí và không được đưa vào phiếu báo phí. Chỉ Chủ trọ được chuyển sự cố sang HOAN_TAT.
 
 ## KHOANTHUCHI
 
@@ -334,14 +330,14 @@ Mô tả: Bảng MAOTP lưu mã OTP đã gửi để đăng ký, xác minh số 
 
 ## NHATKYTHAYDOI
 
-Mô tả: Bảng NHATKYTHAYDOI lưu vết các lần sửa chỉ số đã chốt, đơn giá dịch vụ, phiếu báo phí đã phát hành và hợp đồng; đây là bảng kỹ thuật, không thuộc mô hình ý niệm.
+Mô tả: Bảng NHATKYTHAYDOI lưu vết các lần sửa chỉ số đã chốt, phiếu báo phí đã phát hành và hợp đồng; đây là bảng kỹ thuật, không thuộc mô hình ý niệm.
 
 | Thuộc tính | Kiểu | K | U | M | F | Diễn giải |
 | --- | --- | --- | --- | --- | --- | --- |
 | maNhatKy | INT | x | x | x |  | Mã bản ghi nhật ký, tự tăng |
 | maTaiKhoan | INT |  |  | x | x | Tài khoản thực hiện thay đổi |
-| loaiDoiTuong | ENUM('CHI_SO', 'DICH_VU', 'PHIEU_BAO_PHI', 'HOP_DONG') |  |  | x |  | Đối tượng bị sửa: Chỉ số điện nước, Dịch vụ, Phiếu báo phí hoặc Hợp đồng |
-| maDoiTuong | INT |  |  | x |  | Mã của đối tượng bị sửa; tùy loại mà là mã chỉ số, dịch vụ, phiếu hoặc hợp đồng |
+| loaiDoiTuong | ENUM('CHI_SO', 'PHIEU_BAO_PHI', 'HOP_DONG') |  |  | x |  | Đối tượng bị sửa: Chỉ số điện nước, Phiếu báo phí hoặc Hợp đồng |
+| maDoiTuong | INT |  |  | x |  | Mã của đối tượng bị sửa; tùy loại mà là mã chỉ số, phiếu hoặc hợp đồng |
 | duLieuTruoc | JSON |  |  | x |  | Giá trị trước khi sửa, lưu dạng JSON |
 | duLieuSau | JSON |  |  | x |  | Giá trị sau khi sửa, lưu dạng JSON |
 | lyDo | VARCHAR(255) |  |  |  |  | Lý do sửa; rỗng nếu không bắt buộc |

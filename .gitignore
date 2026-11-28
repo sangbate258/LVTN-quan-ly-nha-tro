@@ -8,3 +8,6 @@ generated/
 dist/
 .expo/
 *.tsbuildinfo
+
+# Tệp tạm do chủ dự án chép vào, không đưa lên git
+_inbox/

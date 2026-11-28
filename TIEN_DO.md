@@ -29,3 +29,16 @@
 - **Danh sách thu hồi refresh token nằm trên RAM, mất khi khởi động lại server** (do giữ nguyên 20 bảng trong `schema.prisma`, không thêm bảng session).
 - **Dữ liệu đăng ký tạm chờ xác minh OTP** (gồm mật khẩu đã băm) cũng lưu trên RAM server với thời hạn 10 phút, mất nếu server khởi động lại trong lúc người dùng chưa nhập xong OTP (không đặt mật khẩu hay mật khẩu đã băm vào `otpToken`).
 - **Dịch vụ SMS OTP hiện mới giả lập** (in mã OTP ra console ở môi trường phát triển; chặn in OTP và trả lỗi `503` khi `NODE_ENV=production` do chưa kết nối cổng SMS thật).
+
+## 2026-11-29
+
+### Đồng bộ nghiệp vụ mới (nhánh `docs/dong-bo-nghiep-vu-moi`)
+- Thay `docs/SPEC_LUAN_VAN.md` bằng bản nghiệp vụ mới nhất (chuyển từ docx, bỏ ảnh, bảng thường dùng bảng markdown; riêng mục 3.1.3 giữ bảng HTML để `scripts/extract-schema.mjs` đọc được). Sinh lại `docs/SCHEMA_20_BANG.md`.
+- Viết lại `backend/prisma/RANG_BUOC_SERVICE.md` theo nghiệp vụ mới (bỏ số dòng, chỉ ghi số mục); thêm `backend/QUY_UOC_TRIEN_KHAI.md` (gộp phần hữu ích từ `SPEC.md` của AI khác); cập nhật `docs/SCREEN_INVENTORY.md` và `AGENTS.md`.
+
+### Việc chờ chủ dự án duyệt
+- **Sửa schema 11 bảng** cho khớp mục 3.1.3 mới (danh sách đã gửi trong thread). Chưa tạo migration.
+
+### Việc tiếp theo cho Codex sau khi duyệt schema
+- Migration + cập nhật `schema.prisma`, `packages/shared`, test Nhóm A.
+- Sửa code Nhóm A lệch nghiệp vụ mới: đăng nhập không còn tham số `vaiTro` (mục 2.3.1.2; hệ thống tự chọn giao diện, nhớ vai trò gần nhất trên thiết bị); đăng xuất xóa `maThietBiNhanThongBao` (đã có) và máy chủ không lưu phiên (danh sách thu hồi token trên RAM là bổ sung của Nhóm A, giữ hay bỏ do chủ dự án quyết).

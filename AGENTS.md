@@ -5,16 +5,20 @@ Hai vai trò dùng chung một app: **Chủ trọ** và **Khách thuê**.
 
 ## 1. Nguồn sự thật
 
-- `docs/SPEC_LUAN_VAN.md` là đặc tả gốc. Khi code và đặc tả khác nhau, đặc tả đúng.
-  - Nghiệp vụ: mục 2.3.1. Mô hình dữ liệu 20 bảng: mục 3.1.3. Use case: mục 3.2.1.
-  - File rất lớn (~440 KB). Chỉ đọc đúng mục cần, không đọc cả file.
-- `docs/SCREEN_INVENTORY.md` là danh sách màn hình (SCR-01 … SCR-65).
+- `docs/SPEC_LUAN_VAN.md` là đặc tả gốc, **bản nghiệp vụ mới nhất (29/11/2026)**. Khi code và đặc tả khác nhau, đặc tả đúng.
+  - Nghiệp vụ: mục 2.3.1 (36 quy trình). Mô hình dữ liệu 20 bảng: mục 3.1.3. Use case: mục 3.2.1. Kịch bản kiểm thử: mục 4.1. Ngoại lệ: mục 4.2.
+  - File rất lớn (~390 KB). Chỉ đọc đúng mục cần (tìm theo tiêu đề), không đọc cả file. Bảng dữ liệu thì đọc `docs/SCHEMA_20_BANG.md` (gọn hơn nhiều).
+- `docs/SCREEN_INVENTORY.md` là danh sách màn hình (SCR-01 … SCR-65), đã đồng bộ với đặc tả mới.
+- `backend/prisma/RANG_BUOC_SERVICE.md`: ràng buộc nghiệp vụ mà service phải kiểm tra, trích từ đặc tả theo số mục. `backend/QUY_UOC_TRIEN_KHAI.md`: quy ước kỹ thuật đặc tả không nêu (định dạng API, cron, mã tham chiếu VietQR, làm tròn tiền, che log). Làm task nào thì đọc phần liên quan của hai file này.
 - **Không sửa tay file nào trong `docs/`. `docs/SCHEMA_20_BANG.md` chỉ được sinh lại bằng `scripts/extract-schema.mjs`.** Thấy đặc tả mâu thuẫn hoặc thiếu thì dừng lại và báo, không tự đoán.
 
 ## 2. Cách làm việc
 
-- Claude lập kế hoạch và review; Codex viết code. Làm đúng phạm vi task được giao, không tự mở rộng.
-- Mỗi task nhỏ, xong một phần chạy được rồi mới làm tiếp.
+- Claude lập kế hoạch, giao việc và review; Codex viết code. Làm đúng phạm vi task được giao, không tự mở rộng.
+- Mỗi task nhỏ, một mục tiêu, xong một phần chạy được rồi mới làm tiếp. Task giao cho Codex phải tự đủ ngữ cảnh: nêu mục đặc tả (số mục), file cần sửa, điều kiện hoàn thành và lệnh kiểm tra. Kết quả trả về gọn: file đã đổi, lệnh đã chạy, kết quả thật.
+- Giữ đơn giản: đoạn code không cần thiết là gánh nặng. Dùng lại cái đã có trong repo trước khi viết mới; xóa hẳn code chết, không comment lại. Chưa thấy cùng một mẫu lặp lại rõ ràng thì chép lặp còn hơn tạo abstraction sớm; abstraction sai thì gộp ngược về từng chỗ gọi rồi mới tách lại.
+- Claude (orchestrator) giữ luồng điều khiển: quyết định thứ tự việc, review từng kết quả bằng bằng chứng (test, typecheck, đọc diff), và dừng hỏi chủ dự án trước thao tác không đảo ngược được (sửa schema/migration, xóa file, push).
+- Công cụ trong repo: `codegraph` (đã lập chỉ mục `.codegraph/`) để tìm symbol và luồng gọi trước khi grep; `rtk` rút gọn đầu ra lệnh shell. Codex không dùng plugin (bị chặn ở workspace), chỉ dùng skill.
 - Không tự commit, push, hay xóa file trừ khi task yêu cầu rõ.
 - Khi báo xong: nêu file đã đổi, lệnh kiểm tra đã chạy và kết quả thật (kể cả lỗi).
 
