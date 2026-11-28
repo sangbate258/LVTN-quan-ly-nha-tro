@@ -68,9 +68,16 @@ export const resendOtpSchema = z.object({
 export const loginSchema = z.object({
   soDienThoai: phoneSchema,
   matKhau: z.string({ error: 'Vui lòng nhập mật khẩu.' }).min(1, 'Vui lòng nhập mật khẩu.'),
+  vaiTroGanNhat: z.enum([VaiTro.CHU_TRO, VaiTro.KHACH_THUE], {
+    error: 'Vai trò gần nhất không hợp lệ.',
+  }).optional(),
+});
+
+export const switchRoleSchema = z.object({
   vaiTro: z.enum([VaiTro.CHU_TRO, VaiTro.KHACH_THUE], {
-    error: 'Vai trò đăng nhập không hợp lệ.',
+    error: 'Vai trò không hợp lệ.',
   }),
+  refreshToken: z.string({ error: 'Thiếu mã làm mới phiên.' }).min(1, 'Thiếu mã làm mới phiên.'),
 });
 
 export const refreshSchema = z.object({

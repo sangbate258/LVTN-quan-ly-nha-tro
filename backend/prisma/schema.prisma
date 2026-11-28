@@ -42,11 +42,6 @@ enum LoaiGhiNhanChiSo {
   TRA_PHONG
 }
 
-enum TrangThaiChiSoDienNuoc {
-  NHAP
-  DA_CHOT
-}
-
 enum LoaiPhieu {
   DINH_KY
   THANH_LY
@@ -56,13 +51,13 @@ enum TrangThaiPhieuBaoPhi {
   NHAP
   DA_PHAT_HANH
   DA_CHUYEN_THANH_LY
+  DA_BO
 }
 
 enum LoaiKhoan {
   TIEN_PHONG
   DICH_VU
   SU_CO
-  CONG_NO_DAU_KY
   CONG_NO_CU
   KHAU_TRU_COC
   DIEU_CHINH
@@ -74,11 +69,9 @@ enum HinhThucThanhToan {
 }
 
 enum TrangThaiThanhToan {
-  CHO_THANH_TOAN
   CHO_XAC_NHAN
   DA_XAC_NHAN
   TU_CHOI
-  HET_HAN
 }
 
 enum TrangThaiDoiChieu {
@@ -90,8 +83,8 @@ enum TrangThaiDoiChieu {
 enum TrangThaiSuCo {
   MOI
   DANG_XU_LY
-  CHO_KHACH_XAC_NHAN
   HOAN_TAT
+  DA_HUY
 }
 
 enum BenChiuChiPhi {
@@ -127,7 +120,6 @@ enum MucDichOtp {
 
 enum LoaiDoiTuongNhatKy {
   CHI_SO
-  DICH_VU
   PHIEU_BAO_PHI
   HOP_DONG
 }
@@ -140,6 +132,10 @@ model TaiKhoan {
   laChuTro              Boolean
   daXacMinhSoDienThoai  Boolean  @default(false)
   maThietBiNhanThongBao String?  @db.VarChar(255)
+  maNganHang            String?  @db.VarChar(20)
+  soTaiKhoan            String?  @db.VarChar(30)
+  tenChuTaiKhoan        String?  @db.VarChar(100)
+  khoaXacThucWebhook    String?  @db.VarChar(255)
   ngayTao               DateTime @default(now()) @db.DateTime(0)
   ngayCapNhat           DateTime @updatedAt @db.DateTime(0)
 
@@ -148,6 +144,7 @@ model TaiKhoan {
   suCo              SuCo[]
   thongBaoNguoiNhan ThongBaoNguoiNhan[]
   nhatKyThayDoi     NhatKyThayDoi[]
+  giaoDichNganHang  GiaoDichNganHang[]
 
   @@map("TAIKHOAN")
 }
@@ -159,19 +156,14 @@ model NhaTro {
   diaChi             String   @db.VarChar(255)
   ngayLapPhieu       Int      @db.TinyInt
   soNgayHanThanhToan Int
-  maNganHang         String?  @db.VarChar(20)
-  soTaiKhoan         String?  @db.VarChar(30)
-  tenChuTaiKhoan     String?  @db.VarChar(100)
-  khoaXacThucWebhook String?  @db.VarChar(255)
   ngayTao            DateTime @default(now()) @db.DateTime(0)
   ngayCapNhat        DateTime @updatedAt @db.DateTime(0)
 
-  chuTro           TaiKhoan           @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
-  phong            Phong[]
-  dichVu           DichVu[]
-  giaoDichNganHang GiaoDichNganHang[]
-  khoanThuChi      KhoanThuChi[]
-  thongBao         ThongBao[]
+  chuTro      TaiKhoan      @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
+  phong       Phong[]
+  dichVu      DichVu[]
+  khoanThuChi KhoanThuChi[]
+  thongBao    ThongBao[]
 
   // theo SPEC 2.3.1.9
   @@unique([maTaiKhoan, tenNhaTro])
@@ -188,6 +180,7 @@ model Phong {
   giaThueNiemYet Decimal        @db.Decimal(15, 0)
   trangThai      TrangThaiPhong
   ghiChu         String?        @db.VarChar(255)
+  ghiChuGiuCho   String?        @db.VarChar(255)
   ngayTao        DateTime       @default(now()) @db.DateTime(0)
   ngayCapNhat    DateTime       @updatedAt @db.DateTime(0)
 
@@ -228,11 +221,10 @@ model HopDong {
   giaThue           Decimal          @db.Decimal(15, 0)
   tienCoc           Decimal          @db.Decimal(15, 0)
   ngayNhanCoc       DateTime?        @db.Date
-  congNoDauKy       Decimal          @default(0) @db.Decimal(15, 0)
   dieuKhoanKhac     String?          @db.Text
-  ngayBanGiaoNhan   DateTime?        @db.Date
   ghiChuBanGiaoNhan String?          @db.Text
   ngayChamDut       DateTime?        @db.Date
+  ngayDuKienTra     DateTime?        @db.Date
   ngayBanGiaoTra    DateTime?        @db.Date
   ghiChuBanGiaoTra  String?          @db.Text
   trangThai         TrangThaiHopDong
@@ -244,6 +236,8 @@ model HopDong {
   dichVuHopDong DichVuHopDong[]
   phieuBaoPhi   PhieuBaoPhi[]
   hinhAnh       HinhAnhHopDong[]
+  chiSoDienNuoc ChiSoDienNuoc[]
+  suCo          SuCo[]
 
   @@index([maPhong, trangThai])
   @@map("HOPDONG")
@@ -279,19 +273,21 @@ model DichVuHopDong {
 }
 
 model ChiSoDienNuoc {
-  maChiSo     Int                    @id @default(autoincrement())
+  maChiSo     Int              @id @default(autoincrement())
   maPhong     Int
+  maHopDong   Int?
   loaiGhiNhan LoaiGhiNhanChiSo
-  kyThang     String?                @db.Char(7)
-  ngayGhi     DateTime               @db.Date
+  kyThang     String?          @db.Char(7)
+  ngayGhi     DateTime         @db.Date
   chiSoDien   Int?
   chiSoNuoc   Int?
-  hinhAnhDien String?                @db.VarChar(255)
-  hinhAnhNuoc String?                @db.VarChar(255)
-  trangThai   TrangThaiChiSoDienNuoc
-  ngayTao     DateTime               @default(now()) @db.DateTime(0)
+  hinhAnhDien String?          @db.VarChar(255)
+  hinhAnhNuoc String?          @db.VarChar(255)
+  ngayTao     DateTime         @default(now()) @db.DateTime(0)
 
-  phong Phong @relation(fields: [maPhong], references: [maPhong], onDelete: Restrict)
+  phong        Phong          @relation(fields: [maPhong], references: [maPhong], onDelete: Restrict)
+  hopDong      HopDong?       @relation(fields: [maHopDong], references: [maHopDong], onDelete: Restrict)
+  chiTietPhieu ChiTietPhieu[]
 
   @@unique([maPhong, kyThang])
   @@map("CHISODIENNUOC")
@@ -322,6 +318,9 @@ model ChiTietPhieu {
   maPhieu       Int
   maDichVu      Int?
   maSuCo        Int?      @unique
+  maChiSo       Int?
+  chiSoCu       Int?
+  chiSoMoi      Int?
   loaiKhoan     LoaiKhoan
   noiDung       String    @db.VarChar(255)
   soLuong       Decimal   @db.Decimal(10, 2)
@@ -329,9 +328,10 @@ model ChiTietPhieu {
   soTien        Decimal   @db.Decimal(15, 0)
   lyDoDieuChinh String?   @db.VarChar(255)
 
-  phieuBaoPhi PhieuBaoPhi @relation(fields: [maPhieu], references: [maPhieu], onDelete: Restrict)
-  dichVu      DichVu?     @relation(fields: [maDichVu], references: [maDichVu], onDelete: Restrict)
-  suCo        SuCo?       @relation(fields: [maSuCo], references: [maSuCo], onDelete: Restrict)
+  phieuBaoPhi   PhieuBaoPhi    @relation(fields: [maPhieu], references: [maPhieu], onDelete: Restrict)
+  dichVu        DichVu?        @relation(fields: [maDichVu], references: [maDichVu], onDelete: Restrict)
+  suCo          SuCo?          @relation(fields: [maSuCo], references: [maSuCo], onDelete: Restrict)
+  chiSoDienNuoc ChiSoDienNuoc? @relation(fields: [maChiSo], references: [maChiSo], onDelete: Restrict)
 
   @@map("CHITIETPHIEU")
 }
@@ -341,10 +341,8 @@ model ThanhToan {
   maPhieu         Int
   hinhThuc        HinhThucThanhToan
   soTien          Decimal            @db.Decimal(15, 0)
-  maThamChieu     String?            @unique @db.VarChar(20)
   trangThai       TrangThaiThanhToan
   thoiDiemTao     DateTime           @default(now()) @db.DateTime(0)
-  thoiDiemHetHan  DateTime?          @db.DateTime(0)
   hinhAnhChungTu  String?            @db.VarChar(255)
   tenNguoiTra     String?            @db.VarChar(100)
   lyDoTuChoi      String?            @db.VarChar(255)
@@ -354,15 +352,14 @@ model ThanhToan {
   phieuBaoPhi      PhieuBaoPhi       @relation(fields: [maPhieu], references: [maPhieu], onDelete: Restrict)
   giaoDichNganHang GiaoDichNganHang?
 
-  @@index([trangThai, thoiDiemHetHan])
   @@map("THANHTOAN")
 }
 
 model GiaoDichNganHang {
   maGiaoDich         Int               @id @default(autoincrement())
-  maNhaTro           Int
+  maTaiKhoan         Int
   maThanhToan        Int?              @unique
-  maGiaoDichNganHang String            @unique @db.VarChar(50)
+  maGiaoDichNganHang String            @db.VarChar(50)
   soTien             Decimal           @db.Decimal(15, 0)
   thoiDiemGiaoDich   DateTime          @db.DateTime(0)
   noiDungChuyenKhoan String            @db.VarChar(255)
@@ -370,16 +367,18 @@ model GiaoDichNganHang {
   lyDo               String?           @db.VarChar(255)
   ngayTao            DateTime          @default(now()) @db.DateTime(0)
 
-  nhaTro    NhaTro     @relation(fields: [maNhaTro], references: [maNhaTro], onDelete: Restrict)
+  taiKhoan  TaiKhoan   @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
   thanhToan ThanhToan? @relation(fields: [maThanhToan], references: [maThanhToan], onDelete: Restrict)
 
-  @@index([maNhaTro, trangThaiDoiChieu])
+  @@unique([maTaiKhoan, maGiaoDichNganHang])
+  @@index([maTaiKhoan, trangThaiDoiChieu])
   @@map("GIAODICHNGANHANG")
 }
 
 model SuCo {
   maSuCo        Int            @id @default(autoincrement())
   maPhong       Int
+  maHopDong     Int?
   maTaiKhoan    Int
   moTa          String         @db.Text
   trangThai     TrangThaiSuCo
@@ -387,11 +386,12 @@ model SuCo {
   ketQua        String?        @db.Text
   chiPhi        Decimal?       @db.Decimal(15, 0)
   benChiuChiPhi BenChiuChiPhi?
-  phanHoi       String?        @db.Text
+  ngayHoanTat   DateTime?      @db.DateTime(0)
   ngayTao       DateTime       @default(now()) @db.DateTime(0)
   ngayCapNhat   DateTime       @updatedAt @db.DateTime(0)
 
   phong        Phong         @relation(fields: [maPhong], references: [maPhong], onDelete: Restrict)
+  hopDong      HopDong?      @relation(fields: [maHopDong], references: [maHopDong], onDelete: Restrict)
   nguoiBao     TaiKhoan      @relation(fields: [maTaiKhoan], references: [maTaiKhoan], onDelete: Restrict)
   chiTietPhieu ChiTietPhieu?
   hinhAnh      HinhAnhSuCo[]

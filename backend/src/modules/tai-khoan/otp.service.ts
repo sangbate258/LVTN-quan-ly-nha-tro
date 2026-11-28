@@ -30,7 +30,8 @@ export async function issueOtp(
   if (latest) {
     const cooldownMs = AUTH_LIMITS.OTP_RESEND_COOLDOWN_SECONDS * 1000;
     const elapsedMs = Date.now() - latest.ngayTao.getTime();
-    if (elapsedMs >= 0 && elapsedMs < cooldownMs) {
+    // DATETIME(0) làm tròn lên tối đa 0,5 giây nên elapsedMs có thể hơi âm; vẫn tính là trong thời gian chờ.
+    if (elapsedMs < cooldownMs) {
       const guiLaiSauGiay = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000));
       throw new AppError(
         429,

@@ -34,7 +34,7 @@ export interface OtpTokenClaims {
   hanhDong: OtpAction;
   soDienThoai: string;
   maTaiKhoan?: number;
-  vaiTro?: VaiTro;
+  vaiTroGanNhat?: VaiTro;
   pendingId?: string;
   jti: string;
 }
@@ -152,7 +152,7 @@ export function signOtpToken(input: Omit<OtpTokenClaims, 'typ' | 'jti'>): string
     hanhDong: input.hanhDong,
     soDienThoai: input.soDienThoai,
     ...(input.maTaiKhoan !== undefined ? { maTaiKhoan: input.maTaiKhoan } : {}),
-    ...(input.vaiTro !== undefined ? { vaiTro: input.vaiTro } : {}),
+    ...(input.vaiTroGanNhat !== undefined ? { vaiTroGanNhat: input.vaiTroGanNhat } : {}),
     ...(input.pendingId !== undefined ? { pendingId: input.pendingId } : {}),
     jti: crypto.randomUUID(),
   };

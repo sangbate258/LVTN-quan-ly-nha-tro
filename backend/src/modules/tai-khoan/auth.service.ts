@@ -120,6 +120,13 @@ export async function checkRoleAndIssueSession(
   return issueSession(tk, VaiTro.KHACH_THUE, db);
 }
 
+async function issueLoginSession(tk: TaiKhoan, vaiTroGanNhat?: VaiTro) {
+  const vaiTro = tk.laChuTro && (
+    vaiTroGanNhat !== VaiTro.KHACH_THUE || !(await hasKhachThueRole(tk.maTaiKhoan))
+  ) ? VaiTro.CHU_TRO : VaiTro.KHACH_THUE;
+  return checkRoleAndIssueSession(tk, vaiTro);
+}
+
 export async function requestRegisterOtp(input: {
   soDienThoai: string;
   hoTen: string;
@@ -325,7 +332,7 @@ export async function verifyOtp(input: { otpToken: string; maOtp: string }) {
   }
 
   if (claims.hanhDong === 'DANG_NHAP') {
-    if (!claims.maTaiKhoan || !claims.vaiTro) {
+    if (!claims.maTaiKhoan) {
       throw new AppError(401, 'OTP_TOKEN_KHONG_HOP_LE', 'Phiên xác minh OTP không hợp lệ.');
     }
 
@@ -347,7 +354,7 @@ export async function verifyOtp(input: { otpToken: string; maOtp: string }) {
     );
 
     // Kiểm tra vai trò sau khi đã commit xác minh SĐT để lỗi 403 không làm mất trạng thái đã xác minh
-    return checkRoleAndIssueSession(updated, claims.vaiTro);
+    return issueLoginSession(updated, claims.vaiTroGanNhat);
   }
 
   if (claims.hanhDong === 'QUEN_MAT_KHAU') {
@@ -399,7 +406,7 @@ export async function resendOtp(input: { otpToken: string }) {
   };
 }
 
-export async function login(input: { soDienThoai: string; matKhau: string; vaiTro: VaiTro }) {
+export async function login(input: { soDienThoai: string; matKhau: string; vaiTroGanNhat?: VaiTro }) {
   const tk = await prisma.taiKhoan.findUnique({
     where: { soDienThoai: input.soDienThoai },
   });
@@ -415,7 +422,7 @@ export async function login(input: { soDienThoai: string; matKhau: string; vaiTr
       hanhDong: 'DANG_NHAP',
       maTaiKhoan: tk.maTaiKhoan,
       soDienThoai: tk.soDienThoai,
-      vaiTro: input.vaiTro,
+      vaiTroGanNhat: input.vaiTroGanNhat,
     });
     return {
       canXacMinhOtp: true as const,
@@ -424,14 +431,22 @@ export async function login(input: { soDienThoai: string; matKhau: string; vaiTr
     };
   }
 
-  const session = await checkRoleAndIssueSession(tk, input.vaiTro);
+  const session = await issueLoginSession(tk, input.vaiTroGanNhat);
   return {
     canXacMinhOtp: false as const,
     ...session,
   };
 }
 
-export async function refreshSession(input: { refreshToken: string }) {
+export async function switchRole(maTaiKhoan: number, input: { vaiTro: VaiTro; refreshToken: string }) {
+  const claims = verifyRefreshToken(input.refreshToken);
+  if (claims.maTaiKhoan !== maTaiKhoan) {
+    throw new AppError(401, 'PHIEN_KHONG_HOP_LE', 'Phiên đăng nhập không hợp lệ.');
+  }
+  return refreshSession(input);
+}
+
+export async function refreshSession(input: { refreshToken: string; vaiTro?: VaiTro }) {
   const claims = verifyRefreshToken(input.refreshToken);
   revokeJti(claims.jti, claims.exp);
 
@@ -443,7 +458,7 @@ export async function refreshSession(input: { refreshToken: string }) {
     throw new AppError(401, 'PHIEN_HET_HAN', 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
   }
 
-  return checkRoleAndIssueSession(tk, claims.vaiTro);
+  return checkRoleAndIssueSession(tk, input.vaiTro ?? claims.vaiTro);
 }
 
 export async function logout(maTaiKhoan: number, input: { refreshToken?: string }) {

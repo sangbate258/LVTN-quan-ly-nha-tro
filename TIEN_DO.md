@@ -42,3 +42,12 @@
 ### Việc tiếp theo cho Codex sau khi duyệt schema
 - Migration + cập nhật `schema.prisma`, `packages/shared`, test Nhóm A.
 - Sửa code Nhóm A lệch nghiệp vụ mới: đăng nhập không còn tham số `vaiTro` (mục 2.3.1.2; hệ thống tự chọn giao diện, nhớ vai trò gần nhất trên thiết bị); đăng xuất xóa `maThietBiNhanThongBao` (đã có) và máy chủ không lưu phiên (danh sách thu hồi token trên RAM là bổ sung của Nhóm A, giữ hay bỏ do chủ dự án quyết).
+
+### Đã xong: sửa schema theo nghiệp vụ mới (chủ dự án đã duyệt 11 bảng)
+- Migration `20261128200641_dong_bo_nghiep_vu_moi`; `schema.prisma` khớp `docs/SCHEMA_20_BANG.md` (20 bảng).
+- Đăng nhập không còn nhận `vaiTro`; nhận tùy chọn `vaiTroGanNhat`; thêm `POST /api/auth/switch-role`.
+- Sửa lỗi cooldown OTP bị bỏ qua khi `ngayTao` làm tròn lên (DATETIME(0)).
+- Kiểm tra: `prisma validate`, typecheck backend/shared đạt; test backend 16/16 đạt.
+
+### Cần chủ dự án quyết
+- Tài khoản chỉ còn là thành viên đã rời (`ngayRoi` có giá trị) có còn đăng nhập được vai trò Khách thuê không? Code hiện giữ quyết định 26/11 (còn), đặc tả mới (2.3.1.2, bảng TAIKHOAN) ghi "chưa rời".

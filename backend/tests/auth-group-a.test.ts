@@ -17,7 +17,7 @@ import { verifyReAuthToken } from '../src/lib/jwt.js';
 async function createTestContractForTenant(
   landlordId: number,
   tenantId: number,
-  options?: { ngayRoi?: Date | null; roomName?: string },
+  options?: { ngayRoi?: Date | null; roomName?: string; trangThai?: 'DANG_HIEU_LUC' | 'DA_THANH_LY' },
 ) {
   const nhaTro = await prisma.nhaTro.create({
     data: {
@@ -44,8 +44,7 @@ async function createTestContractForTenant(
       ngayKetThuc: new Date('2026-12-31'),
       giaThue: 3000000,
       tienCoc: 3000000,
-      congNoDauKy: 0,
-      trangThai: 'DANG_HIEU_LUC',
+      trangThai: options?.trangThai ?? 'DANG_HIEU_LUC',
     },
   });
   await prisma.thanhVienHopDong.create({
@@ -371,14 +370,12 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     const wrongPass = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220006',
       matKhau: 'SaiMatKhau',
-      vaiTro: VaiTro.KHACH_THUE,
     });
     assert.equal(wrongPass.status, 401);
 
     const firstLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220006',
       matKhau: 'MatKhauBanDau',
-      vaiTro: VaiTro.KHACH_THUE,
     });
     assert.equal(firstLogin.status, 200);
     assert.equal(firstLogin.data.canXacMinhOtp, true);
@@ -396,7 +393,7 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(refreshedDb?.daXacMinhSoDienThoai, true);
   });
 
-  it('TC 7, TC 8, TC 9 & khách đã rời hợp đồng: kiểm soát vai trò khi đăng nhập và gọi API', async () => {
+  it('tự chọn vai trò theo tài khoản, ưu tiên gần nhất khi có hai vai trò; chuyển vai trò và refresh kiểm tra quyền', async () => {
     const landlordOnly = await prisma.taiKhoan.create({
       data: {
         soDienThoai: '0922220007',
@@ -428,43 +425,89 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
         daXacMinhSoDienThoai: true,
       },
     });
-    await createTestContractForTenant(landlordOnly.maTaiKhoan, bothRoles.maTaiKhoan, { roomName: 'P102' });
-
-    // TC 7: chỉ có vai trò Khách thuê đăng nhập với vai trò Chủ trọ -> 403 CHUA_CO_VAI_TRO_CHU_TRO
-    const tc7 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
-      soDienThoai: '0922220008',
-      matKhau: 'MatKhau123',
-      vaiTro: VaiTro.CHU_TRO,
+    await createTestContractForTenant(landlordOnly.maTaiKhoan, bothRoles.maTaiKhoan, {
+      roomName: 'P102',
+      ngayRoi: new Date('2026-05-01'),
+      trangThai: 'DA_THANH_LY',
     });
-    assert.equal(tc7.status, 403);
-    assert.equal((tc7.data.error as { code: string }).code, 'CHUA_CO_VAI_TRO_CHU_TRO');
 
-    // Khách đã rời hết hợp đồng vẫn có vai trò Khách thuê và đăng nhập được giao diện Khách thuê
     const leftLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220008',
       matKhau: 'MatKhau123',
-      vaiTro: VaiTro.KHACH_THUE,
+      vaiTroGanNhat: VaiTro.CHU_TRO,
     });
     assert.equal(leftLogin.status, 200);
     assert.equal(leftLogin.data.vaiTro, VaiTro.KHACH_THUE);
 
-    // TC 8: chỉ có vai trò Chủ trọ đăng nhập với vai trò Khách thuê -> 403 CHUA_CO_VAI_TRO_KHACH_THUE
-    const tc8 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+    const landlordLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220007',
       matKhau: 'MatKhau123',
-      vaiTro: VaiTro.KHACH_THUE,
+      vaiTroGanNhat: VaiTro.KHACH_THUE,
     });
-    assert.equal(tc8.status, 403);
-    assert.equal((tc8.data.error as { code: string }).code, 'CHUA_CO_VAI_TRO_KHACH_THUE');
+    assert.equal(landlordLogin.status, 200);
+    assert.equal(landlordLogin.data.vaiTro, VaiTro.CHU_TRO);
 
-    // TC 9: tài khoản 2 vai trò đăng nhập vai trò Khách thuê -> token bị chặn trên route Chủ trọ
+    for (const preference of [{}, { vaiTroGanNhat: VaiTro.CHU_TRO }, { vaiTro: VaiTro.KHACH_THUE }]) {
+      const defaultLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+        soDienThoai: '0922220009',
+        matKhau: 'MatKhau123',
+        ...preference,
+      });
+      assert.equal(defaultLogin.status, 200);
+      assert.equal(defaultLogin.data.vaiTro, VaiTro.CHU_TRO);
+    }
+
     const tc9Login = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220009',
       matKhau: 'MatKhau123',
-      vaiTro: VaiTro.KHACH_THUE,
+      vaiTroGanNhat: VaiTro.KHACH_THUE,
     });
     assert.equal(tc9Login.status, 200);
     assert.equal(tc9Login.data.vaiTro, VaiTro.KHACH_THUE);
+
+    const invalidPreference = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220009',
+      matKhau: 'MatKhau123',
+      vaiTroGanNhat: 'ADMIN',
+    });
+    assert.equal(invalidPreference.status, 400);
+
+    const noAuth = await apiJson(baseUrl, 'POST', '/api/auth/switch-role', { vaiTro: VaiTro.CHU_TRO });
+    assert.equal(noAuth.status, 401);
+    const invalidRole = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: 'ADMIN', refreshToken: tc9Login.data.refreshToken }, String(tc9Login.data.accessToken));
+    assert.equal(invalidRole.status, 400);
+    const missingRefresh = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO }, String(tc9Login.data.accessToken));
+    assert.equal(missingRefresh.status, 400);
+    const wrongAccount = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO, refreshToken: landlordLogin.data.refreshToken }, String(tc9Login.data.accessToken));
+    assert.equal(wrongAccount.status, 401);
+    const denyLandlord = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO, refreshToken: leftLogin.data.refreshToken }, String(leftLogin.data.accessToken));
+    assert.equal(denyLandlord.status, 403);
+    assert.equal((denyLandlord.data.error as { code: string }).code, 'CHUA_CO_VAI_TRO_CHU_TRO');
+    const denyTenant = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.KHACH_THUE, refreshToken: landlordLogin.data.refreshToken }, String(landlordLogin.data.accessToken));
+    assert.equal(denyTenant.status, 403);
+    assert.equal((denyTenant.data.error as { code: string }).code, 'CHUA_CO_VAI_TRO_KHACH_THUE');
+
+    const switched = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO, refreshToken: tc9Login.data.refreshToken }, String(tc9Login.data.accessToken));
+    assert.equal(switched.status, 200);
+    assert.equal(switched.data.vaiTro, VaiTro.CHU_TRO);
+    const switchedBack = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.KHACH_THUE, refreshToken: switched.data.refreshToken }, String(switched.data.accessToken));
+    assert.equal(switchedBack.status, 200);
+    assert.equal(switchedBack.data.vaiTro, VaiTro.KHACH_THUE);
+    const replaySwitch = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO, refreshToken: tc9Login.data.refreshToken }, String(tc9Login.data.accessToken));
+    assert.equal(replaySwitch.status, 401);
+    const refreshed = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: switchedBack.data.refreshToken,
+    });
+    assert.equal(refreshed.status, 200);
+    assert.equal(refreshed.data.vaiTro, VaiTro.KHACH_THUE);
 
     const expressMod = await import('express');
     const roleTestApp = expressMod.default();
@@ -491,6 +534,39 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     }
   });
 
+  it('OTP đăng nhập giữ tùy chọn gần nhất; không có tùy chọn thì mặc định Chủ trọ', async () => {
+    const landlord = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220001', hoTen: 'Chủ trọ',
+        matKhau: await hashPassword('MatKhau123'), laChuTro: true, daXacMinhSoDienThoai: true,
+      },
+    });
+    for (const [phone, preference, expectedRole] of [
+      ['0922220002', undefined, VaiTro.CHU_TRO],
+      ['0922220003', VaiTro.KHACH_THUE, VaiTro.KHACH_THUE],
+    ] as const) {
+      const account = await prisma.taiKhoan.create({
+        data: {
+          soDienThoai: phone, hoTen: 'Hai vai trò chưa xác minh',
+          matKhau: await hashPassword('MatKhau123'), laChuTro: true, daXacMinhSoDienThoai: false,
+        },
+      });
+      await createTestContractForTenant(landlord.maTaiKhoan, account.maTaiKhoan);
+      const login = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+        soDienThoai: phone, matKhau: 'MatKhau123',
+        ...(preference ? { vaiTroGanNhat: preference } : {}),
+      });
+      assert.equal(login.status, 200);
+      assert.equal(login.data.canXacMinhOtp, true);
+      assert.equal('accessToken' in login.data, false);
+      const verified = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
+        otpToken: login.data.otpToken, maOtp: lastOtp,
+      });
+      assert.equal(verified.status, 200);
+      assert.equal(verified.data.vaiTro, expectedRole);
+    }
+  });
+
   it('TC 10 + Refresh token rotation + Đăng xuất: quên mật khẩu, làm mới phiên và thu hồi token', async () => {
     await prisma.taiKhoan.create({
       data: {
@@ -506,7 +582,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     const loginOld = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220010',
       matKhau: 'MatKhauCu1',
-      vaiTro: VaiTro.CHU_TRO,
     });
     assert.equal(loginOld.status, 200);
     const oldRefresh = String(loginOld.data.refreshToken);
@@ -564,19 +639,20 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
       refreshToken: rotatedRefresh,
     });
     assert.equal(refreshAfterReset.status, 401);
+    const switchAfterReset = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO, refreshToken: rotatedRefresh }, String(loginOld.data.accessToken));
+    assert.equal(switchAfterReset.status, 401);
 
     // Mật khẩu cũ bị từ chối, mật khẩu mới đăng nhập thành công
     const loginOldPass = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220010',
       matKhau: 'MatKhauCu1',
-      vaiTro: VaiTro.CHU_TRO,
     });
     assert.equal(loginOldPass.status, 401);
 
     const loginNewPass = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220010',
       matKhau: 'MatKhauMoi2',
-      vaiTro: VaiTro.CHU_TRO,
     });
     assert.equal(loginNewPass.status, 200);
 
@@ -597,6 +673,9 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
       refreshToken: loginNewPass.data.refreshToken,
     });
     assert.equal(refreshAfterLogout.status, 401);
+    const switchAfterLogout = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO, refreshToken: loginNewPass.data.refreshToken }, String(loginNewPass.data.accessToken));
+    assert.equal(switchAfterLogout.status, 401);
   });
 
   it('Hồ sơ, cập nhật họ tên, đổi mật khẩu, Re-Auth (SCR-10) và device token (2.3.1.5 - 2.3.1.6)', async () => {
@@ -614,7 +693,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     const dev1 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220001',
       matKhau: 'PassBanDau1',
-      vaiTro: VaiTro.CHU_TRO,
     });
     assert.equal(dev1.status, 200);
     const dev1Refresh = String(dev1.data.refreshToken);
@@ -623,7 +701,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     const dev2 = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220001',
       matKhau: 'PassBanDau1',
-      vaiTro: VaiTro.CHU_TRO,
     });
     assert.equal(dev2.status, 200);
     const dev2Access = String(dev2.data.accessToken);
@@ -728,6 +805,9 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(dev2RefreshOk.status, 200);
 
     // Thiết bị 1 dùng refreshToken cũ bị vô hiệu hóa
+    const dev1SwitchFail = await apiJson(baseUrl, 'POST', '/api/auth/switch-role',
+      { vaiTro: VaiTro.CHU_TRO, refreshToken: dev1Refresh }, String(dev1.data.accessToken));
+    assert.equal(dev1SwitchFail.status, 401);
     const dev1RefreshFail = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
       refreshToken: dev1Refresh,
     });

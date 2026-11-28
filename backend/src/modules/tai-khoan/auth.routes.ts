@@ -8,6 +8,7 @@ import {
   refreshSchema,
   registerRequestOtpSchema,
   resendOtpSchema,
+  switchRoleSchema,
   upgradeLandlordSchema,
   verifyOtpSchema,
 } from './auth.validation.js';
@@ -48,6 +49,12 @@ authRouter.post('/otp/resend', async (req, res) => {
 authRouter.post('/refresh', async (req, res) => {
   const input = refreshSchema.parse(req.body);
   const result = await authService.refreshSession(input);
+  res.json(result);
+});
+
+authRouter.post('/switch-role', requireAuth, async (req, res) => {
+  const input = switchRoleSchema.parse(req.body);
+  const result = await authService.switchRole(req.auth!.maTaiKhoan, input);
   res.json(result);
 });
 
