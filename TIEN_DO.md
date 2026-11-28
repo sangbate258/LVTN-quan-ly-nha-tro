@@ -9,6 +9,7 @@ Cập nhật lần cuối: 2026-11-29. **Ai làm xong một task thì sửa mụ
   - Đặc tả nghiệp vụ mới (`docs/SPEC_LUAN_VAN.md`), schema 20 bảng khớp đặc tả (migration `dong_bo_nghiep_vu_moi`), `RANG_BUOC_SERVICE.md`, `QUY_UOC_TRIEN_KHAI.md`, `SCREEN_INVENTORY.md`.
   - **Nhóm A (tài khoản, đăng nhập)** backend và mobile bản chức năng: SCR-01 đến SCR-10, đăng ký Chủ trọ (xác nhận rồi OTP ngay trên màn đăng ký), đăng nhập tự chọn vai trò, chuyển vai trò, quên/đổi mật khẩu, sửa họ tên, popup xác thực lại. Test backend 16/16 đạt; mobile mới kiểm bằng script với backend thật.
   - SCR-04/SCR-05 giữ màn OTP khi phiên hết hạn. Nút gửi lại dùng thời gian chờ 60 giây và xin phiên mới khi cần cho đăng ký, đăng nhập chưa xác minh và quên mật khẩu. Mật khẩu dùng để xin lại OTP chỉ giữ trong RAM. Typecheck mobile, Expo lint, Expo web export và script kiểm gửi lại đều đạt. Đã thử thật trên trình duyệt (29/11): đăng nhập, đăng xuất, đăng ký + OTP, phiên hết hạn rồi gửi lại mã, đều vào được app.
+  - Mục Tôi (SCR-07) hiển thị họ tên và số điện thoại. Sửa họ tên qua popup SCR-08, mở SCR-09 trực tiếp từ hàng Đổi mật khẩu và chỉ hiện nút chuyển giao diện khi tài khoản có hai vai trò.
 - **Đang làm:** chưa có task nào đang chạy.
 - **Bước tiếp theo:**
   1. Chủ dự án thử Nhóm A trên web/điện thoại và duyệt (chưa ai thử trên thiết bị thật).
@@ -41,3 +42,4 @@ Mở Antigravity ở thư mục `E:\quan-ly-nha-tro` rồi gửi: "Đọc AGENTS
 - 2026-11-29: sửa kẹt phiên OTP trên SCR-04/SCR-05 và chuỗi rỗng dưới View trên web. Thêm `scripts/check-mobile-otp-recovery.ts`.
 - 2026-11-29: đổi xử lý phiên OTP hết hạn theo quyết định chủ dự án. Giữ màn OTP và xin phiên mới qua nút gửi lại. Cập nhật script kiểm cả phiên còn hạn, hai lỗi hết phiên và giới hạn gửi.
 - 2026-11-29: sửa lỗi Unmatched Route sau khi đăng nhập/đăng ký (nhóm `(app)` thiếu route index, thêm `(app)/index.tsx` chuyển tới `/trang-chu`); kiểm thật trên trình duyệt.
+- 2026-11-29: gọn mục Tôi, chuyển sửa họ tên sang popup SCR-08 và bỏ route thông tin tài khoản cũ. Typecheck mobile, Expo lint và Expo web export đều đạt.
