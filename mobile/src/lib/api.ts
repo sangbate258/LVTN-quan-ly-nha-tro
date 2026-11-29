@@ -61,11 +61,13 @@ export function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : 'Đã xảy ra lỗi. Vui lòng thử lại.';
 }
 
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 async function apiRequest<T>(
   path: string,
   body?: object,
   accessToken?: string,
-  method = body ? 'POST' : 'GET',
+  method: HttpMethod = body ? 'POST' : 'GET',
 ): Promise<T> {
   const baseUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) {
@@ -163,6 +165,7 @@ export function createSessionClient(persist: (session: Session | null) => Promis
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401 ||
           error.code === 'MAT_KHAU_HIEN_TAI_SAI' ||
+          error.code === 'REAUTH_TOKEN_KHONG_HOP_LE' ||
           startedAt !== generation || !session) throw error;
       const next = session === original ? await refresh(original.refreshToken) : session;
       if (startedAt !== generation) throw error;
@@ -179,8 +182,8 @@ export function createSessionClient(persist: (session: Session | null) => Promis
   return {
     refresh,
     setSession,
-    request<T>(path: string, body?: object) {
-      return authenticated((current) => apiRequest<T>(path, body, current.accessToken));
+    request<T>(path: string, body?: object, method?: HttpMethod) {
+      return authenticated((current) => apiRequest<T>(path, body, current.accessToken, method));
     },
     getAccount() {
       return authenticated((current) => apiRequest<Account>('/api/account/me', undefined, current.accessToken));

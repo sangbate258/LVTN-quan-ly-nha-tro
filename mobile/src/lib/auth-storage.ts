@@ -7,6 +7,10 @@ import type { Session } from './api';
 const SESSION_KEY = 'm1.session';
 const ROLE_KEY = 'm1.last-role';
 
+function houseKey(maTaiKhoan: number) {
+  return `m1.house.${maTaiKhoan}`;
+}
+
 function webStorage(key: string) {
   if (typeof window === 'undefined') return undefined;
   // shortcut: phiên web chỉ lưu theo tab, dùng cookie HttpOnly khi có backend web riêng.
@@ -56,4 +60,15 @@ export async function persistSession(session: Session | null) {
     refreshToken: session.refreshToken,
   }));
   if (session) await write(ROLE_KEY, session.vaiTro).catch(() => undefined);
+}
+
+export async function readSelectedHouseId(maTaiKhoan: number) {
+  const raw = await read(houseKey(maTaiKhoan)).catch(() => null);
+  if (!raw) return null;
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+export async function persistSelectedHouseId(maTaiKhoan: number, maNhaTro: number | null) {
+  await write(houseKey(maTaiKhoan), maNhaTro === null ? null : String(maNhaTro)).catch(() => undefined);
 }
