@@ -29,6 +29,10 @@ export default function SignedInLayout() {
         <Stack.Screen name="phong/them" options={{ title: 'Thêm phòng' }} />
         <Stack.Screen name="phong/[maPhong]/index" options={{ title: 'Chi tiết phòng' }} />
         <Stack.Screen name="phong/[maPhong]/sua" options={{ title: 'Chỉnh sửa phòng' }} />
+        <Stack.Screen name="phong/[maPhong]/lap-hop-dong" options={{ title: 'Lập hợp đồng mới' }} />
+        <Stack.Screen name="hop-dong/[maHopDong]/index" options={{ title: 'Chi tiết hợp đồng' }} />
+        <Stack.Screen name="hop-dong/[maHopDong]/sua" options={{ title: 'Cập nhật hợp đồng' }} />
+        <Stack.Screen name="hop-dong/[maHopDong]/ban-giao-nhan" options={{ title: 'Bàn giao nhận phòng' }} />
       </Stack>
     </NhaTroProvider>
   );

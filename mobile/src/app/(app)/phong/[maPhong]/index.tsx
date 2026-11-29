@@ -19,6 +19,7 @@ import {
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { formatDateVi } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   PHONG_STATUS_META,
@@ -29,13 +30,6 @@ import {
   tamNgungPhong,
   type PhongDetailDto,
 } from '@/lib/property-api';
-
-function formatDateVi(iso: string): string {
-  const datePart = iso.slice(0, 10);
-  const parts = datePart.split('-');
-  if (parts.length !== 3) return iso;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
 
 export default function PhongDetailScreen() {
   const router = useRouter();
@@ -203,6 +197,10 @@ export default function PhongDetailScreen() {
             label="Thời hạn hợp đồng"
             value={`${formatDateVi(room.hopDongHienTai.ngayBatDau)} – ${formatDateVi(room.hopDongHienTai.ngayKetThuc)}`}
           />
+          <Button
+            title="Xem chi tiết hợp đồng"
+            onPress={() => router.push(`/hop-dong/${room.hopDongHienTai!.maHopDong}` as never)}
+          />
         </Card>
       ) : null}
 
@@ -220,7 +218,13 @@ export default function PhongDetailScreen() {
       {room.trangThai === TrangThaiPhong.TRONG ? (
         <View style={styles.actions}>
           <Button
+            title="Lập hợp đồng"
+            disabled={busy}
+            onPress={() => router.push(`/phong/${room.maPhong}/lap-hop-dong` as never)}
+          />
+          <Button
             title="Đánh dấu giữ chỗ"
+            secondary
             disabled={busy}
             onPress={() => {
               setActionError('');
@@ -238,12 +242,16 @@ export default function PhongDetailScreen() {
               setConfirmAction('tamNgung');
             }}
           />
-          <InfoBanner message="Lập hợp đồng thuê mới cho phòng Trống sẽ có ở Nhóm C." />
         </View>
       ) : null}
 
       {room.trangThai === TrangThaiPhong.DA_GIU_CHO ? (
         <View style={styles.actions}>
+          <Button
+            title="Lập hợp đồng"
+            disabled={busy}
+            onPress={() => router.push(`/phong/${room.maPhong}/lap-hop-dong` as never)}
+          />
           <Button
             title="Bỏ giữ chỗ"
             secondary
@@ -254,7 +262,6 @@ export default function PhongDetailScreen() {
               setConfirmAction('boGiuCho');
             }}
           />
-          <InfoBanner message="Lập hợp đồng cho phòng Đã giữ chỗ sẽ có ở Nhóm C." />
         </View>
       ) : null}
 

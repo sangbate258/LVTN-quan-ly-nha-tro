@@ -6,7 +6,7 @@ import {
   TrangThaiPhong,
 } from '@lvtn/shared';
 
-import type { RequestFn, StatusMeta } from './property-api';
+import type { DichVuDto, RequestFn, StatusMeta } from './property-api';
 
 export type KetQuaTaiKhoanKhachThue =
   | {
@@ -211,6 +211,44 @@ export function diffDaysIso(fromIso: string, toIso: string): number {
   const a = new Date(`${fromIso.slice(0, 10)}T00:00:00.000Z`).getTime();
   const b = new Date(`${toIso.slice(0, 10)}T00:00:00.000Z`).getTime();
   return Math.round((b - a) / (24 * 60 * 60 * 1000));
+}
+
+/** Bật/tắt một dịch vụ trong hợp đồng, bảo đảm tối đa 1 dịch vụ NUOC và 1 dịch vụ DIEN. */
+export function toggleContractService(
+  prev: Record<number, string>,
+  target: DichVuDto,
+  allServices: DichVuDto[],
+): { next: Record<number, string>; notice: string } {
+  const next = { ...prev };
+  if (Object.prototype.hasOwnProperty.call(next, target.maDichVu)) {
+    delete next[target.maDichVu];
+    return { next, notice: '' };
+  }
+
+  let notice = '';
+  if (target.loaiDichVu === LoaiDichVu.NUOC) {
+    const prevWater = allServices.find(
+      (item) =>
+        item.loaiDichVu === LoaiDichVu.NUOC &&
+        item.maDichVu !== target.maDichVu &&
+        Object.prototype.hasOwnProperty.call(next, item.maDichVu),
+    );
+    if (prevWater) {
+      delete next[prevWater.maDichVu];
+      notice = `Mỗi hợp đồng chỉ chọn tối đa 1 dịch vụ nước nên đã bỏ chọn "${prevWater.tenDichVu}".`;
+    }
+  }
+
+  if (target.loaiDichVu === LoaiDichVu.DIEN) {
+    for (const item of allServices) {
+      if (item.loaiDichVu === LoaiDichVu.DIEN && item.maDichVu !== target.maDichVu) {
+        delete next[item.maDichVu];
+      }
+    }
+  }
+
+  next[target.maDichVu] = '1';
+  return { next, notice };
 }
 
 export interface CreateMemberPayload {
