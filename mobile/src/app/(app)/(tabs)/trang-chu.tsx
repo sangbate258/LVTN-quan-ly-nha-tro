@@ -295,6 +295,26 @@ function LandlordHomeScreen() {
         hint="Nhận giao dịch ngân hàng tự động qua Webhook"
         onPress={() => router.push('/webhook')}
       />
+      <SettingRow
+        label="Chốt chỉ số điện nước"
+        hint="Ghi chỉ số công tơ cuối tháng cho các phòng"
+        onPress={() => router.push('/thu-phi?tab=chi-so')}
+      />
+      <SettingRow
+        label="Phiếu báo phí & thu tiền"
+        hint="Kiểm tra nháp, phát hành phiếu và thu tiền mặt"
+        onPress={() => router.push('/thu-phi?tab=phieu-phi')}
+      />
+      <SettingRow
+        label="Theo dõi công nợ"
+        hint="Danh sách phòng còn thiếu và nhắc thanh toán"
+        onPress={() => router.push('/thu-phi?tab=cong-no')}
+      />
+      <SettingRow
+        label="Đối soát giao dịch ngân hàng"
+        hint="Duyệt báo chuyển khoản và giao dịch SePay"
+        onPress={() => router.push('/thu-phi?tab=doi-soat')}
+      />
 
       <HouseSwitcherDrawer
         visible={switcherVisible}
