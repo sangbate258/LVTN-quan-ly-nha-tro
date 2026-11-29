@@ -7,6 +7,12 @@ import { authRouter } from './modules/tai-khoan/auth.routes.js';
 import { nhaTroRouter } from './modules/nha-tro/nha-tro.routes.js';
 import { nhaTroPhongRouter, phongRouter } from './modules/phong/phong.routes.js';
 import { dichVuRouter, nhaTroDichVuRouter } from './modules/dich-vu/dich-vu.routes.js';
+import {
+  hopDongRouter,
+  khachThueHopDongRouter,
+  nhaTroHopDongRouter,
+  phongHopDongRouter,
+} from './modules/hop-dong/hop-dong.routes.js';
 import { uploadRouter } from './modules/upload/upload.routes.js';
 
 export function createApp() {
@@ -33,9 +39,13 @@ export function createApp() {
   app.use('/api/uploads', uploadRouter);
   app.use('/api/nha-tro/:maNhaTro/phong', nhaTroPhongRouter);
   app.use('/api/nha-tro/:maNhaTro/dich-vu', nhaTroDichVuRouter);
+  app.use('/api/nha-tro/:maNhaTro/hop-dong', nhaTroHopDongRouter);
   app.use('/api/nha-tro', nhaTroRouter);
+  app.use('/api/phong/:maPhong/hop-dong', phongHopDongRouter);
   app.use('/api/phong', phongRouter);
   app.use('/api/dich-vu', dichVuRouter);
+  app.use('/api/khach-thue/hop-dong', khachThueHopDongRouter);
+  app.use('/api/hop-dong', hopDongRouter);
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'KHONG_TIM_THAY', 'Không tìm thấy đường dẫn API được yêu cầu.'));
