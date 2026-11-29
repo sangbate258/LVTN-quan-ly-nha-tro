@@ -25,7 +25,9 @@ export default function EditNhaTroScreen() {
   const maNhaTro = Number(params.maNhaTro);
   const { request } = useAuth();
   const { refreshHouses } = useNhaTro();
-  const { busy, error: actionError, run } = useAuthAction();
+  const saveAction = useAuthAction();
+  const deleteAction = useAuthAction();
+  const busy = saveAction.busy || deleteAction.busy;
 
   const [house, setHouse] = useState<NhaTroDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,16 +71,19 @@ export default function EditNhaTroScreen() {
   }
 
   function handleUpdate(values: NhaTroFormValues) {
-    void run(async () => {
+    deleteAction.setError('');
+    void saveAction.run(async () => {
       await updateNhaTro(request, maNhaTro, values);
-      await refreshHouses(maNhaTro);
+      // Giữ nguyên nhà trọ đang làm việc hiện tại khi chỉ sửa thông tin nhà trọ
+      await refreshHouses();
       router.back();
     });
   }
 
   function handleDelete() {
     setConfirmDelete(false);
-    void run(async () => {
+    saveAction.setError('');
+    void deleteAction.run(async () => {
       await deleteNhaTro(request, maNhaTro);
       await refreshHouses();
       router.replace('/nha-tro');
@@ -123,7 +128,7 @@ export default function EditNhaTroScreen() {
         }}
         submitLabel="Lưu thay đổi"
         busy={busy}
-        serverError={actionError}
+        serverError={saveAction.error}
         onSubmit={handleUpdate}
       />
 
@@ -137,10 +142,14 @@ export default function EditNhaTroScreen() {
               : 'Chỉ có thể xóa nhà trọ khi hoàn toàn trống (chưa có phòng, dịch vụ, khoản thu chi hay thông báo nào).'
           }
         />
+        <FormError message={deleteAction.error} />
         <DangerButton
           title="Xóa nhà trọ"
           disabled={busy}
-          onPress={() => setConfirmDelete(true)}
+          onPress={() => {
+            deleteAction.setError('');
+            setConfirmDelete(true);
+          }}
         />
       </View>
 

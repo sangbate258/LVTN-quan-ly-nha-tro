@@ -12,7 +12,7 @@ export default function SignedInLayout() {
         screenOptions={{
           animation: 'none',
           headerBackTitle: 'Quay lại',
-          headerTitle: 'Quản lý nhà trọ',
+          title: 'Quản lý nhà trọ',
           headerTintColor: theme.color.text,
           headerStyle: { backgroundColor: theme.color.background },
         }}
