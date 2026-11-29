@@ -21,7 +21,77 @@ function readNumber(obj: Record<string, unknown>, key: string): number | null {
   return typeof val === 'number' ? val : null;
 }
 
+function summarizeMeterChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  const oldDien = readNumber(before, 'chiSoDien');
+  const newDien = readNumber(after, 'chiSoDien');
+  if (oldDien !== newDien) {
+    lines.push(`Chỉ số điện: ${oldDien ?? '—'} -> ${newDien ?? '—'}`);
+  }
+  const oldNuoc = readNumber(before, 'chiSoNuoc');
+  const newNuoc = readNumber(after, 'chiSoNuoc');
+  if (oldNuoc !== newNuoc) {
+    lines.push(`Chỉ số nước: ${oldNuoc ?? '—'} -> ${newNuoc ?? '—'}`);
+  }
+  if (readString(before, 'hinhAnhDien') !== readString(after, 'hinhAnhDien')) {
+    lines.push('Cập nhật ảnh công tơ điện');
+  }
+  if (readString(before, 'hinhAnhNuoc') !== readString(after, 'hinhAnhNuoc')) {
+    lines.push('Cập nhật ảnh công tơ nước');
+  }
+  return lines.length > 0 ? lines : ['Đã cập nhật chỉ số điện nước'];
+}
+
+function summarizeInvoiceChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  const oldTotal = readNumber(before, 'tongTien');
+  const newTotal = readNumber(after, 'tongTien');
+  if (oldTotal !== null && newTotal !== null && oldTotal !== newTotal) {
+    lines.push(`Tổng tiền phiếu: ${formatVnd(oldTotal)} -> ${formatVnd(newTotal)}`);
+  }
+  if (JSON.stringify(before.ghiChu ?? null) !== JSON.stringify(after.ghiChu ?? null)) {
+    lines.push('Cập nhật ghi chú phiếu');
+  }
+
+  const oldItems = (Array.isArray(before.chiTiet) ? before.chiTiet : []) as Record<string, unknown>[];
+  const newItems = (Array.isArray(after.chiTiet) ? after.chiTiet : []) as Record<string, unknown>[];
+  const oldById = new Map<number, Record<string, unknown>>();
+  for (const item of oldItems) {
+    const id = readNumber(item, 'maChiTiet');
+    if (id !== null) oldById.set(id, item);
+  }
+  const seenIds = new Set<number>();
+  for (const item of newItems) {
+    const id = readNumber(item, 'maChiTiet');
+    const name = readString(item, 'noiDung') || 'Khoản mục';
+    const nextAmt = readNumber(item, 'soTien');
+    if (id !== null && oldById.has(id)) {
+      seenIds.add(id);
+      const prevAmt = readNumber(oldById.get(id)!, 'soTien');
+      if (prevAmt !== null && nextAmt !== null && prevAmt !== nextAmt) {
+        lines.push(`${name}: ${formatVnd(prevAmt)} -> ${formatVnd(nextAmt)}`);
+      }
+    } else if (nextAmt !== null) {
+      lines.push(`Thêm khoản “${name}”: ${formatVnd(nextAmt)}`);
+    }
+  }
+  for (const [id, oldItem] of oldById.entries()) {
+    if (!seenIds.has(id)) {
+      const name = readString(oldItem, 'noiDung') || 'Khoản điều chỉnh';
+      lines.push(`Xóa khoản “${name}”`);
+    }
+  }
+  return lines.length > 0 ? lines : ['Đã điều chỉnh thông tin phiếu báo phí'];
+}
+
 function summarizeChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  if ('chiSoDien' in before || 'chiSoNuoc' in before || 'chiSoDien' in after || 'chiSoNuoc' in after) {
+    return summarizeMeterChanges(before, after);
+  }
+  if ('chiTiet' in before || 'chiTiet' in after || ('tongTien' in before && 'tongTien' in after)) {
+    return summarizeInvoiceChanges(before, after);
+  }
+
   const lines: string[] = [];
 
   const oldEnd = readString(before, 'ngayKetThuc');
@@ -90,10 +160,14 @@ function summarizeChanges(before: Record<string, unknown>, after: Record<string,
 export function AuditLogModal({
   visible,
   logs,
+  title = 'Nhật ký thay đổi hợp đồng',
+  emptyText = 'Chưa có lần chỉnh sửa nào.',
   onClose,
 }: {
   visible: boolean;
   logs: NhatKyThayDoiDto[];
+  title?: string;
+  emptyText?: string;
   onClose: () => void;
 }) {
   if (!visible) return null;
@@ -104,11 +178,11 @@ export function AuditLogModal({
         <View style={styles.center}>
           <View accessibilityViewIsModal style={styles.dialog}>
             <Text accessibilityRole="header" style={styles.title}>
-              Nhật ký thay đổi hợp đồng
+              {title}
             </Text>
             <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
               {logs.length === 0 ? (
-                <Body>Hợp đồng chưa có lần chỉnh sửa nào.</Body>
+                <Body>{emptyText}</Body>
               ) : (
                 logs.map((log) => {
                   const changes = summarizeChanges(log.duLieuTruoc, log.duLieuSau);
