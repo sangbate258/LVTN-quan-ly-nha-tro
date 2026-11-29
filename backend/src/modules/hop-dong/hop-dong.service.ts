@@ -21,7 +21,6 @@ import { toVnd } from '../../lib/money.js';
 import { hashPassword } from '../../lib/password.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
-import { assertPhongOwnership } from '../phong/phong.service.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 import type {
   CreateHopDongInput,
@@ -518,10 +517,28 @@ export async function createHopDong(
   }
 
   return prisma.$transaction(async (tx) => {
-    await assertPhongOwnership(maPhong, maTaiKhoan, tx);
-    await tx.$queryRaw`SELECT maPhong FROM PHONG WHERE maPhong = ${maPhong} FOR UPDATE`;
+    // Khóa và đọc trạng thái hiện tại của PHONG ngay câu lệnh đầu tiên để chống race condition (REPEATABLE READ).
+    const lockedRooms = await tx.$queryRaw<
+      Array<{
+        maPhong: number;
+        maNhaTro: number;
+        trangThai: string;
+        soNguoiToiDa: number;
+        chuSoHuu: number;
+      }>
+    >`SELECT p.maPhong, p.maNhaTro, p.trangThai, p.soNguoiToiDa, nt.maTaiKhoan AS chuSoHuu
+      FROM PHONG p
+      INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
+      WHERE p.maPhong = ${maPhong}
+      FOR UPDATE`;
 
-    const phong = await tx.phong.findUniqueOrThrow({ where: { maPhong } });
+    const phong = lockedRooms[0];
+    if (!phong) {
+      throw new AppError(404, 'KHONG_TIM_THAY_PHONG', 'Không tìm thấy phòng.');
+    }
+    if (phong.chuSoHuu !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập phòng này.');
+    }
     if (
       phong.trangThai !== TrangThaiPhong.TRONG &&
       phong.trangThai !== TrangThaiPhong.DA_GIU_CHO
@@ -815,20 +832,32 @@ async function lockActiveContractForLandlord(
   maHopDong: number,
   maTaiKhoan: number,
 ): Promise<FullContractRow> {
-  await tx.$queryRaw`SELECT maHopDong FROM HOPDONG WHERE maHopDong = ${maHopDong} FOR UPDATE`;
-  const contract = await fetchFullContractInTx(tx, maHopDong);
-  if (!contract) {
+  const lockedRows = await tx.$queryRaw<
+    Array<{ maHopDong: number; trangThai: string; chuSoHuu: number }>
+  >`SELECT hd.maHopDong, hd.trangThai, nt.maTaiKhoan AS chuSoHuu
+    FROM HOPDONG hd
+    INNER JOIN PHONG p ON p.maPhong = hd.maPhong
+    INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
+    WHERE hd.maHopDong = ${maHopDong}
+    FOR UPDATE`;
+
+  const locked = lockedRows[0];
+  if (!locked) {
     throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
   }
-  if (contract.phong.nhaTro.maTaiKhoan !== maTaiKhoan) {
+  if (locked.chuSoHuu !== maTaiKhoan) {
     throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền chỉnh sửa hợp đồng này.');
   }
-  if (contract.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
+  if (locked.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
     throw new AppError(
       409,
       'HOP_DONG_DA_THANH_LY',
       'Hợp đồng đã thanh lý nên không thể chỉnh sửa.',
     );
+  }
+  const contract = await fetchFullContractInTx(tx, maHopDong);
+  if (!contract) {
+    throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
   }
   return contract;
 }
