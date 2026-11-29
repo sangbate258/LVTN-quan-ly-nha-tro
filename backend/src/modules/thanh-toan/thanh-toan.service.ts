@@ -301,16 +301,24 @@ export async function confirmTransferReport(
   input: XacNhanThanhToanInput,
   now = new Date(),
 ) {
+  const paymentRef = await prisma.thanhToan.findUnique({
+    where: { maThanhToan },
+    select: { maPhieu: true },
+  });
+  if (!paymentRef) {
+    throw new AppError(404, 'KHONG_TIM_THAY_THANH_TOAN', 'Không tìm thấy khoản báo chuyển khoản.');
+  }
+
   return prisma.$transaction(async (tx) => {
+    // Khóa PHIEUBAOPHI làm truy vấn đầu tiên để đồng bộ thứ tự khóa với webhook.service.ts
     const locked = await tx.$queryRaw<
       Array<{ maPhieu: number; trangThaiPhieu: string; chuSoHuu: number }>
     >`SELECT pbp.maPhieu, pbp.trangThai AS trangThaiPhieu, nt.maTaiKhoan AS chuSoHuu
-      FROM THANHTOAN tt
-      INNER JOIN PHIEUBAOPHI pbp ON pbp.maPhieu = tt.maPhieu
+      FROM PHIEUBAOPHI pbp
       INNER JOIN HOPDONG hd ON hd.maHopDong = pbp.maHopDong
       INNER JOIN PHONG p ON p.maPhong = hd.maPhong
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
-      WHERE tt.maThanhToan = ${maThanhToan}
+      WHERE pbp.maPhieu = ${paymentRef.maPhieu}
       FOR UPDATE`;
 
     const row = locked[0];
@@ -390,16 +398,24 @@ export async function rejectTransferReport(
   landlordId: number,
   input: TuChoiThanhToanInput,
 ) {
+  const paymentRef = await prisma.thanhToan.findUnique({
+    where: { maThanhToan },
+    select: { maPhieu: true },
+  });
+  if (!paymentRef) {
+    throw new AppError(404, 'KHONG_TIM_THAY_THANH_TOAN', 'Không tìm thấy khoản báo chuyển khoản.');
+  }
+
   return prisma.$transaction(async (tx) => {
+    // Khóa PHIEUBAOPHI trước THANHTOAN để tránh đảo thứ tự khóa giữa các luồng
     const locked = await tx.$queryRaw<
       Array<{ maPhieu: number; trangThaiPhieu: string; chuSoHuu: number }>
     >`SELECT pbp.maPhieu, pbp.trangThai AS trangThaiPhieu, nt.maTaiKhoan AS chuSoHuu
-      FROM THANHTOAN tt
-      INNER JOIN PHIEUBAOPHI pbp ON pbp.maPhieu = tt.maPhieu
+      FROM PHIEUBAOPHI pbp
       INNER JOIN HOPDONG hd ON hd.maHopDong = pbp.maHopDong
       INNER JOIN PHONG p ON p.maPhong = hd.maPhong
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
-      WHERE tt.maThanhToan = ${maThanhToan}
+      WHERE pbp.maPhieu = ${paymentRef.maPhieu}
       FOR UPDATE`;
 
     const row = locked[0];
