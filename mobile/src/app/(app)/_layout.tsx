@@ -1,19 +1,35 @@
 import { Stack } from 'expo-router/stack';
 
 import { theme } from '@/components/auth-ui';
+import { NhaTroProvider } from '@/lib/nha-tro-context';
 
 export const unstable_settings = { initialRouteName: '(tabs)' };
 
 export default function SignedInLayout() {
   return (
-    <Stack screenOptions={{
-      animation: 'none',
-      headerBackTitle: 'Quay lại',
-      headerTitle: 'Quản lý nhà trọ',
-      headerTintColor: theme.color.text,
-      headerStyle: { backgroundColor: theme.color.background },
-    }}>
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-    </Stack>
+    <NhaTroProvider>
+      <Stack
+        screenOptions={{
+          animation: 'none',
+          headerBackTitle: 'Quay lại',
+          headerTitle: 'Quản lý nhà trọ',
+          headerTintColor: theme.color.text,
+          headerStyle: { backgroundColor: theme.color.background },
+        }}
+      >
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="doi-mat-khau" options={{ title: 'Đổi mật khẩu' }} />
+        <Stack.Screen name="nha-tro/index" options={{ title: 'Nhà trọ của tôi' }} />
+        <Stack.Screen name="nha-tro/them" options={{ title: 'Thêm nhà trọ' }} />
+        <Stack.Screen name="nha-tro/[maNhaTro]" options={{ title: 'Cập nhật nhà trọ' }} />
+        <Stack.Screen name="tai-khoan-ngan-hang" options={{ title: 'Tài khoản nhận tiền' }} />
+        <Stack.Screen name="webhook" options={{ title: 'Biến động số dư' }} />
+        <Stack.Screen name="dich-vu/index" options={{ title: 'Dịch vụ & đơn giá' }} />
+        <Stack.Screen name="dich-vu/them" options={{ title: 'Thêm dịch vụ' }} />
+        <Stack.Screen name="phong/them" options={{ title: 'Thêm phòng' }} />
+        <Stack.Screen name="phong/[maPhong]/index" options={{ title: 'Chi tiết phòng' }} />
+        <Stack.Screen name="phong/[maPhong]/sua" options={{ title: 'Chỉnh sửa phòng' }} />
+      </Stack>
+    </NhaTroProvider>
   );
 }
