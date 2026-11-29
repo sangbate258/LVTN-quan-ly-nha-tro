@@ -1,4 +1,5 @@
 // SCR-09
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 
 import { Button, FormError, FormStatus, Screen, TextField } from '@/components/auth-ui';
@@ -6,6 +7,7 @@ import { useAuthAction } from '@/hooks/use-auth-action';
 import { useAuth } from '@/lib/auth';
 
 export default function ChangePasswordScreen() {
+  const router = useRouter();
   const { account } = useAuth();
   const { busy, error, run } = useAuthAction();
   const [matKhauHienTai, setCurrentPassword] = useState('');
@@ -20,7 +22,9 @@ export default function ChangePasswordScreen() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmation('');
-      setStatus('Đã đổi mật khẩu.');
+      setStatus('Đã đổi mật khẩu. Đang quay về Trang chủ…');
+      // Giữ thông báo thành công (đặc tả 2.3.1.5) một lúc rồi mới về Trang chủ.
+      setTimeout(() => router.replace('/trang-chu'), 1500);
     });
   }
 
