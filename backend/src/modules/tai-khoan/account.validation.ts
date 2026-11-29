@@ -1,3 +1,4 @@
+import { isValidVietQrBankBin } from '@lvtn/shared';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors.js';
 import { hoTenSchema, passwordSchema } from './auth.validation.js';
@@ -47,4 +48,37 @@ export const deviceTokenSchema = z.object({
     .min(1, 'Mã thiết bị không được để trống.')
     .max(255, 'Mã thiết bị tối đa 255 ký tự.')
     .nullable(),
+});
+
+const reAuthTokenFieldSchema = z
+  .string({ error: 'Thiếu mã xác thực mật khẩu, vui lòng xác thực lại.' })
+  .trim()
+  .min(1, 'Thiếu mã xác thực mật khẩu, vui lòng xác thực lại.');
+
+export const reAuthTokenOnlySchema = z.object({
+  reAuthToken: reAuthTokenFieldSchema,
+});
+
+export const updateBankAccountSchema = z.object({
+  reAuthToken: reAuthTokenFieldSchema,
+  maNganHang: z
+    .string({ error: 'Vui lòng chọn ngân hàng nhận tiền.' })
+    .trim()
+    .refine(
+      isValidVietQrBankBin,
+      'Ngân hàng không hợp lệ, vui lòng chọn ngân hàng trong danh sách hỗ trợ VietQR.',
+    ),
+  soTaiKhoan: z
+    .string({ error: 'Vui lòng nhập số tài khoản.' })
+    .trim()
+    .regex(/^\d{4,30}$/, 'Số tài khoản chỉ được gồm chữ số (từ 4 đến 30 chữ số).'),
+  tenChuTaiKhoan: z
+    .string({ error: 'Vui lòng nhập tên chủ tài khoản.' })
+    .transform((val) => val.trim().replace(/\s+/g, ' '))
+    .refine((val) => val.length >= 2 && val.length <= 100, {
+      message: 'Tên chủ tài khoản phải có từ 2 đến 100 ký tự.',
+    })
+    .refine((val) => /^[A-Z]+(?: [A-Z]+)*$/.test(val), {
+      message: 'Tên chủ tài khoản phải viết hoa không dấu như trên thẻ ngân hàng (ví dụ: NGUYEN VAN A).',
+    }),
 });

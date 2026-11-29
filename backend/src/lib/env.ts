@@ -53,6 +53,7 @@ function requireNonEmpty(raw: string | undefined, name: string): string {
 export const env = {
   NODE_ENV: process.env.NODE_ENV ?? 'development',
   PORT: process.env.PORT ? parsePort(process.env.PORT, 'PORT') : 3000,
+  PUBLIC_API_URL: process.env.PUBLIC_API_URL?.trim() || undefined,
   JWT_SECRET: requireNonEmpty(process.env.JWT_SECRET, 'JWT_SECRET'),
   DATABASE_HOST: requireNonEmpty(process.env.DATABASE_HOST, 'DATABASE_HOST'),
   DATABASE_PORT: resolveDatabasePort(),
