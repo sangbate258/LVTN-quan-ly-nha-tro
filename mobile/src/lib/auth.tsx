@@ -31,6 +31,7 @@ interface AuthContextValue {
   signIn: (session: Session) => Promise<void>;
   signOut: () => Promise<void>;
   request: ReturnType<typeof createSessionClient>['request'];
+  uploadImage: ReturnType<typeof createSessionClient>['uploadImage'];
   account: Pick<ReturnType<typeof createSessionClient>,
     'getAccount' | 'updateProfile' | 'changePassword' | 'reAuth' | 'switchRole'>;
   otp: OtpChallenge | null;
@@ -84,6 +85,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       },
       signOut: client.signOut,
       request: client.request,
+      uploadImage: client.uploadImage,
       account: client,
       otp,
       setOtp,

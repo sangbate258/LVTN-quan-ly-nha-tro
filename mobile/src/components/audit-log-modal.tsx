@@ -1,0 +1,166 @@
+// SCR-62
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Body, Button, theme } from '@/components/auth-ui';
+import { Card } from '@/components/property-ui';
+import {
+  formatDateTimeVi,
+  formatDateVi,
+  type NhatKyThayDoiDto,
+} from '@/lib/contract-api';
+import { formatVnd } from '@/lib/property-api';
+
+function readString(obj: Record<string, unknown>, key: string): string {
+  const val = obj[key];
+  return typeof val === 'string' ? val : '';
+}
+
+function readNumber(obj: Record<string, unknown>, key: string): number | null {
+  const val = obj[key];
+  return typeof val === 'number' ? val : null;
+}
+
+function summarizeChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+
+  const oldEnd = readString(before, 'ngayKetThuc');
+  const newEnd = readString(after, 'ngayKetThuc');
+  if (oldEnd && newEnd && oldEnd !== newEnd) {
+    lines.push(`Ngày kết thúc: ${formatDateVi(oldEnd)} -> ${formatDateVi(newEnd)}`);
+  }
+
+  const oldRent = readNumber(before, 'giaThue');
+  const newRent = readNumber(after, 'giaThue');
+  if (oldRent !== null && newRent !== null && oldRent !== newRent) {
+    lines.push(`Giá thuê: ${formatVnd(oldRent)} -> ${formatVnd(newRent)}`);
+  }
+
+  if (JSON.stringify(before.dieuKhoanKhac ?? null) !== JSON.stringify(after.dieuKhoanKhac ?? null)) {
+    lines.push('Cập nhật điều khoản khác');
+  }
+
+  if (
+    JSON.stringify(before.ghiChuBanGiaoNhan ?? null) !==
+      JSON.stringify(after.ghiChuBanGiaoNhan ?? null) ||
+    JSON.stringify(before.hinhAnhBanGiaoNhan ?? []) !==
+      JSON.stringify(after.hinhAnhBanGiaoNhan ?? [])
+  ) {
+    lines.push('Cập nhật biên bản / ảnh bàn giao nhận phòng');
+  }
+
+  if (JSON.stringify(before.dichVu ?? []) !== JSON.stringify(after.dichVu ?? [])) {
+    lines.push('Cập nhật dịch vụ áp dụng hoặc số suất');
+  }
+
+  if (JSON.stringify(before.chiSoBanDau ?? null) !== JSON.stringify(after.chiSoBanDau ?? null)) {
+    lines.push('Cập nhật chỉ số điện / nước ban đầu');
+  }
+
+  if (JSON.stringify(before.thanhVien ?? []) !== JSON.stringify(after.thanhVien ?? [])) {
+    const oldMembers = (Array.isArray(before.thanhVien) ? before.thanhVien : []) as Record<
+      string,
+      unknown
+    >[];
+    const newMembers = (Array.isArray(after.thanhVien) ? after.thanhVien : []) as Record<
+      string,
+      unknown
+    >[];
+    const oldActive = oldMembers.filter((m) => m.ngayRoi == null).length;
+    const newActive = newMembers.filter((m) => m.ngayRoi == null).length;
+    const oldSigner = oldMembers.find((m) => m.laNguoiDungTen === true)?.hoTen;
+    const newSigner = newMembers.find((m) => m.laNguoiDungTen === true)?.hoTen;
+
+    if (oldSigner && newSigner && oldSigner !== newSigner) {
+      lines.push(`Đổi người đứng tên: ${String(oldSigner)} -> ${String(newSigner)}`);
+    } else if (oldActive !== newActive) {
+      lines.push(`Thay đổi thành viên đang ở: ${oldActive} -> ${newActive} người`);
+    } else {
+      lines.push('Cập nhật thông tin thành viên hợp đồng');
+    }
+  }
+
+  if (JSON.stringify(before.hinhAnhChungTu ?? []) !== JSON.stringify(after.hinhAnhChungTu ?? [])) {
+    lines.push('Cập nhật ảnh chứng từ hợp đồng');
+  }
+
+  return lines.length > 0 ? lines : ['Đã chỉnh sửa thông tin hợp đồng'];
+}
+
+export function AuditLogModal({
+  visible,
+  logs,
+  onClose,
+}: {
+  visible: boolean;
+  logs: NhatKyThayDoiDto[];
+  onClose: () => void;
+}) {
+  if (!visible) return null;
+
+  return (
+    <Modal visible transparent onRequestClose={onClose}>
+      <SafeAreaView style={styles.overlay}>
+        <View style={styles.center}>
+          <View accessibilityViewIsModal style={styles.dialog}>
+            <Text accessibilityRole="header" style={styles.title}>
+              Nhật ký thay đổi hợp đồng
+            </Text>
+            <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+              {logs.length === 0 ? (
+                <Body>Hợp đồng chưa có lần chỉnh sửa nào.</Body>
+              ) : (
+                logs.map((log) => {
+                  const changes = summarizeChanges(log.duLieuTruoc, log.duLieuSau);
+                  return (
+                    <Card key={log.maNhatKy}>
+                      <View style={styles.metaRow}>
+                        <Text style={styles.actor}>{log.tenNguoiThucHien}</Text>
+                        <Text style={styles.time}>{formatDateTimeVi(log.ngayTao)}</Text>
+                      </View>
+                      {log.lyDo ? (
+                        <Text style={styles.reason}>Lý do: {log.lyDo}</Text>
+                      ) : null}
+                      <View style={styles.bullets}>
+                        {changes.map((line) => (
+                          <Text key={line} style={styles.changeLine}>
+                            • {line}
+                          </Text>
+                        ))}
+                      </View>
+                    </Card>
+                  );
+                })
+              )}
+            </ScrollView>
+            <Button title="Đóng" secondary onPress={onClose} />
+          </View>
+        </View>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+const { color, font, space } = theme;
+const styles = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(25, 36, 55, 0.55)' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
+  dialog: {
+    width: '100%',
+    maxWidth: 460,
+    maxHeight: '86%',
+    borderRadius: 12,
+    backgroundColor: color.background,
+    padding: space.large,
+    gap: space.medium,
+  },
+  title: { fontSize: 22, fontWeight: '700', color: color.text },
+  list: { flexGrow: 0, maxHeight: 420 },
+  listContent: { gap: space.small },
+  metaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  actor: { fontSize: 15, fontWeight: '700', color: color.text, flex: 1 },
+  time: { fontSize: 13, color: color.muted },
+  reason: { fontSize: 14, fontWeight: '600', color: color.primary },
+  bullets: { gap: 4 },
+  changeLine: { fontSize: font.body - 1, color: color.text },
+});

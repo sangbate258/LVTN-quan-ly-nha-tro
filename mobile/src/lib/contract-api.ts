@@ -1,0 +1,330 @@
+import {
+  CachTinhDichVu,
+  LoaiDichVu,
+  TrangThaiDichVu,
+  TrangThaiHopDong,
+  TrangThaiPhong,
+} from '@lvtn/shared';
+
+import type { RequestFn, StatusMeta } from './property-api';
+
+export type KetQuaTaiKhoanKhachThue =
+  | {
+      hoTen: string;
+      soDienThoai: string;
+      trangThai: 'TAO_MOI';
+      matKhauBanDau: string;
+    }
+  | {
+      hoTen: string;
+      soDienThoai: string;
+      trangThai: 'DA_LIEN_KET';
+      taiKhoanHoTen: string;
+      daCoVaiTroChuTro: boolean;
+    };
+
+export interface ContractServiceItemDto {
+  maDichVu: number;
+  tenDichVu: string;
+  loaiDichVu: LoaiDichVu;
+  cachTinh: CachTinhDichVu;
+  donViTinh: string;
+  donGia: number;
+  trangThai: TrangThaiDichVu;
+  soSuat: number;
+}
+
+export interface ChiSoBanDauDto {
+  maChiSo: number;
+  ngayGhi: string;
+  chiSoDien: number | null;
+  chiSoNuoc: number | null;
+  hinhAnhDien: string | null;
+  hinhAnhNuoc: string | null;
+}
+
+export interface ThanhVienHopDongDto {
+  maThanhVien: number;
+  maTaiKhoan: number | null;
+  laBanThan: boolean;
+  hoTen: string;
+  soDienThoai: string | null;
+  ngaySinh: string | null;
+  soGiayTo: string | null;
+  queQuan: string | null;
+  laNguoiDungTen: boolean;
+  ngayRoi: string | null;
+}
+
+export interface HinhAnhHopDongDto {
+  maHinhAnh: number;
+  duongDan: string;
+}
+
+export interface NhatKyThayDoiDto {
+  maNhatKy: number;
+  maTaiKhoan: number;
+  tenNguoiThucHien: string;
+  lyDo: string | null;
+  duLieuTruoc: Record<string, unknown>;
+  duLieuSau: Record<string, unknown>;
+  ngayTao: string;
+}
+
+export interface HopDongDetailDto {
+  vaiTroXem: 'CHU_TRO' | 'KHACH_THUE';
+  maHopDong: number;
+  maPhong: number;
+  phong: {
+    maPhong: number;
+    maNhaTro: number;
+    tenPhong: string;
+    khuDay: string | null;
+    soNguoiToiDa: number;
+    trangThai: TrangThaiPhong;
+    tenNhaTro: string;
+    diaChiNhaTro: string;
+  };
+  ngayBatDau: string;
+  ngayKetThuc: string;
+  giaThue: number;
+  tienCoc: number;
+  ngayNhanCoc: string | null;
+  dieuKhoanKhac: string | null;
+  ghiChuBanGiaoNhan: string | null;
+  ngayChamDut: string | null;
+  ngayDuKienTra: string | null;
+  ngayBanGiaoTra: string | null;
+  ghiChuBanGiaoTra: string | null;
+  trangThai: TrangThaiHopDong;
+  ngayTao: string;
+  ngayCapNhat: string;
+  dichVu: ContractServiceItemDto[];
+  chiSoBanDau: ChiSoBanDauDto | null;
+  thanhVien: ThanhVienHopDongDto[];
+  hinhAnhChungTu: HinhAnhHopDongDto[];
+  hinhAnhBanGiaoNhan: HinhAnhHopDongDto[];
+  hinhAnhBanGiaoTra: HinhAnhHopDongDto[];
+  nhatKyThayDoi: NhatKyThayDoiDto[];
+}
+
+export interface HopDongSummaryDto {
+  maHopDong: number;
+  maPhong: number;
+  tenPhong: string;
+  khuDay: string | null;
+  tenNhaTro: string;
+  ngayBatDau: string;
+  ngayKetThuc: string;
+  ngayChamDut: string | null;
+  ngayDuKienTra: string | null;
+  giaThue: number;
+  tienCoc: number;
+  trangThai: TrangThaiHopDong;
+  nguoiDungTen: string | null;
+  soThanhVienDangO: number;
+}
+
+export const HOP_DONG_STATUS_META: Record<TrangThaiHopDong, StatusMeta> = {
+  [TrangThaiHopDong.DANG_HIEU_LUC]: {
+    label: 'Đang hiệu lực',
+    bg: '#ECFDF5',
+    border: '#10B981',
+    text: '#047857',
+  },
+  [TrangThaiHopDong.DA_THANH_LY]: {
+    label: 'Đã thanh lý',
+    bg: '#F1F5F9',
+    border: '#94A3B8',
+    text: '#475569',
+  },
+};
+
+export function formatDateVi(isoOrDateOnly: string): string {
+  const datePart = isoOrDateOnly.slice(0, 10);
+  const parts = datePart.split('-');
+  if (parts.length !== 3) return isoOrDateOnly;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function formatDateTimeVi(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function isValidYmd(y: number, m: number, d: number): boolean {
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/** Nhận DD/MM/YYYY hoặc YYYY-MM-DD và chuẩn hóa sang YYYY-MM-DD nếu hợp lệ theo lịch. */
+export function parseDateViToIso(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (!isValidYmd(y, m, d)) return null;
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  const viMatch = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(trimmed);
+  if (viMatch) {
+    const d = Number(viMatch[1]);
+    const m = Number(viMatch[2]);
+    const y = Number(viMatch[3]);
+    if (!isValidYmd(y, m, d)) return null;
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  return null;
+}
+
+export function todayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addMonthsIso(ymd: string, months: number): string {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3) return ymd;
+  const [y, m, d] = parts;
+  const targetMonthIndex = m - 1 + months;
+  const targetYear = y + Math.floor(targetMonthIndex / 12);
+  const targetMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, lastDayOfTargetMonth);
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function diffDaysIso(fromIso: string, toIso: string): number {
+  const a = new Date(`${fromIso.slice(0, 10)}T00:00:00.000Z`).getTime();
+  const b = new Date(`${toIso.slice(0, 10)}T00:00:00.000Z`).getTime();
+  return Math.round((b - a) / (24 * 60 * 60 * 1000));
+}
+
+export interface CreateMemberPayload {
+  hoTen: string;
+  soDienThoai: string | null;
+  ngaySinh: string | null;
+  soGiayTo: string | null;
+  queQuan: string | null;
+  laNguoiDungTen: boolean;
+}
+
+export interface CreateHopDongPayload {
+  ngayBatDau: string;
+  ngayKetThuc: string;
+  giaThue: number;
+  tienCoc: number;
+  ngayNhanCoc?: string | null;
+  dieuKhoanKhac?: string | null;
+  ghiChuBanGiaoNhan?: string | null;
+  dichVu: { maDichVu: number; soSuat?: number }[];
+  chiSoBanDau?: {
+    chiSoDien?: number | null;
+    chiSoNuoc?: number | null;
+    hinhAnhDien?: string | null;
+    hinhAnhNuoc?: string | null;
+  };
+  thanhVien: CreateMemberPayload[];
+  hinhAnhChungTu: string[];
+  hinhAnhBanGiaoNhan: string[];
+  xacNhanVuotSoNguoi?: boolean;
+}
+
+export interface UpdateMemberPayload {
+  maThanhVien: number;
+  hoTen?: string;
+  soDienThoai?: string | null;
+  ngaySinh?: string | null;
+  soGiayTo?: string | null;
+  queQuan?: string | null;
+  laNguoiDungTen?: boolean;
+}
+
+export interface UpdateHopDongPayload {
+  ngayKetThuc?: string;
+  giaThue?: number;
+  dieuKhoanKhac?: string | null;
+  dichVu?: { maDichVu: number; soSuat?: number }[];
+  chiSoBanDau?: {
+    chiSoDien?: number | null;
+    chiSoNuoc?: number | null;
+    hinhAnhDien?: string | null;
+    hinhAnhNuoc?: string | null;
+  };
+  thanhVienCapNhat?: UpdateMemberPayload[];
+  thanhVienRoi?: number[];
+  thanhVienThem?: CreateMemberPayload[];
+  hinhAnhChungTu?: string[];
+  lyDo?: string | null;
+  xacNhanVuotSoNguoi?: boolean;
+}
+
+export function listHopDongByNhaTro(
+  request: RequestFn,
+  maNhaTro: number,
+  filters?: { trangThai?: TrangThaiHopDong; maPhong?: number },
+) {
+  const params = new URLSearchParams();
+  if (filters?.trangThai) params.set('trangThai', filters.trangThai);
+  if (filters?.maPhong) params.set('maPhong', String(filters.maPhong));
+  const qs = params.toString();
+  return request<{ danhSach: HopDongSummaryDto[] }>(
+    `/api/nha-tro/${maNhaTro}/hop-dong${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export function createHopDong(
+  request: RequestFn,
+  maPhong: number,
+  input: CreateHopDongPayload,
+) {
+  return request<{
+    hopDong: HopDongDetailDto;
+    ketQuaTaiKhoan: KetQuaTaiKhoanKhachThue[];
+  }>(`/api/phong/${maPhong}/hop-dong`, input);
+}
+
+export function getHopDongDetail(request: RequestFn, maHopDong: number) {
+  return request<HopDongDetailDto>(`/api/hop-dong/${maHopDong}`);
+}
+
+export function updateHopDong(
+  request: RequestFn,
+  maHopDong: number,
+  input: UpdateHopDongPayload,
+) {
+  return request<{
+    hopDong: HopDongDetailDto;
+    ketQuaTaiKhoan: KetQuaTaiKhoanKhachThue[];
+    daThayDoi: boolean;
+  }>(`/api/hop-dong/${maHopDong}`, input, 'PATCH');
+}
+
+export function updateBanGiaoNhan(
+  request: RequestFn,
+  maHopDong: number,
+  input: {
+    ghiChuBanGiaoNhan: string | null;
+    hinhAnhBanGiaoNhan: string[];
+    lyDo?: string | null;
+  },
+) {
+  return request<{ hopDong: HopDongDetailDto; daThayDoi: boolean }>(
+    `/api/hop-dong/${maHopDong}/ban-giao-nhan`,
+    input,
+    'PATCH',
+  );
+}

@@ -1,4 +1,13 @@
 import type { VaiTro } from '@lvtn/shared';
+import { Platform } from 'react-native';
+
+export type UploadFolder = 'hop-dong' | 'chi-so' | 'thanh-toan' | 'su-co';
+
+export interface PickedImageAsset {
+  uri: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+}
 
 export interface Account {
   maTaiKhoan: number;
@@ -63,13 +72,26 @@ export function errorMessage(error: unknown) {
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+export function getApiBaseUrl(): string {
+  return process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '') ?? '';
+}
+
+export function resolveUploadUrl(path: string): string {
+  if (/^(https?:|data:|blob:|file:)/i.test(path)) {
+    return path;
+  }
+  const baseUrl = getApiBaseUrl();
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return baseUrl ? `${baseUrl}${normalizedPath}` : normalizedPath;
+}
+
 async function apiRequest<T>(
   path: string,
   body?: object,
   accessToken?: string,
   method: HttpMethod = body ? 'POST' : 'GET',
 ): Promise<T> {
-  const baseUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
+  const baseUrl = getApiBaseUrl();
   if (!baseUrl) {
     throw new ApiError(0, 'MISSING_API_URL', 'Chưa cấu hình địa chỉ máy chủ.');
   }
@@ -110,6 +132,66 @@ async function apiRequest<T>(
 
 export function authRequest<T>(path: string, body: object) {
   return apiRequest<T>(`/api/auth${path}`, body);
+}
+
+async function apiUploadImage(
+  asset: PickedImageAsset,
+  folder: UploadFolder,
+  accessToken: string,
+): Promise<{ duongDan: string }> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    throw new ApiError(0, 'MISSING_API_URL', 'Chưa cấu hình địa chỉ máy chủ.');
+  }
+
+  const form = new FormData();
+  const mimeType = asset.mimeType || 'image/jpeg';
+  const defaultExt = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
+  const fileName = asset.fileName?.trim() || `image.${defaultExt}`;
+
+  if (Platform.OS === 'web') {
+    const fileRes = await fetch(asset.uri);
+    const blob = await fileRes.blob();
+    form.append('file', blob, fileName);
+  } else {
+    form.append('file', {
+      uri: asset.uri,
+      name: fileName,
+      type: mimeType,
+    } as unknown as Blob);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch(`${baseUrl}/api/uploads?loai=${encodeURIComponent(folder)}`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: form,
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        data?.error?.code ?? 'HTTP_ERROR',
+        data?.error?.message ?? 'Không thể tải hình ảnh lên máy chủ.',
+        data?.error?.details,
+      );
+    }
+    if (!data || typeof data.duongDan !== 'string') {
+      throw new ApiError(response.status, 'INVALID_RESPONSE', 'Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return data as { duongDan: string };
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(0, 'NETWORK_ERROR', 'Không thể kết nối máy chủ để tải ảnh lên.');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function resendOtp(otpToken: string, requestNewOtp: () => Promise<LoginResult>): Promise<LoginResult> {
@@ -184,6 +266,9 @@ export function createSessionClient(persist: (session: Session | null) => Promis
     setSession,
     request<T>(path: string, body?: object, method?: HttpMethod) {
       return authenticated((current) => apiRequest<T>(path, body, current.accessToken, method));
+    },
+    uploadImage(asset: PickedImageAsset, folder: UploadFolder = 'hop-dong') {
+      return authenticated((current) => apiUploadImage(asset, folder, current.accessToken));
     },
     getAccount() {
       return authenticated((current) => apiRequest<Account>('/api/account/me', undefined, current.accessToken));
