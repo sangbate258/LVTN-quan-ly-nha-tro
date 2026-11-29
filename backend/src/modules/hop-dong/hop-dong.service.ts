@@ -60,34 +60,9 @@ export interface HopDongSummaryDto {
   soThanhVienDangO: number;
 }
 
-const UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-const LOWER = 'abcdefghijkmnpqrstuvwxyz';
-const DIGITS = '23456789';
-const ALL_PWD_CHARS = UPPER + LOWER + DIGITS;
-
-function randomChar(charset: string): string {
-  return charset[crypto.randomInt(0, charset.length)]!;
-}
-
-/** Sinh mật khẩu ban đầu 8 ký tự dễ đọc, không chứa ký tự dễ nhầm; không bao giờ ghi log. */
+/** Sinh mật khẩu ban đầu ngẫu nhiên gồm 6 chữ số; không bao giờ ghi log. */
 function generateInitialPassword(): string {
-  const chars = [
-    randomChar(UPPER),
-    randomChar(LOWER),
-    randomChar(DIGITS),
-    randomChar(ALL_PWD_CHARS),
-    randomChar(ALL_PWD_CHARS),
-    randomChar(ALL_PWD_CHARS),
-    randomChar(ALL_PWD_CHARS),
-    randomChar(ALL_PWD_CHARS),
-  ];
-  for (let i = chars.length - 1; i > 0; i -= 1) {
-    const j = crypto.randomInt(0, i + 1);
-    const tmp = chars[i]!;
-    chars[i] = chars[j]!;
-    chars[j] = tmp;
-  }
-  return chars.join('');
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 async function resolveMemberAccountInTx(

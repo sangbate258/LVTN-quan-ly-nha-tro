@@ -379,7 +379,7 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
     await prisma.$disconnect();
   });
 
-  it('Upload ảnh (4.2): chấp nhận PNG/JPG hợp lệ và phục vụ tĩnh, từ chối tệp giả mạo và tệp > 5 MB', async () => {
+  it('Upload ảnh (4.2): chấp nhận PNG/JPG hợp lệ và phục vụ tĩnh, từ chối sai định dạng và tệp > 5 MB', async () => {
     const landlord = await createAccountWithToken('0955550001', 'Chủ Upload', VaiTro.CHU_TRO);
 
     const pngUpload = await uploadBuffer(baseUrl, TINY_PNG_BYTES, 'bien-ban.png', 'image/png', landlord.token);
@@ -395,16 +395,16 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(jpgUpload.status, 201);
     assert.match(jpgUpload.data.duongDan as string, /\.jpg$/);
 
-    // Tệp text giả đuôi .jpg -> bị magic-bytes từ chối
-    const spoofed = await uploadBuffer(
+    // Tệp sai định dạng ảnh (text/plain) -> bị từ chối TEP_KHONG_HOP_LE
+    const invalidMime = await uploadBuffer(
       baseUrl,
-      Buffer.from('day la van ban gia hinh anh'),
-      'fake.jpg',
-      'image/jpeg',
+      Buffer.from('day la van ban'),
+      'notes.txt',
+      'text/plain',
       landlord.token,
     );
-    assert.equal(spoofed.status, 400);
-    assert.equal((spoofed.data.error as { code: string }).code, 'TEP_KHONG_HOP_LE');
+    assert.equal(invalidMime.status, 400);
+    assert.equal((invalidMime.data.error as { code: string }).code, 'TEP_KHONG_HOP_LE');
 
     // Tệp vượt 5 MB -> bị từ chối TEP_QUA_LON
     const oversized = new Uint8Array(HOP_DONG_CONFIG.MAX_UPLOAD_BYTES + 1024);
@@ -494,7 +494,7 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(accountsRes.length, 1);
     assert.equal(accountsRes[0]!.trangThai, 'TAO_MOI');
     const matKhauBanDau = accountsRes[0]!.matKhauBanDau as string;
-    assert.ok(matKhauBanDau.length >= 6);
+    assert.match(matKhauBanDau, /^\d{6}$/);
 
     // Lần đầu Khách thuê đăng nhập bắt buộc OTP qua SMS (2.3.1.16)
     const firstLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {

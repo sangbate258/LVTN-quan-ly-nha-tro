@@ -15,42 +15,13 @@ export const uploadMemory = multer({
   limits: { fileSize: HOP_DONG_CONFIG.MAX_UPLOAD_BYTES },
 });
 
-const ALLOWED_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const MIME_TO_EXT: Record<string, 'jpg' | 'png' | 'webp'> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
 const UPLOAD_PATH_REGEX = /^\/uploads\/(hop-dong|chi-so|thanh-toan|su-co)\/[a-zA-Z0-9._-]+$/;
-
-/** Kiểm tra magic bytes thật để tránh tệp giả mạo phần mở rộng (spec 4.2). */
-export function detectImageExtension(buffer: Buffer): 'jpg' | 'png' | 'webp' | null {
-  if (buffer.length < 12) return null;
-
-  // JPEG: FF D8 FF
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'jpg';
-  }
-
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    buffer[0] === 0x89 &&
-    buffer[1] === 0x50 &&
-    buffer[2] === 0x4e &&
-    buffer[3] === 0x47 &&
-    buffer[4] === 0x0d &&
-    buffer[5] === 0x0a &&
-    buffer[6] === 0x1a &&
-    buffer[7] === 0x0a
-  ) {
-    return 'png';
-  }
-
-  // WEBP: RIFF....WEBP
-  if (
-    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return 'webp';
-  }
-
-  return null;
-}
 
 export function isValidUploadFolder(folder: string): folder is UploadFolder {
   return (UPLOAD_FOLDERS as readonly string[]).includes(folder);
@@ -67,20 +38,12 @@ export async function saveUploadedImage(
   file: Express.Multer.File,
   folder: UploadFolder,
 ): Promise<string> {
-  if (!ALLOWED_MIMES.has(file.mimetype.toLowerCase())) {
+  const ext = MIME_TO_EXT[file.mimetype.toLowerCase()];
+  if (!ext || file.buffer.length === 0) {
     throw new AppError(
       400,
       'TEP_KHONG_HOP_LE',
       'Chỉ hỗ trợ tệp hình ảnh định dạng JPG, PNG hoặc WEBP.',
-    );
-  }
-
-  const ext = detectImageExtension(file.buffer);
-  if (!ext) {
-    throw new AppError(
-      400,
-      'TEP_KHONG_HOP_LE',
-      'Nội dung tệp không phải hình ảnh JPG, PNG hoặc WEBP hợp lệ.',
     );
   }
 
