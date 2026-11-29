@@ -36,6 +36,18 @@ export enum TrangThaiDoiChieu {
   KHONG_GHI_NHAN = 'KHONG_GHI_NHAN',
 }
 
+export enum TrangThaiSuCo {
+  MOI = 'MOI',
+  DANG_XU_LY = 'DANG_XU_LY',
+  HOAN_TAT = 'HOAN_TAT',
+  DA_HUY = 'DA_HUY',
+}
+
+export enum BenChiuChiPhi {
+  CHU_TRO = 'CHU_TRO',
+  KHACH_THUE = 'KHACH_THUE',
+}
+
 export const BILLING_CONFIG = {
   KY_THANG_REGEX: /^\d{4}-(0[1-9]|1[0-2])$/,
   LY_DO_MAX_LENGTH: 255,

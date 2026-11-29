@@ -18,6 +18,12 @@ import {
   nhaTroHopDongRouter,
   phongHopDongRouter,
 } from './modules/hop-dong/hop-dong.routes.js';
+import {
+  hopDongPhieuRouter,
+  khachThuePhieuRouter,
+  nhaTroPhieuRouter,
+  phieuRouter,
+} from './modules/phieu-bao-phi/phieu-bao-phi.routes.js';
 import { uploadRouter } from './modules/upload/upload.routes.js';
 
 export function createApp() {
@@ -46,6 +52,7 @@ export function createApp() {
   app.use('/api/nha-tro/:maNhaTro/dich-vu', nhaTroDichVuRouter);
   app.use('/api/nha-tro/:maNhaTro/hop-dong', nhaTroHopDongRouter);
   app.use('/api/nha-tro/:maNhaTro/chi-so', nhaTroChiSoRouter);
+  app.use('/api/nha-tro/:maNhaTro/phieu-bao-phi', nhaTroPhieuRouter);
   app.use('/api/nha-tro', nhaTroRouter);
   app.use('/api/phong/:maPhong/hop-dong', phongHopDongRouter);
   app.use('/api/phong/:maPhong/chi-so', phongChiSoRouter);
@@ -53,7 +60,10 @@ export function createApp() {
   app.use('/api/dich-vu', dichVuRouter);
   app.use('/api/chi-so', chiSoRouter);
   app.use('/api/khach-thue/hop-dong', khachThueHopDongRouter);
+  app.use('/api/khach-thue/phieu-bao-phi', khachThuePhieuRouter);
+  app.use('/api/hop-dong/:maHopDong/phieu-bao-phi', hopDongPhieuRouter);
   app.use('/api/hop-dong', hopDongRouter);
+  app.use('/api/phieu-bao-phi', phieuRouter);
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'KHONG_TIM_THAY', 'Không tìm thấy đường dẫn API được yêu cầu.'));
