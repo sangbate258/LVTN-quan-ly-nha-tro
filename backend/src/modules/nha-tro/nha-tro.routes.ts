@@ -32,3 +32,9 @@ nhaTroRouter.patch('/:maNhaTro', async (req, res) => {
   const result = await nhaTroService.updateNhaTro(maNhaTro, req.auth!.maTaiKhoan, input);
   res.json(result);
 });
+
+nhaTroRouter.delete('/:maNhaTro', async (req, res) => {
+  const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
+  const result = await nhaTroService.deleteNhaTro(maNhaTro, req.auth!.maTaiKhoan);
+  res.json(result);
+});

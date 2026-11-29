@@ -483,6 +483,62 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     const listA = await apiJson(baseUrl, 'GET', '/api/nha-tro', undefined, tokenA);
     assert.equal(listA.status, 200);
     assert.equal((listA.data.danhSach as unknown[]).length, 2);
+
+    const maNhaTroA = createA.data.maNhaTro as number;
+    await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/phong`,
+      { tenPhong: 'P01', soNguoiToiDa: 2, giaThueNiemYet: 2_500_000 },
+      tokenA,
+    );
+    await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/dich-vu`,
+      {
+        tenDichVu: 'Điện',
+        loaiDichVu: LoaiDichVu.DIEN,
+        cachTinh: CachTinhDichVu.THEO_CHI_SO,
+        donViTinh: 'kWh',
+        donGia: 3_500,
+      },
+      tokenA,
+    );
+
+    const deleteNonEmpty = await apiJson(
+      baseUrl,
+      'DELETE',
+      `/api/nha-tro/${maNhaTroA}`,
+      undefined,
+      tokenA,
+    );
+    assert.equal(deleteNonEmpty.status, 409);
+    assert.equal((deleteNonEmpty.data.error as { code: string }).code, 'NHA_TRO_DA_CO_DU_LIEU');
+    assert.deepEqual(
+      (deleteNonEmpty.data.error as { details: { counts: Record<string, number> } }).details
+        .counts,
+      { phong: 1, dichVu: 1, khoanThuChi: 0, thongBao: 0 },
+    );
+
+    const deleteEmpty = await apiJson(
+      baseUrl,
+      'DELETE',
+      `/api/nha-tro/${maNhaTroB}`,
+      undefined,
+      tokenA,
+    );
+    assert.equal(deleteEmpty.status, 200);
+    assert.equal(deleteEmpty.data.ok, true);
+
+    const getDeleted = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${maNhaTroB}`,
+      undefined,
+      tokenA,
+    );
+    assert.equal(getDeleted.status, 404);
   });
 
   it('2.3.1.10–2.3.1.12 & 4.1.2 TC 2–3 Quản lý phòng: tạo hàng loạt nguyên khối, lọc/sắp xếp, giữ chỗ, tạm ngừng & hợp đồng hiện tại', async () => {
@@ -1041,6 +1097,7 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     const crossLandlordChecks = await Promise.all([
       apiJson(baseUrl, 'GET', `/api/nha-tro/${maNhaTroA}`, undefined, landlordBToken),
       apiJson(baseUrl, 'PATCH', `/api/nha-tro/${maNhaTroA}`, { diaChi: 'Sửa lậu' }, landlordBToken),
+      apiJson(baseUrl, 'DELETE', `/api/nha-tro/${maNhaTroA}`, undefined, landlordBToken),
       apiJson(baseUrl, 'GET', `/api/nha-tro/${maNhaTroA}/phong`, undefined, landlordBToken),
       apiJson(
         baseUrl,

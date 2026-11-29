@@ -136,3 +136,47 @@ export async function updateNhaTro(
     throw error;
   }
 }
+
+export async function deleteNhaTro(maNhaTro: number, maTaiKhoan: number) {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const nhaTro = await assertNhaTroOwnership(maNhaTro, maTaiKhoan, tx);
+      // Khóa dòng nhà trọ để tránh phòng/dịch vụ được thêm song song ngay trước khi xóa
+      await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE`;
+
+      const [phong, dichVu, khoanThuChi, thongBao] = await Promise.all([
+        tx.phong.count({ where: { maNhaTro } }),
+        tx.dichVu.count({ where: { maNhaTro } }),
+        tx.khoanThuChi.count({ where: { maNhaTro } }),
+        tx.thongBao.count({ where: { maNhaTro } }),
+      ]);
+
+      const reasons: string[] = [];
+      if (phong > 0) reasons.push(`${phong} phòng`);
+      if (dichVu > 0) reasons.push(`${dichVu} dịch vụ`);
+      if (khoanThuChi > 0) reasons.push(`${khoanThuChi} khoản thu chi`);
+      if (thongBao > 0) reasons.push(`${thongBao} thông báo`);
+
+      if (reasons.length > 0) {
+        throw new AppError(
+          409,
+          'NHA_TRO_DA_CO_DU_LIEU',
+          `Không thể xóa nhà trọ "${nhaTro.tenNhaTro}" vì đang có ${reasons.join(', ')}.`,
+          { counts: { phong, dichVu, khoanThuChi, thongBao } },
+        );
+      }
+
+      await tx.nhaTro.delete({ where: { maNhaTro } });
+      return { ok: true, maNhaTro };
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      throw new AppError(
+        409,
+        'NHA_TRO_DA_CO_DU_LIEU',
+        'Không thể xóa nhà trọ vì đang có dữ liệu liên quan.',
+      );
+    }
+    throw error;
+  }
+}
