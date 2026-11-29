@@ -5,6 +5,7 @@ import { accountRouter } from './modules/tai-khoan/account.routes.js';
 import { authRouter } from './modules/tai-khoan/auth.routes.js';
 import { nhaTroRouter } from './modules/nha-tro/nha-tro.routes.js';
 import { nhaTroPhongRouter, phongRouter } from './modules/phong/phong.routes.js';
+import { dichVuRouter, nhaTroDichVuRouter } from './modules/dich-vu/dich-vu.routes.js';
 
 export function createApp() {
   const app = express();
@@ -19,8 +20,10 @@ export function createApp() {
   app.use('/api/auth', authRouter);
   app.use('/api/account', accountRouter);
   app.use('/api/nha-tro/:maNhaTro/phong', nhaTroPhongRouter);
+  app.use('/api/nha-tro/:maNhaTro/dich-vu', nhaTroDichVuRouter);
   app.use('/api/nha-tro', nhaTroRouter);
   app.use('/api/phong', phongRouter);
+  app.use('/api/dich-vu', dichVuRouter);
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'KHONG_TIM_THAY', 'Không tìm thấy đường dẫn API được yêu cầu.'));
