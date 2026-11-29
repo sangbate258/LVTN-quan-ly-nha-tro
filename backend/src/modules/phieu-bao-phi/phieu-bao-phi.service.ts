@@ -916,6 +916,16 @@ export async function adjustIssuedPhieu(
       if (!line) {
         throw new AppError(400, 'DONG_PHIEU_KHONG_HOP_LE', 'Dòng chi tiết không thuộc phiếu này.');
       }
+      if (
+        line.loaiKhoan === LoaiKhoan.KHAU_TRU_COC ||
+        line.loaiKhoan === LoaiKhoan.CONG_NO_CU
+      ) {
+        throw new AppError(
+          400,
+          'KHONG_THE_SUA_DONG_HE_THONG',
+          'Không được chỉnh sửa trực tiếp dòng khấu trừ cọc hoặc công nợ cũ; hãy thêm dòng Điều chỉnh.',
+        );
+      }
       if (line.loaiKhoan !== LoaiKhoan.DIEU_CHINH && upd.soTien < 0) {
         throw new AppError(
           400,

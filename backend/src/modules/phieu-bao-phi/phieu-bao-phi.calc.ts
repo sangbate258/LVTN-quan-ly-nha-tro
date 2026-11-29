@@ -165,6 +165,14 @@ export async function recalculateDraftMetersInTx(
       continue;
     }
 
+    if (
+      line.maChiSo === closedReading.maChiSo &&
+      line.chiSoCu === oldVal &&
+      line.chiSoMoi === newVal
+    ) {
+      continue;
+    }
+
     const consumed = newVal - oldVal;
     const unitPrice = toVnd(line.donGia);
     const amount = consumed * unitPrice;
