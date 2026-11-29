@@ -48,3 +48,35 @@ export function addDaysDateOnly(ymd: string, days: number): string {
 export function dayOfMonthDateOnly(ymd: string): number {
   return Number(ymd.slice(8, 10));
 }
+
+/** Kiểm tra chuỗi kỳ tháng YYYY-MM (01..12) hợp lệ. */
+export function isValidKyThang(value: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
+/** Cộng/trừ số tháng trên chuỗi YYYY-MM. */
+export function addMonthsKyThang(kyThang: string, delta: number): string {
+  const [y, m] = kyThang.split('-').map(Number);
+  const total = (y! * 12 + (m! - 1)) + delta;
+  const nextY = Math.floor(total / 12);
+  const nextM = ((total % 12) + 12) % 12 + 1;
+  return `${nextY}-${String(nextM).padStart(2, '0')}`;
+}
+
+/** Tổng số ngày trong tháng của kỳ YYYY-MM. */
+export function daysInMonthKyThang(kyThang: string): number {
+  const [y, m] = kyThang.split('-').map(Number);
+  return new Date(Date.UTC(y!, m!, 0)).getUTCDate();
+}
+
+/** Parse thời điểm giao dịch (ISO có offset hoặc 'YYYY-MM-DD HH:mm:ss' theo +07:00 của SePay). */
+export function parseVietnamDateTime(raw: string): Date | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    const dt = new Date(`${trimmed.replace(' ', 'T')}+07:00`);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const dt = new Date(trimmed);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}

@@ -8,6 +8,11 @@ import { nhaTroRouter } from './modules/nha-tro/nha-tro.routes.js';
 import { nhaTroPhongRouter, phongRouter } from './modules/phong/phong.routes.js';
 import { dichVuRouter, nhaTroDichVuRouter } from './modules/dich-vu/dich-vu.routes.js';
 import {
+  chiSoRouter,
+  nhaTroChiSoRouter,
+  phongChiSoRouter,
+} from './modules/chi-so/chi-so.routes.js';
+import {
   hopDongRouter,
   khachThueHopDongRouter,
   nhaTroHopDongRouter,
@@ -40,10 +45,13 @@ export function createApp() {
   app.use('/api/nha-tro/:maNhaTro/phong', nhaTroPhongRouter);
   app.use('/api/nha-tro/:maNhaTro/dich-vu', nhaTroDichVuRouter);
   app.use('/api/nha-tro/:maNhaTro/hop-dong', nhaTroHopDongRouter);
+  app.use('/api/nha-tro/:maNhaTro/chi-so', nhaTroChiSoRouter);
   app.use('/api/nha-tro', nhaTroRouter);
   app.use('/api/phong/:maPhong/hop-dong', phongHopDongRouter);
+  app.use('/api/phong/:maPhong/chi-so', phongChiSoRouter);
   app.use('/api/phong', phongRouter);
   app.use('/api/dich-vu', dichVuRouter);
+  app.use('/api/chi-so', chiSoRouter);
   app.use('/api/khach-thue/hop-dong', khachThueHopDongRouter);
   app.use('/api/hop-dong', hopDongRouter);
 
