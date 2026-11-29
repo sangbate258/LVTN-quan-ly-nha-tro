@@ -157,7 +157,7 @@ export default function LapHopDongScreen() {
         services={services}
         onCancel={() => router.back()}
         onCreated={(maHopDong) => {
-          router.replace(`/hop-dong/${maHopDong}` as never);
+          router.replace(`/hop-dong/${maHopDong}`);
         }}
       />
     </Screen>

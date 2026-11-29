@@ -296,13 +296,13 @@ export default function HopDongDetailScreen() {
             <View style={styles.stack}>
               <Button
                 title="Cập nhật / Gia hạn hợp đồng"
-                onPress={() => router.push(`/hop-dong/${contract.maHopDong}/sua` as never)}
+                onPress={() => router.push(`/hop-dong/${contract.maHopDong}/sua`)}
               />
               <Button
                 title="Ghi nhận / Sửa bàn giao nhận phòng"
                 secondary
                 onPress={() =>
-                  router.push(`/hop-dong/${contract.maHopDong}/ban-giao-nhan` as never)
+                  router.push(`/hop-dong/${contract.maHopDong}/ban-giao-nhan`)
                 }
               />
             </View>

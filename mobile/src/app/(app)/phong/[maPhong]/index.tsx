@@ -199,7 +199,7 @@ export default function PhongDetailScreen() {
           />
           <Button
             title="Xem chi tiết hợp đồng"
-            onPress={() => router.push(`/hop-dong/${room.hopDongHienTai!.maHopDong}` as never)}
+            onPress={() => router.push(`/hop-dong/${room.hopDongHienTai!.maHopDong}`)}
           />
         </Card>
       ) : null}
@@ -220,7 +220,7 @@ export default function PhongDetailScreen() {
           <Button
             title="Lập hợp đồng"
             disabled={busy}
-            onPress={() => router.push(`/phong/${room.maPhong}/lap-hop-dong` as never)}
+            onPress={() => router.push(`/phong/${room.maPhong}/lap-hop-dong`)}
           />
           <Button
             title="Đánh dấu giữ chỗ"
@@ -250,7 +250,7 @@ export default function PhongDetailScreen() {
           <Button
             title="Lập hợp đồng"
             disabled={busy}
-            onPress={() => router.push(`/phong/${room.maPhong}/lap-hop-dong` as never)}
+            onPress={() => router.push(`/phong/${room.maPhong}/lap-hop-dong`)}
           />
           <Button
             title="Bỏ giữ chỗ"
