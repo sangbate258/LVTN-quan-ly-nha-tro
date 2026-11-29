@@ -1,7 +1,6 @@
 import { Router, type Request } from 'express';
-import { VaiTro } from '@lvtn/shared';
 import { parsePositiveIntParam } from '../../lib/money.js';
-import { requireAuth, requireRole } from '../../middlewares/auth.js';
+import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import * as phongService from './phong.service.js';
 import {
   createPhongSchema,
@@ -14,7 +13,7 @@ type NhaTroParams = { maNhaTro: string };
 
 export const nhaTroPhongRouter = Router({ mergeParams: true });
 
-nhaTroPhongRouter.use(requireAuth, requireRole(VaiTro.CHU_TRO));
+nhaTroPhongRouter.use(requireAuth, requireLandlordAccount);
 
 nhaTroPhongRouter.get('/', async (req: Request<NhaTroParams>, res) => {
   const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
@@ -32,7 +31,7 @@ nhaTroPhongRouter.post('/', async (req: Request<NhaTroParams>, res) => {
 
 export const phongRouter = Router();
 
-phongRouter.use(requireAuth, requireRole(VaiTro.CHU_TRO));
+phongRouter.use(requireAuth, requireLandlordAccount);
 
 phongRouter.get('/:maPhong', async (req, res) => {
   const maPhong = parsePositiveIntParam(req.params.maPhong, 'Mã phòng');

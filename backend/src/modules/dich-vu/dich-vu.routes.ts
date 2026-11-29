@@ -1,7 +1,6 @@
 import { Router, type Request } from 'express';
-import { VaiTro } from '@lvtn/shared';
 import { parsePositiveIntParam } from '../../lib/money.js';
-import { requireAuth, requireRole } from '../../middlewares/auth.js';
+import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import * as dichVuService from './dich-vu.service.js';
 import {
   createDichVuSchema,
@@ -13,7 +12,7 @@ type NhaTroParams = { maNhaTro: string };
 
 export const nhaTroDichVuRouter = Router({ mergeParams: true });
 
-nhaTroDichVuRouter.use(requireAuth, requireRole(VaiTro.CHU_TRO));
+nhaTroDichVuRouter.use(requireAuth, requireLandlordAccount);
 
 nhaTroDichVuRouter.get('/', async (req: Request<NhaTroParams>, res) => {
   const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
@@ -31,7 +30,7 @@ nhaTroDichVuRouter.post('/', async (req: Request<NhaTroParams>, res) => {
 
 export const dichVuRouter = Router();
 
-dichVuRouter.use(requireAuth, requireRole(VaiTro.CHU_TRO));
+dichVuRouter.use(requireAuth, requireLandlordAccount);
 
 dichVuRouter.patch('/:maDichVu/don-gia', async (req, res) => {
   const maDichVu = parsePositiveIntParam(req.params.maDichVu, 'Mã dịch vụ');

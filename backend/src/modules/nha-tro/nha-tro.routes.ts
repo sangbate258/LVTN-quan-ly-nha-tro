@@ -1,13 +1,12 @@
 import { Router } from 'express';
-import { VaiTro } from '@lvtn/shared';
 import { parsePositiveIntParam } from '../../lib/money.js';
-import { requireAuth, requireRole } from '../../middlewares/auth.js';
+import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import * as nhaTroService from './nha-tro.service.js';
 import { createNhaTroSchema, updateNhaTroSchema } from './nha-tro.validation.js';
 
 export const nhaTroRouter = Router();
 
-nhaTroRouter.use(requireAuth, requireRole(VaiTro.CHU_TRO));
+nhaTroRouter.use(requireAuth, requireLandlordAccount);
 
 nhaTroRouter.get('/', async (req, res) => {
   const result = await nhaTroService.listNhaTro(req.auth!.maTaiKhoan);

@@ -1,17 +1,28 @@
 import cors from 'cors';
 import express from 'express';
 import { AppError, errorHandler } from './lib/errors.js';
+import { UPLOADS_DIR } from './lib/upload.js';
 import { accountRouter } from './modules/tai-khoan/account.routes.js';
 import { authRouter } from './modules/tai-khoan/auth.routes.js';
 import { nhaTroRouter } from './modules/nha-tro/nha-tro.routes.js';
 import { nhaTroPhongRouter, phongRouter } from './modules/phong/phong.routes.js';
 import { dichVuRouter, nhaTroDichVuRouter } from './modules/dich-vu/dich-vu.routes.js';
+import { uploadRouter } from './modules/upload/upload.routes.js';
 
 export function createApp() {
   const app = express();
 
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
+  app.use(
+    '/uploads',
+    express.static(UPLOADS_DIR, {
+      index: false,
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    }),
+  );
 
   app.get('/health', (_req, res) => {
     res.json({ ok: true });
@@ -19,6 +30,7 @@ export function createApp() {
 
   app.use('/api/auth', authRouter);
   app.use('/api/account', accountRouter);
+  app.use('/api/uploads', uploadRouter);
   app.use('/api/nha-tro/:maNhaTro/phong', nhaTroPhongRouter);
   app.use('/api/nha-tro/:maNhaTro/dich-vu', nhaTroDichVuRouter);
   app.use('/api/nha-tro', nhaTroRouter);

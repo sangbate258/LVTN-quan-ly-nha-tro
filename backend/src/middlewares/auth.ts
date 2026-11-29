@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import type { VaiTro } from '@lvtn/shared';
 import { AppError } from '../lib/errors.js';
 import { verifyAccessToken } from '../lib/jwt.js';
+import { prisma } from '../lib/prisma.js';
 
 export interface AuthContext {
   maTaiKhoan: number;
@@ -50,3 +51,22 @@ export function requireRole(...roles: VaiTro[]): RequestHandler {
     next();
   };
 }
+
+/** Phân quyền theo dữ liệu tài khoản (`laChuTro`), không phụ thuộc vai trò giao diện đang chọn (4.1.13 TC 1 d). */
+export const requireLandlordAccount: RequestHandler = async (req, _res, next) => {
+  if (!req.auth) {
+    throw new AppError(401, 'CHUA_DANG_NHAP', 'Vui lòng đăng nhập để tiếp tục.');
+  }
+  const tk = await prisma.taiKhoan.findUnique({
+    where: { maTaiKhoan: req.auth.maTaiKhoan },
+    select: { laChuTro: true },
+  });
+  if (!tk || !tk.laChuTro) {
+    throw new AppError(
+      403,
+      'KHONG_CO_QUYEN',
+      'Tài khoản này không có quyền Chủ trọ.',
+    );
+  }
+  next();
+};

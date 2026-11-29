@@ -1,7 +1,6 @@
 import { Router, type Request } from 'express';
-import { VaiTro } from '@lvtn/shared';
 import { env } from '../../lib/env.js';
-import { requireAuth, requireRole } from '../../middlewares/auth.js';
+import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import {
   changePasswordSchema,
   deviceTokenSchema,
@@ -53,29 +52,29 @@ accountRouter.patch('/device-token', async (req, res) => {
   res.json(result);
 });
 
-accountRouter.get('/bank', requireRole(VaiTro.CHU_TRO), async (req, res) => {
+accountRouter.get('/bank', requireLandlordAccount, async (req, res) => {
   const result = await accountService.getBankAccount(req.auth!.maTaiKhoan);
   res.json(result);
 });
 
-accountRouter.put('/bank', requireRole(VaiTro.CHU_TRO), async (req, res) => {
+accountRouter.put('/bank', requireLandlordAccount, async (req, res) => {
   const input = updateBankAccountSchema.parse(req.body);
   const result = await accountService.updateBankAccount(req.auth!, input);
   res.json(result);
 });
 
-accountRouter.get('/webhook', requireRole(VaiTro.CHU_TRO), async (req, res) => {
+accountRouter.get('/webhook', requireLandlordAccount, async (req, res) => {
   const result = await accountService.getWebhookConfig(req.auth!.maTaiKhoan, resolveBaseUrl(req));
   res.json(result);
 });
 
-accountRouter.post('/webhook/connect', requireRole(VaiTro.CHU_TRO), async (req, res) => {
+accountRouter.post('/webhook/connect', requireLandlordAccount, async (req, res) => {
   const input = reAuthTokenOnlySchema.parse(req.body);
   const result = await accountService.connectWebhook(req.auth!, input, resolveBaseUrl(req));
   res.json(result);
 });
 
-accountRouter.post('/webhook/disconnect', requireRole(VaiTro.CHU_TRO), async (req, res) => {
+accountRouter.post('/webhook/disconnect', requireLandlordAccount, async (req, res) => {
   const input = reAuthTokenOnlySchema.parse(req.body);
   const result = await accountService.disconnectWebhook(req.auth!, input);
   res.json(result);
