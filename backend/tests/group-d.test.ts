@@ -858,17 +858,25 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
     assert.equal(rejectOk.status, 200);
     assert.equal(rejectOk.data.trangThai, TrangThaiThanhToan.TU_CHOI);
 
-    // Chủ trọ xác nhận report1 nhưng sửa số tiền thực nhận thành 1.100.000 đ
+    // Không cho phép Chủ trọ sửa số tiền khi xác nhận báo chuyển khoản (theo quyết định 30/11/2026)
+    const rejectEditAmount = await apiJson(`/api/thanh-toan/${report1.data.maThanhToan}/xac-nhan`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: { soTienThucNhan: 1_100_000 },
+    });
+    assert.equal(rejectEditAmount.status, 400);
+
+    // Chủ trọ xác nhận đúng số tiền 1.000.000 đ khách đã báo
     const confirmOk = await apiJson<{ soTien: number; trangThai: string }>(
       `/api/thanh-toan/${report1.data.maThanhToan}/xac-nhan`,
       {
         method: 'POST',
         token: ctx.landlord.token,
-        body: { soTienThucNhan: 1_100_000 },
+        body: {},
       },
     );
     assert.equal(confirmOk.status, 200);
-    assert.equal(confirmOk.data.soTien, 1_100_000);
+    assert.equal(confirmOk.data.soTien, 1_000_000);
     assert.equal(confirmOk.data.trangThai, TrangThaiThanhToan.DA_XAC_NHAN);
 
     // Đã có khoản xác nhận -> khóa chỉnh sửa trực tiếp phiếu đã phát hành
@@ -879,11 +887,11 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
     });
     assert.equal(blockedAdjust.status, 409);
 
-    // Thu tiền mặt: từ chối nếu vượt số còn thiếu (2.100.000 > 2.000.000), đồng ý thu một phần 1.000.000
+    // Thu tiền mặt: từ chối nếu vượt số còn thiếu (2.200.000 > 2.100.000), đồng ý thu một phần 1.100.000
     const badCash = await apiJson(`/api/phieu-bao-phi/${maPhieu}/thu-tien-mat`, {
       method: 'POST',
       token: ctx.landlord.token,
-      body: { soTien: 2_100_000 },
+      body: { soTien: 2_200_000 },
     });
     assert.equal(badCash.status, 400);
 
@@ -899,7 +907,7 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
       {
         method: 'POST',
         token: ctx.landlord.token,
-        body: { soTien: 1_000_000, tenNguoiTra: 'Khách Thuê Chính' },
+        body: { soTien: 1_100_000, tenNguoiTra: 'Khách Thuê Chính' },
       },
     );
     assert.equal(okCash.status, 201);

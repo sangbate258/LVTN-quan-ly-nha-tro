@@ -45,10 +45,11 @@ export const baoChuyenKhoanSchema = z.object({
 
 export type BaoChuyenKhoanInput = z.infer<typeof baoChuyenKhoanSchema>;
 
-export const xacNhanThanhToanSchema = z.object({
-  soTienThucNhan: positiveMoney('Số tiền thực nhận').optional(),
-  ghiChu: trimmedOptional(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
-});
+export const xacNhanThanhToanSchema = z
+  .object({
+    ghiChu: trimmedOptional(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
+  })
+  .strict();
 
 export type XacNhanThanhToanInput = z.infer<typeof xacNhanThanhToanSchema>;
 

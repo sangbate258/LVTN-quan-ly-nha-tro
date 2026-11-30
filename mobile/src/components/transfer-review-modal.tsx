@@ -12,7 +12,7 @@ import {
   theme,
 } from '@/components/auth-ui';
 import { ImageViewerModal } from '@/components/image-attachment-list';
-import { DangerButton, KeyValueRow } from '@/components/property-ui';
+import { DangerButton, InfoBanner, KeyValueRow } from '@/components/property-ui';
 import { errorMessage, resolveUploadUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
@@ -22,7 +22,6 @@ import {
   type PendingTransferReportDto,
 } from '@/lib/billing-api';
 import { formatDateTimeVi } from '@/lib/contract-api';
-import { parseNonNegativeInt } from '@/lib/property-api';
 
 function TransferReviewContent({
   report,
@@ -34,7 +33,6 @@ function TransferReviewContent({
   onDone: () => void;
 }) {
   const { request } = useAuth();
-  const [actualAmountText, setActualAmountText] = useState(String(report.soTien));
   const [rejectMode, setRejectMode] = useState(false);
   const [lyDoTuChoi, setLyDoTuChoi] = useState('');
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -43,17 +41,9 @@ function TransferReviewContent({
 
   async function handleConfirm() {
     setError('');
-    const amount = parseNonNegativeInt(actualAmountText);
-    if (amount === null || amount <= 0) {
-      setError('Số tiền thực nhận phải là số nguyên lớn hơn 0 đồng.');
-      return;
-    }
-
     setSaving(true);
     try {
-      await confirmTransferReport(request, report.maThanhToan, {
-        soTienThucNhan: amount,
-      });
+      await confirmTransferReport(request, report.maThanhToan, {});
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -109,15 +99,10 @@ function TransferReviewContent({
 
           {!rejectMode ? (
             <>
-              <TextField
-                label="Số tiền thực nhận (đồng)"
-                value={actualAmountText}
-                onChangeText={setActualAmountText}
-                keyboardType="number-pad"
-              />
+              <InfoBanner message="Nếu số tiền thực nhận trong ngân hàng khác số khách đã báo, hãy bấm Từ chối kèm lý do để khách gửi lại cho chính xác." />
               <FormError message={error} />
               <Button
-                title={saving ? 'Đang xác nhận…' : 'Xác nhận đã nhận tiền'}
+                title={saving ? 'Đang xác nhận…' : `Xác nhận đã nhận ${formatVnd(report.soTien)}`}
                 disabled={saving}
                 onPress={handleConfirm}
               />

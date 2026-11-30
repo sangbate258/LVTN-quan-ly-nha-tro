@@ -348,7 +348,6 @@ export async function confirmTransferReport(
       data: {
         trangThai: TrangThaiThanhToan.DA_XAC_NHAN,
         thoiDiemXacNhan: now,
-        ...(input.soTienThucNhan !== undefined ? { soTien: input.soTienThucNhan } : {}),
         ...(input.ghiChu !== undefined ? { ghiChu: input.ghiChu } : {}),
       },
     });

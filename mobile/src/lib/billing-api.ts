@@ -552,7 +552,7 @@ export function sendDebtReminder(request: RequestFn, maPhieu: number) {
 export function confirmTransferReport(
   request: RequestFn,
   maThanhToan: number,
-  body: { soTienThucNhan?: number; ghiChu?: string | null },
+  body: { ghiChu?: string | null },
 ) {
   return request<ThanhToanDto>(`/api/thanh-toan/${maThanhToan}/xac-nhan`, body);
 }
