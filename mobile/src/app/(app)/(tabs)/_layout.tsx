@@ -1,13 +1,15 @@
 import { VaiTro } from '@lvtn/shared';
-import { Tabs, useRouter } from 'expo-router';
+import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, type ColorValue } from 'react-native';
 
 import { theme } from '@/components/auth-ui';
 import { HouseSwitcherDrawer } from '@/components/house-switcher-drawer';
+import { TopbarBellButton } from '@/components/topbar-bell-button';
 import { useAuth } from '@/lib/auth';
 import { useNhaTro } from '@/lib/nha-tro-context';
+import { listThongBao } from '@/lib/operations-api';
 
 export const unstable_settings = { initialRouteName: 'trang-chu' };
 
@@ -50,8 +52,24 @@ function LandlordHeaderTitle({ onOpenSwitcher }: { onOpenSwitcher: () => void })
 
 export default function SignedInTabs() {
   const router = useRouter();
-  const { session } = useAuth();
+  const { request, session } = useAuth();
   const [switcherVisible, setSwitcherVisible] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!session) return;
+      let active = true;
+      void listThongBao(request, { limit: 1 })
+        .then((res) => {
+          if (active) setUnreadCount(res.soChuaDoc);
+        })
+        .catch(() => undefined);
+      return () => {
+        active = false;
+      };
+    }, [request, session]),
+  );
 
   if (!session) return null;
   const isLandlord = session.vaiTro === VaiTro.CHU_TRO;
@@ -63,6 +81,14 @@ export default function SignedInTabs() {
           headerTitle: isLandlord
             ? () => <LandlordHeaderTitle onOpenSwitcher={() => setSwitcherVisible(true)} />
             : 'Quản lý nhà trọ',
+          headerRight: isLandlord
+            ? () => (
+                <TopbarBellButton
+                  unreadCount={unreadCount}
+                  onPress={() => router.push('/thong-bao/danh-sach')}
+                />
+              )
+            : undefined,
           headerTintColor: theme.color.text,
           headerStyle: { backgroundColor: theme.color.background },
           tabBarStyle: { backgroundColor: theme.color.white },
@@ -81,7 +107,13 @@ export default function SignedInTabs() {
         </Tabs.Protected>
         <Tabs.Screen name="su-co" options={tabOptions('Sự cố', 'exclamationmark.circle', 'report_problem')} />
         <Tabs.Protected guard={!isLandlord}>
-          <Tabs.Screen name="thong-bao" options={tabOptions('Thông báo', 'bell', 'notifications')} />
+          <Tabs.Screen
+            name="thong-bao"
+            options={{
+              ...tabOptions('Thông báo', 'bell', 'notifications'),
+              tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
+            }}
+          />
         </Tabs.Protected>
         <Tabs.Screen name="tai-khoan" options={tabOptions('Tôi', 'person.crop.circle', 'account_circle')} />
       </Tabs>

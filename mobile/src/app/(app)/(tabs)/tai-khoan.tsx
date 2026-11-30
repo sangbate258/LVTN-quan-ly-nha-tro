@@ -90,6 +90,26 @@ export default function SignedInScreen() {
             disabled={busy}
             onPress={() => router.push('/webhook')}
           />
+
+          <SectionHeader title="Quản lý vận hành" />
+          <SettingRow
+            label="Thống kê thu chi"
+            hint="Tổng hợp thực thu, công nợ, tiền cọc và phòng"
+            disabled={busy}
+            onPress={() => router.push('/thong-ke')}
+          />
+          <SettingRow
+            label="Khoản thu chi khác"
+            hint="Thu chi phát sinh ngoài phiếu báo phí"
+            disabled={busy}
+            onPress={() => router.push('/thu-chi')}
+          />
+          <SettingRow
+            label="Thông báo"
+            hint="Hộp thư thông báo và lịch sử tin đã gửi"
+            disabled={busy}
+            onPress={() => router.push('/thong-bao/danh-sach')}
+          />
         </>
       ) : null}
 

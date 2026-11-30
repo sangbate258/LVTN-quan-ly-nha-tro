@@ -315,6 +315,21 @@ function LandlordHomeScreen() {
         hint="Duyệt báo chuyển khoản và giao dịch SePay"
         onPress={() => router.push('/thu-phi?tab=doi-soat')}
       />
+      <SettingRow
+        label="Thống kê thu chi"
+        hint="Doanh thu, công nợ, tiền cọc và tình trạng phòng"
+        onPress={() => router.push('/thong-ke')}
+      />
+      <SettingRow
+        label="Quản lý thu chi khác"
+        hint="Ghi nhận khoản thu, chi ngoài tiền phòng"
+        onPress={() => router.push('/thu-chi')}
+      />
+      <SettingRow
+        label="Gửi thông báo chung"
+        hint="Nhắn tin tới toàn bộ khách thuê hoặc từng phòng"
+        onPress={() => router.push('/thong-bao/tao')}
+      />
 
       <HouseSwitcherDrawer
         visible={switcherVisible}

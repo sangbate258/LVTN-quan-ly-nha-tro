@@ -1,6 +1,10 @@
 // SCR-50
-import { LaterScreen } from '@/components/later-screen';
+import { VaiTro } from '@lvtn/shared';
 
-export default function NotificationsScreen() {
-  return <LaterScreen title="Thông báo" />;
+import { NotificationsListView } from '@/components/notifications-list-view';
+import { useAuth } from '@/lib/auth';
+
+export default function ThongBaoTabScreen() {
+  const { session } = useAuth();
+  return <NotificationsListView isLandlord={session?.vaiTro === VaiTro.CHU_TRO} />;
 }
