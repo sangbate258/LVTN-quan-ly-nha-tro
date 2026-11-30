@@ -1,14 +1,19 @@
-// SCR-46
+// SCR-46, SCR-59
 import {
   BenChiuChiPhi,
   OPERATIONS_CONFIG,
   TrangThaiHopDong,
   TrangThaiSuCo,
+  VaiTro,
 } from '@lvtn/shared';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import {
+  AccessUnavailableView,
+  isAccessUnavailableError,
+} from '@/components/access-unavailable-view';
 import { Button, FormError, FormStatus, Screen, TextField, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
@@ -42,11 +47,13 @@ export default function SuCoDetailScreen() {
   const router = useRouter();
   const { maSuCo: rawId } = useLocalSearchParams<{ maSuCo: string }>();
   const maSuCo = Number(rawId);
-  const { request } = useAuth();
+  const { request, session } = useAuth();
+  const invalidId = !Number.isInteger(maSuCo) || maSuCo <= 0;
 
   const [detail, setDetail] = useState<SuCoDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
 
   const [nguyenNhan, setNguyenNhan] = useState('');
   const [ketQua, setKetQua] = useState('');
@@ -71,18 +78,26 @@ export default function SuCoDetailScreen() {
   }, [maSuCo, request]);
 
   const reload = useCallback(() => {
+    if (invalidId) return;
+    setLoading(true);
     setLoadError('');
+    setAccessDenied(false);
     void fetchDetail()
       .then((row) => {
         setDetail(row);
         hydrateForm(row);
+        setAccessDenied(false);
       })
-      .catch((err) => setLoadError(errorMessage(err)))
+      .catch((err) => {
+        setLoadError(errorMessage(err));
+        setAccessDenied(isAccessUnavailableError(err));
+      })
       .finally(() => setLoading(false));
-  }, [fetchDetail, hydrateForm]);
+  }, [fetchDetail, hydrateForm, invalidId]);
 
   useFocusEffect(
     useCallback(() => {
+      if (invalidId) return;
       let active = true;
       void fetchDetail()
         .then((row) => {
@@ -90,9 +105,12 @@ export default function SuCoDetailScreen() {
           setDetail(row);
           hydrateForm(row);
           setLoadError('');
+          setAccessDenied(false);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active) return;
+          setLoadError(errorMessage(err));
+          setAccessDenied(isAccessUnavailableError(err));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -100,7 +118,7 @@ export default function SuCoDetailScreen() {
       return () => {
         active = false;
       };
-    }, [fetchDetail, hydrateForm]),
+    }, [fetchDetail, hydrateForm, invalidId]),
   );
 
   async function handleSave(targetStatus?: TrangThaiSuCo) {
@@ -182,13 +200,29 @@ export default function SuCoDetailScreen() {
     detail !== null &&
     detail.maHopDong !== null &&
     detail.hopDongTrangThai === TrangThaiHopDong.DANG_HIEU_LUC;
+  const showLandlordForm =
+    detail !== null && session?.vaiTro === VaiTro.CHU_TRO && detail.coTheCapNhat;
+
+  if (invalidId) {
+    return (
+      <Screen title="Chi tiết sự cố">
+        <AccessUnavailableView message="Mã sự cố không hợp lệ." />
+      </Screen>
+    );
+  }
 
   return (
     <Screen title="Chi tiết sự cố">
-      {loading ? <LoadingBox /> : null}
-      {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
+      {loading && !detail ? <LoadingBox /> : null}
+      {!loading && loadError && !detail ? (
+        accessDenied ? (
+          <AccessUnavailableView message={loadError} />
+        ) : (
+          <ErrorRetryBox message={loadError} onRetry={reload} />
+        )
+      ) : null}
 
-      {!loading && !loadError && detail ? (
+      {detail ? (
         <>
           <Card>
             <View style={styles.headerRow}>
@@ -248,7 +282,7 @@ export default function SuCoDetailScreen() {
           <FormStatus message={statusMessage} />
           <FormError message={actionError} />
 
-          {detail.coTheCapNhat ? (
+          {showLandlordForm ? (
             <Card>
               <SectionHeader title="Xử lý sự cố (Chủ trọ)" />
 

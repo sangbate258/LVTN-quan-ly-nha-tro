@@ -1,15 +1,20 @@
-// SCR-34
+// SCR-34, SCR-55
 import {
   LoaiKhoan,
   LoaiPhieu,
   TrangThaiPhieuBaoPhi,
   TrangThaiThanhToan,
+  VaiTro,
 } from '@lvtn/shared';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import {
+  AccessUnavailableView,
+  isAccessUnavailableError,
+} from '@/components/access-unavailable-view';
 import { AuditLogModal } from '@/components/audit-log-modal';
 import {
   Body,
@@ -35,6 +40,7 @@ import {
   StatusBadge,
   copyText,
 } from '@/components/property-ui';
+import { ReportTransferModal } from '@/components/report-transfer-modal';
 import { TransferReviewModal } from '@/components/transfer-review-modal';
 import { errorMessage, resolveUploadUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -55,16 +61,18 @@ import { formatDateTimeVi, formatDateVi } from '@/lib/contract-api';
 export default function InvoiceDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ maPhieu: string }>();
-  const { request } = useAuth();
+  const { request, session } = useAuth();
   const maPhieu = Number(params.maPhieu);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [invoice, setInvoice] = useState<PhieuDetailDto | null>(null);
 
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [cashOpen, setCashOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [reviewReport, setReviewReport] = useState<PendingTransferReportDto | null>(null);
@@ -84,13 +92,18 @@ export default function InvoiceDetailScreen() {
 
   function refreshDetail() {
     setError('');
+    setAccessDenied(false);
     setLoading(true);
     void loadDetail()
       .then((res) => {
         setInvoice(res);
         setError('');
+        setAccessDenied(false);
       })
-      .catch((err) => setError(errorMessage(err)))
+      .catch((err) => {
+        setError(errorMessage(err));
+        setAccessDenied(isAccessUnavailableError(err));
+      })
       .finally(() => setLoading(false));
   }
 
@@ -102,9 +115,12 @@ export default function InvoiceDetailScreen() {
           if (!active) return;
           setInvoice(res);
           setError('');
+          setAccessDenied(false);
         })
         .catch((err) => {
-          if (active) setError(errorMessage(err));
+          if (!active) return;
+          setError(errorMessage(err));
+          setAccessDenied(isAccessUnavailableError(err));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -191,17 +207,21 @@ export default function InvoiceDetailScreen() {
   if (error && !invoice) {
     return (
       <Screen title="Chi tiết phiếu báo phí">
-        <ErrorRetryBox
-          message={error}
-          onRetry={refreshDetail}
-        />
+        {accessDenied ? (
+          <AccessUnavailableView message={error} />
+        ) : (
+          <ErrorRetryBox
+            message={error}
+            onRetry={refreshDetail}
+          />
+        )}
       </Screen>
     );
   }
 
   if (!invoice) return null;
 
-  const isLandlord = invoice.vaiTroXem === 'CHU_TRO';
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO && invoice.vaiTroXem === 'CHU_TRO';
   const isLiquidation = invoice.loaiPhieu === LoaiPhieu.THANH_LY;
   const isDraft = invoice.trangThai === TrangThaiPhieuBaoPhi.NHAP;
   const isIssued = invoice.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH;
@@ -270,7 +290,16 @@ export default function InvoiceDetailScreen() {
       {invoice.daQuaHan ? (
         <InfoBanner
           tone="warning"
-          message="Phiếu đã quá hạn thanh toán nhưng không tự tính phạt. Bạn có thể bấm Nhắc thanh toán để gửi thông báo."
+          message={
+            isLandlord
+              ? 'Phiếu đã quá hạn thanh toán nhưng không tự tính phạt. Bạn có thể bấm Nhắc thanh toán để gửi thông báo.'
+              : 'Phiếu đã quá hạn thanh toán. Vui lòng thanh toán sớm để hoàn tất nghĩa vụ kỳ này.'
+          }
+        />
+      ) : null}
+      {!isLandlord && pendingReports.length > 0 ? (
+        <InfoBanner
+          message={`Có ${pendingReports.length} báo chuyển khoản đang chờ Chủ trọ xác nhận. Số tiền còn thiếu chỉ giảm sau khi Chủ trọ xác nhận hoặc ngân hàng tự khớp.`}
         />
       ) : null}
       {invoice.soTienDu > 0 && !(isLiquidation && invoice.tongTien <= 0 && invoice.soDaTra === 0) ? (
@@ -403,6 +432,20 @@ export default function InvoiceDetailScreen() {
           </>
         ) : null}
 
+        {!isLandlord && isIssued && invoice.soConThieu > 0 ? (
+          <>
+            <Button
+              title={`Thanh toán VietQR (${formatVnd(invoice.soConThieu)})`}
+              onPress={() => router.push(`/thu-phi/vietqr/${invoice.maPhieu}`)}
+            />
+            <Button
+              title="Tôi đã chuyển khoản"
+              secondary
+              onPress={() => setReportOpen(true)}
+            />
+          </>
+        ) : null}
+
         {isIssued || invoice.trangThai === TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY ? (
           <Button
             title={`Lịch sử thanh toán (${invoice.thanhToan.length})`}
@@ -470,6 +513,20 @@ export default function InvoiceDetailScreen() {
         title="Nhật ký chỉnh sửa phiếu báo phí"
         emptyText="Phiếu này chưa có lần chỉnh sửa nào sau phát hành."
         onClose={() => setAuditOpen(false)}
+      />
+
+      <ReportTransferModal
+        visible={reportOpen}
+        maPhieu={invoice.maPhieu}
+        tenPhong={invoice.tenPhong}
+        kyThang={invoice.kyThang}
+        soConThieu={invoice.soConThieu}
+        onClose={() => setReportOpen(false)}
+        onSaved={() => {
+          setReportOpen(false);
+          setStatusMessage('Đã gửi báo chuyển khoản tới Chủ trọ chờ xác nhận.');
+          refreshDetail();
+        }}
       />
 
       <TransferReviewModal

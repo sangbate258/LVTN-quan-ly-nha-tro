@@ -1,0 +1,77 @@
+// SCR-64
+import { useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { Body, Button, theme } from '@/components/auth-ui';
+import { Card } from '@/components/property-ui';
+import { ApiError } from '@/lib/api';
+
+export function isAccessUnavailableError(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+}
+
+export function AccessUnavailableView({
+  title = 'Không thể truy cập nội dung',
+  message,
+}: {
+  title?: string;
+  message?: string;
+}) {
+  const router = useRouter();
+  const displayMessage =
+    message?.trim() ||
+    'Nội dung này không tồn tại, đã bị hủy hoặc tài khoản của bạn không còn quyền truy cập.';
+
+  return (
+    <Card>
+      <View style={styles.wrap}>
+        <View style={styles.iconWrap}>
+          <SymbolView
+            name={{ ios: 'lock.shield', android: 'lock', web: 'lock' }}
+            size={32}
+            tintColor={color.error}
+          />
+        </View>
+        <Text style={styles.title}>{title}</Text>
+        <Body>{displayMessage}</Body>
+        <View style={styles.actions}>
+          <Button title="Về Trang chủ" onPress={() => router.replace('/trang-chu')} />
+          <Button
+            title="Quay lại"
+            secondary
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/trang-chu'))}
+          />
+        </View>
+      </View>
+    </Card>
+  );
+}
+
+const { color, space } = theme;
+const styles = StyleSheet.create({
+  wrap: {
+    alignItems: 'center',
+    gap: space.medium,
+    paddingVertical: space.small,
+  },
+  iconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: color.text,
+    textAlign: 'center',
+  },
+  actions: {
+    width: '100%',
+    gap: space.small,
+    paddingTop: space.small,
+  },
+});

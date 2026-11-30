@@ -111,7 +111,17 @@ export default function SignedInScreen() {
             onPress={() => router.push('/thong-bao/danh-sach')}
           />
         </>
-      ) : null}
+      ) : (
+        <>
+          <SectionHeader title="Thuê phòng" />
+          <SettingRow
+            label="Hợp đồng & Phòng của tôi"
+            hint="Hợp đồng hiệu lực, lịch sử thuê, bàn giao và chỉ số"
+            disabled={busy}
+            onPress={() => router.push('/khach-thue/hop-dong')}
+          />
+        </>
+      )}
 
       <SectionHeader title="Tài khoản" />
       <SettingRow

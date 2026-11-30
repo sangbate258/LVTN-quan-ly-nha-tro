@@ -1,25 +1,47 @@
 // SCR-11, SCR-53
-import { TrangThaiDichVu, VaiTro } from '@lvtn/shared';
+import {
+  TrangThaiDichVu,
+  TrangThaiHopDong,
+  TrangThaiPhieuBaoPhi,
+  TrangThaiSuCo,
+  VaiTro,
+} from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Body, Button, Screen, theme } from '@/components/auth-ui';
 import { HouseSwitcherDrawer } from '@/components/house-switcher-drawer';
-import { LaterScreen } from '@/components/later-screen';
 import {
   Card,
+  Chip,
   EmptyBox,
   ErrorRetryBox,
   InfoBanner,
+  KeyValueRow,
   LoadingBox,
   SectionHeader,
   SettingRow,
+  StatusBadge,
 } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { useNhaTro } from '@/lib/nha-tro-context';
 import {
+  formatKyThangVi,
+  getPhieuStatusMeta,
+  listPhieuKhachThue,
+  type PhieuSummaryDto,
+} from '@/lib/billing-api';
+import {
+  HOP_DONG_STATUS_META,
+  formatDateVi,
+  listHopDongKhachThue,
+  type HopDongSummaryDto,
+} from '@/lib/contract-api';
+import { useNhaTro } from '@/lib/nha-tro-context';
+import { listSuCoKhachThue, type SuCoDto } from '@/lib/operations-api';
+import {
+  formatVnd,
   getBankAccount,
   listDichVu,
   listPhong,
@@ -39,10 +61,214 @@ export default function HomeScreen() {
   if (!session) return null;
 
   if (session.vaiTro !== VaiTro.CHU_TRO) {
-    return <LaterScreen title="Trang chủ" />;
+    return <TenantHomeScreen />;
   }
 
   return <LandlordHomeScreen />;
+}
+
+interface TenantHomeState {
+  contracts: HopDongSummaryDto[];
+  invoices: PhieuSummaryDto[];
+  incidents: SuCoDto[];
+}
+
+function TenantHomeScreen() {
+  const router = useRouter();
+  const { request } = useAuth();
+
+  const [state, setState] = useState<TenantHomeState | null>(null);
+  const [selectedContractId, setSelectedContractId] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const fetchData = useCallback(async (): Promise<TenantHomeState> => {
+    const [contractsRes, invoicesRes, incidentsRes] = await Promise.all([
+      listHopDongKhachThue(request),
+      listPhieuKhachThue(request),
+      listSuCoKhachThue(request),
+    ]);
+    return {
+      contracts: contractsRes.danhSach,
+      invoices: invoicesRes.danhSach,
+      incidents: incidentsRes.danhSach,
+    };
+  }, [request]);
+
+  const reload = useCallback(() => {
+    setLoading(true);
+    setLoadError('');
+    void fetchData()
+      .then((res) => setState(res))
+      .catch((err) => setLoadError(errorMessage(err)))
+      .finally(() => setLoading(false));
+  }, [fetchData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void fetchData()
+        .then((res) => {
+          if (!active) return;
+          setState(res);
+          setLoadError('');
+        })
+        .catch((err) => {
+          if (active) setLoadError(errorMessage(err));
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, [fetchData]),
+  );
+
+  const contracts = state?.contracts ?? [];
+  const activeContractFallback =
+    contracts.find((c) => c.trangThai === TrangThaiHopDong.DANG_HIEU_LUC) ?? contracts[0] ?? null;
+  const selectedContract =
+    contracts.find((c) => c.maHopDong === selectedContractId) ?? activeContractFallback;
+
+  const contractInvoices = selectedContract
+    ? (state?.invoices ?? []).filter((inv) => inv.maHopDong === selectedContract.maHopDong)
+    : [];
+  const unpaidInvoices = contractInvoices.filter(
+    (inv) => inv.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH && inv.soConThieu > 0,
+  );
+  const totalUnpaid = unpaidInvoices.reduce((sum, inv) => sum + inv.soConThieu, 0);
+  const latestInvoice = contractInvoices[0] ?? null;
+  const targetPayInvoice = unpaidInvoices[0] ?? null;
+
+  const hasActiveContract = contracts.some((c) => c.trangThai === TrangThaiHopDong.DANG_HIEU_LUC);
+  const openIncidentsCount = (state?.incidents ?? []).filter(
+    (sc) => sc.trangThai === TrangThaiSuCo.MOI || sc.trangThai === TrangThaiSuCo.DANG_XU_LY,
+  ).length;
+
+  return (
+    <Screen title="Trang chủ">
+      {loading && !state ? <LoadingBox label="Đang tải thông tin thuê phòng…" /> : null}
+      {loadError && !state ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
+
+      {state && contracts.length === 0 ? (
+        <EmptyBox
+          title="Chưa có dữ liệu thuê"
+          description="Tài khoản của bạn hiện chưa gắn với hợp đồng thuê phòng nào. Hãy liên hệ Chủ trọ để được thêm vào hợp đồng."
+        />
+      ) : null}
+
+      {state && selectedContract ? (
+        <>
+          {contracts.length >= 2 ? (
+            <View style={styles.tenantChipWrap}>
+              {contracts.map((hd) => (
+                <Chip
+                  key={hd.maHopDong}
+                  label={`${hd.tenPhong} · ${hd.tenNhaTro}`}
+                  selected={hd.maHopDong === selectedContract.maHopDong}
+                  onPress={() => setSelectedContractId(hd.maHopDong)}
+                />
+              ))}
+            </View>
+          ) : null}
+
+          <Card onPress={() => router.push(`/hop-dong/${selectedContract.maHopDong}`)}>
+            <View style={styles.houseHeader}>
+              <View style={styles.houseInfo}>
+                <Text style={styles.houseName}>
+                  Phòng {selectedContract.tenPhong}
+                  {selectedContract.khuDay ? ` · ${selectedContract.khuDay}` : ''}
+                </Text>
+                <Text style={styles.houseMeta}>{selectedContract.tenNhaTro}</Text>
+              </View>
+              <StatusBadge meta={HOP_DONG_STATUS_META[selectedContract.trangThai]} />
+            </View>
+            <KeyValueRow
+              label="Thời hạn hợp đồng"
+              value={`${formatDateVi(selectedContract.ngayBatDau)} → ${formatDateVi(selectedContract.ngayKetThuc)}`}
+            />
+            <KeyValueRow label="Giá thuê" value={`${formatVnd(selectedContract.giaThue)} / tháng`} />
+            <KeyValueRow label="Tiền cọc" value={formatVnd(selectedContract.tienCoc)} />
+            {selectedContract.ngayChamDut ? (
+              <InfoBanner
+                message={`Hợp đồng có ngày chấm dứt ${formatDateVi(selectedContract.ngayChamDut)}.`}
+              />
+            ) : selectedContract.ngayDuKienTra ? (
+              <InfoBanner
+                message={`Bạn đã gửi dự kiến trả phòng ngày ${formatDateVi(selectedContract.ngayDuKienTra)}.`}
+              />
+            ) : null}
+          </Card>
+
+          <Card>
+            <SectionHeader title="Tình hình thanh toán" />
+            <KeyValueRow
+              label="Số tiền còn thiếu"
+              value={totalUnpaid > 0 ? formatVnd(totalUnpaid) : '0 đ (Đã thanh toán đủ)'}
+            />
+            {latestInvoice ? (
+              <>
+                <View style={styles.tenantDivider} />
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push(`/thu-phi/phieu/${latestInvoice.maPhieu}`)}
+                  style={styles.tenantInvoiceRow}
+                >
+                  <View style={styles.houseInfo}>
+                    <Text style={styles.tenantInvoiceTitle}>
+                      Phiếu mới nhất: {formatKyThangVi(latestInvoice.kyThang)}
+                    </Text>
+                    <Text style={styles.houseMeta}>
+                      Tổng {formatVnd(latestInvoice.tongTien)} · Còn thiếu{' '}
+                      {formatVnd(latestInvoice.soConThieu)}
+                    </Text>
+                  </View>
+                  <StatusBadge meta={getPhieuStatusMeta(latestInvoice)} />
+                </Pressable>
+              </>
+            ) : (
+              <Body>Hợp đồng này chưa có phiếu báo phí nào.</Body>
+            )}
+            {targetPayInvoice ? (
+              <Button
+                title={`Thanh toán VietQR (${formatVnd(targetPayInvoice.soConThieu)})`}
+                onPress={() => router.push(`/thu-phi/vietqr/${targetPayInvoice.maPhieu}`)}
+              />
+            ) : null}
+          </Card>
+
+          <SectionHeader title="Thao tác nhanh" />
+          <SettingRow
+            label="Tất cả phiếu báo phí"
+            hint="Xem chi tiết khoản phí, chỉ số điện nước và lịch sử trả"
+            onPress={() => router.push('/phieu-phi')}
+          />
+          {hasActiveContract ? (
+            <SettingRow
+              label="Báo sự cố mới"
+              hint="Gửi yêu cầu sửa chữa kèm hình ảnh tới Chủ trọ"
+              onPress={() => router.push('/su-co/tao')}
+            />
+          ) : null}
+          <SettingRow
+            label="Theo dõi sự cố"
+            hint={
+              openIncidentsCount > 0
+                ? `${openIncidentsCount} yêu cầu đang mở`
+                : 'Xem trạng thái và kết quả xử lý sự cố'
+            }
+            onPress={() => router.push('/su-co')}
+          />
+          <SettingRow
+            label="Hợp đồng & thông tin phòng"
+            hint="Xem thành viên, dịch vụ, bàn giao và báo trả phòng"
+            onPress={() => router.push('/khach-thue/hop-dong')}
+          />
+        </>
+      ) : null}
+    </Screen>
+  );
 }
 
 function LandlordHomeScreen() {
@@ -420,5 +646,26 @@ const styles = StyleSheet.create({
   statLabel: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  tenantChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.small,
+  },
+  tenantDivider: {
+    height: 1,
+    backgroundColor: color.disabled,
+    marginVertical: 4,
+  },
+  tenantInvoiceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: space.small,
+  },
+  tenantInvoiceTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: color.text,
   },
 });

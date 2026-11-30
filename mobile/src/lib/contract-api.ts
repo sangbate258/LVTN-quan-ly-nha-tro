@@ -333,6 +333,10 @@ export function listHopDongByNhaTro(
   );
 }
 
+export function listHopDongKhachThue(request: RequestFn) {
+  return request<{ danhSach: HopDongSummaryDto[] }>('/api/khach-thue/hop-dong');
+}
+
 export function createHopDong(
   request: RequestFn,
   maPhong: number,

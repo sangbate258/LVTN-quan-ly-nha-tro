@@ -1,7 +1,7 @@
 import { VaiTro } from '@lvtn/shared';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, type ColorValue } from 'react-native';
 
 import { theme } from '@/components/auth-ui';
@@ -9,7 +9,7 @@ import { HouseSwitcherDrawer } from '@/components/house-switcher-drawer';
 import { TopbarBellButton } from '@/components/topbar-bell-button';
 import { useAuth } from '@/lib/auth';
 import { useNhaTro } from '@/lib/nha-tro-context';
-import { listThongBao } from '@/lib/operations-api';
+import { listThongBao, subscribeUnreadCount } from '@/lib/operations-api';
 
 export const unstable_settings = { initialRouteName: 'trang-chu' };
 
@@ -55,6 +55,10 @@ export default function SignedInTabs() {
   const { request, session } = useAuth();
   const [switcherVisible, setSwitcherVisible] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    return subscribeUnreadCount(setUnreadCount);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {

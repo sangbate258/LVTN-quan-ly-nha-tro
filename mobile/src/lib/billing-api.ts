@@ -596,6 +596,40 @@ export function reconcileBankTransaction(
   }>(`/api/giao-dich-ngan-hang/${maGiaoDich}/doi-chieu`, body);
 }
 
+export interface VietQrDto {
+  maPhieu: number;
+  maThamChieu: string;
+  noiDungChuyenKhoan: string;
+  tongTien: number;
+  soDaTra: number;
+  soConThieu: number;
+  maNganHang: string;
+  nganHang: VietQrBank | null;
+  soTaiKhoan: string;
+  tenChuTaiKhoan: string;
+  qrUrl: string;
+}
+
+export function listPhieuKhachThue(request: RequestFn) {
+  return request<{ danhSach: PhieuSummaryDto[] }>('/api/khach-thue/phieu-bao-phi');
+}
+
+export function getPhieuVietQr(request: RequestFn, maPhieu: number) {
+  return request<VietQrDto>(`/api/phieu-bao-phi/${maPhieu}/vietqr`);
+}
+
+export function reportTransferProof(
+  request: RequestFn,
+  maPhieu: number,
+  body: {
+    soTien: number;
+    hinhAnhChungTu: string;
+    ghiChu?: string | null;
+  },
+) {
+  return request<ThanhToanDto>(`/api/phieu-bao-phi/${maPhieu}/bao-chuyen-khoan`, body);
+}
+
 export function listCongNo(request: RequestFn, maNhaTro: number) {
   return request<CongNoResponse>(`/api/nha-tro/${maNhaTro}/cong-no`);
 }

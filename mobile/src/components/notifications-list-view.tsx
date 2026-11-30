@@ -22,6 +22,7 @@ import { formatDateTimeVi } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   LOAI_THONG_BAO_LABEL,
+  emitUnreadCount,
   getThongBaoDetail,
   listThongBao,
   listThongBaoDaGui,
@@ -90,6 +91,7 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
       .then(({ inboxRes, sentRes }) => {
         setItems(inboxRes.danhSach);
         setSoChuaDoc(inboxRes.soChuaDoc);
+        emitUnreadCount(inboxRes.soChuaDoc);
         setSentItems(sentRes.danhSach);
       })
       .catch((err) => setLoadError(errorMessage(err)))
@@ -104,6 +106,7 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
           if (!active) return;
           setItems(inboxRes.danhSach);
           setSoChuaDoc(inboxRes.soChuaDoc);
+          emitUnreadCount(inboxRes.soChuaDoc);
           setSentItems(sentRes.danhSach);
           setLoadError('');
         })
@@ -131,7 +134,9 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
             .map((x) => (x.maThongBao === item.maThongBao ? { ...x, daDoc: true } : x))
             .filter((x) => !unreadOnly || !x.daDoc),
         );
-        setSoChuaDoc((prev) => Math.max(0, prev - 1));
+        const nextUnread = Math.max(0, soChuaDoc - 1);
+        setSoChuaDoc(nextUnread);
+        emitUnreadCount(nextUnread);
       }
 
       const detail = await getThongBaoDetail(request, item.maThongBao);

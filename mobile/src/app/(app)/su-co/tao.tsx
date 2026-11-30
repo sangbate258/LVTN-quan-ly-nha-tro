@@ -1,5 +1,9 @@
 // SCR-45
-import { OPERATIONS_CONFIG } from '@lvtn/shared';
+import {
+  OPERATIONS_CONFIG,
+  TrangThaiHopDong,
+  VaiTro,
+} from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -15,16 +19,24 @@ import {
 } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { listHopDongKhachThue, type HopDongSummaryDto } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
-import { createSuCoAsLandlord } from '@/lib/operations-api';
+import { createSuCoAsLandlord, createSuCoAsTenant } from '@/lib/operations-api';
 import { listPhong, type PhongDto } from '@/lib/property-api';
+
+interface RoomOption {
+  maPhong: number;
+  label: string;
+}
 
 export default function TaoSuCoScreen() {
   const router = useRouter();
-  const { request } = useAuth();
+  const { request, session } = useAuth();
   const { selectedHouse, selectedHouseId } = useNhaTro();
 
-  const [rooms, setRooms] = useState<PhongDto[]>([]);
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
+
+  const [roomOptions, setRoomOptions] = useState<RoomOption[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null);
   const [moTa, setMoTa] = useState('');
   const [hinhAnh, setHinhAnh] = useState<string[]>([]);
@@ -34,17 +46,29 @@ export default function TaoSuCoScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  const fetchRooms = useCallback(async () => {
-    if (selectedHouseId === null) return [] as PhongDto[];
-    const res = await listPhong(request, selectedHouseId);
-    return res.danhSach;
-  }, [request, selectedHouseId]);
+  const fetchRooms = useCallback(async (): Promise<RoomOption[]> => {
+    if (isLandlord) {
+      if (selectedHouseId === null) return [];
+      const res = await listPhong(request, selectedHouseId);
+      return res.danhSach.map((r: PhongDto) => ({
+        maPhong: r.maPhong,
+        label: r.tenPhong,
+      }));
+    }
+    const res = await listHopDongKhachThue(request);
+    return res.danhSach
+      .filter((hd: HopDongSummaryDto) => hd.trangThai === TrangThaiHopDong.DANG_HIEU_LUC)
+      .map((hd) => ({
+        maPhong: hd.maPhong,
+        label: `${hd.tenPhong} · ${hd.tenNhaTro}`,
+      }));
+  }, [isLandlord, request, selectedHouseId]);
 
   const reload = useCallback(() => {
     setLoadError('');
     void fetchRooms()
       .then((list) => {
-        setRooms(list);
+        setRoomOptions(list);
         setSelectedRoomId((prev) =>
           prev !== null && list.some((r) => r.maPhong === prev) ? prev : (list[0]?.maPhong ?? null),
         );
@@ -59,7 +83,7 @@ export default function TaoSuCoScreen() {
       void fetchRooms()
         .then((list) => {
           if (!active) return;
-          setRooms(list);
+          setRoomOptions(list);
           setSelectedRoomId((prev) =>
             prev !== null && list.some((r) => r.maPhong === prev)
               ? prev
@@ -80,8 +104,12 @@ export default function TaoSuCoScreen() {
   );
 
   async function handleSubmit() {
-    if (selectedHouseId === null || selectedRoomId === null) {
+    if (selectedRoomId === null) {
       setSubmitError('Vui lòng chọn phòng xảy ra sự cố.');
+      return;
+    }
+    if (isLandlord && selectedHouseId === null) {
+      setSubmitError('Vui lòng chọn nhà trọ trước.');
       return;
     }
     const trimmed = moTa.trim();
@@ -93,11 +121,14 @@ export default function TaoSuCoScreen() {
     setSubmitError('');
     setSubmitting(true);
     try {
-      const created = await createSuCoAsLandlord(request, selectedHouseId, {
+      const payload = {
         maPhong: selectedRoomId,
         moTa: trimmed,
         ...(hinhAnh.length > 0 ? { hinhAnh } : {}),
-      });
+      };
+      const created = isLandlord
+        ? await createSuCoAsLandlord(request, selectedHouseId!, payload)
+        : await createSuCoAsTenant(request, payload);
       router.replace(`/su-co/${created.maSuCo}`);
     } catch (err) {
       setSubmitError(errorMessage(err));
@@ -106,40 +137,55 @@ export default function TaoSuCoScreen() {
     }
   }
 
+  const singleOption = roomOptions.length === 1 ? roomOptions[0] : null;
+
   return (
-    <Screen title="Ghi nhận sự cố">
+    <Screen title="Báo sự cố mới">
       {loading ? <LoadingBox /> : null}
       {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
 
-      {!loading && !loadError && selectedHouse === null ? (
+      {!loading && !loadError && isLandlord && selectedHouse === null ? (
         <EmptyBox title="Chưa có nhà trọ" description="Vui lòng tạo nhà trọ trước." />
       ) : null}
 
-      {!loading && !loadError && selectedHouse !== null && rooms.length === 0 ? (
+      {!loading &&
+      !loadError &&
+      (!isLandlord || selectedHouse !== null) &&
+      roomOptions.length === 0 ? (
         <EmptyBox
-          title="Chưa có phòng nào"
-          description="Vui lòng thêm phòng trước khi ghi nhận sự cố."
+          title={isLandlord ? 'Chưa có phòng nào' : 'Chưa có phòng đang thuê'}
+          description={
+            isLandlord
+              ? 'Vui lòng thêm phòng trước khi ghi nhận sự cố.'
+              : 'Bạn cần có hợp đồng đang hiệu lực để gửi yêu cầu sự cố.'
+          }
         />
       ) : null}
 
-      {!loading && !loadError && selectedHouse !== null && rooms.length > 0 ? (
+      {!loading && !loadError && (!isLandlord || selectedHouse !== null) && roomOptions.length > 0 ? (
         <Card>
-          <Text style={styles.houseLabel}>Nhà trọ: {selectedHouse.tenNhaTro}</Text>
+          {isLandlord && selectedHouse ? (
+            <Text style={styles.houseLabel}>Nhà trọ: {selectedHouse.tenNhaTro}</Text>
+          ) : null}
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Chọn phòng *</Text>
-            <View style={styles.chipRow}>
-              {rooms.map((room) => (
-                <Chip
-                  key={room.maPhong}
-                  label={room.tenPhong}
-                  selected={selectedRoomId === room.maPhong}
-                  disabled={submitting}
-                  onPress={() => setSelectedRoomId(room.maPhong)}
-                />
-              ))}
+          {!isLandlord && singleOption ? (
+            <Text style={styles.houseLabel}>Phòng: {singleOption.label}</Text>
+          ) : (
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Chọn phòng *</Text>
+              <View style={styles.chipRow}>
+                {roomOptions.map((opt) => (
+                  <Chip
+                    key={opt.maPhong}
+                    label={opt.label}
+                    selected={selectedRoomId === opt.maPhong}
+                    disabled={submitting}
+                    onPress={() => setSelectedRoomId(opt.maPhong)}
+                  />
+                ))}
+              </View>
             </View>
-          </View>
+          )}
 
           <TextField
             label="Mô tả sự cố *"
@@ -167,7 +213,7 @@ export default function TaoSuCoScreen() {
           <FormError message={submitError} />
 
           <Button
-            title={submitting ? 'Đang lưu…' : 'Ghi nhận sự cố'}
+            title={submitting ? 'Đang gửi…' : isLandlord ? 'Ghi nhận sự cố' : 'Gửi yêu cầu sự cố'}
             disabled={submitting}
             onPress={() => void handleSubmit()}
           />

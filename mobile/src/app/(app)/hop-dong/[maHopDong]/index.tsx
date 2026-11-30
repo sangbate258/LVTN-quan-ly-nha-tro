@@ -1,9 +1,13 @@
-// SCR-27
-import { TrangThaiHopDong, TrangThaiPhieuBaoPhi } from '@lvtn/shared';
+// SCR-27, SCR-60
+import { TrangThaiHopDong, TrangThaiPhieuBaoPhi, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import {
+  AccessUnavailableView,
+  isAccessUnavailableError,
+} from '@/components/access-unavailable-view';
 import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
 import { AuditLogModal } from '@/components/audit-log-modal';
 import { CheckoutDateModal } from '@/components/checkout-date-modal';
@@ -36,11 +40,12 @@ export default function HopDongDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ maHopDong: string }>();
   const maHopDong = Number(params.maHopDong);
-  const { request } = useAuth();
+  const { request, session } = useAuth();
 
   const [contract, setContract] = useState<HopDongDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
   const [auditVisible, setAuditVisible] = useState(false);
   const [checkoutModalMode, setCheckoutModalMode] = useState<'TENANT_REQUEST' | 'LANDLORD_SET' | null>(
     null,
@@ -65,9 +70,12 @@ export default function HopDongDetailScreen() {
           if (!active) return;
           setContract(res);
           setLoadError('');
+          setAccessDenied(false);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active) return;
+          setLoadError(errorMessage(err));
+          setAccessDenied(isAccessUnavailableError(err));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -82,16 +90,23 @@ export default function HopDongDetailScreen() {
     if (invalidId) return;
     setLoading(true);
     setLoadError('');
+    setAccessDenied(false);
     void fetchDetail()
-      .then(setContract)
-      .catch((err) => setLoadError(errorMessage(err)))
+      .then((res) => {
+        setContract(res);
+        setAccessDenied(false);
+      })
+      .catch((err) => {
+        setLoadError(errorMessage(err));
+        setAccessDenied(isAccessUnavailableError(err));
+      })
       .finally(() => setLoading(false));
   }
 
   if (invalidId) {
     return (
       <Screen title="Chi tiết hợp đồng">
-        <FormError message="Mã hợp đồng không hợp lệ." />
+        <AccessUnavailableView message="Mã hợp đồng không hợp lệ." />
       </Screen>
     );
   }
@@ -107,7 +122,11 @@ export default function HopDongDetailScreen() {
   if (loadError && !contract) {
     return (
       <Screen title="Chi tiết hợp đồng">
-        <ErrorRetryBox message={loadError} onRetry={retry} />
+        {accessDenied ? (
+          <AccessUnavailableView message={loadError} />
+        ) : (
+          <ErrorRetryBox message={loadError} onRetry={retry} />
+        )}
       </Screen>
     );
   }
@@ -115,7 +134,7 @@ export default function HopDongDetailScreen() {
   if (!contract) {
     return (
       <Screen title="Chi tiết hợp đồng">
-        <FormError message="Không tìm thấy hợp đồng." />
+        <AccessUnavailableView message="Không tìm thấy hợp đồng." />
       </Screen>
     );
   }
@@ -124,7 +143,7 @@ export default function HopDongDetailScreen() {
   const daysLeft = diffDaysIso(today, contract.ngayKetThuc);
   const activeMembers = contract.thanhVien.filter((tv) => tv.ngayRoi === null);
   const departedMembers = contract.thanhVien.filter((tv) => tv.ngayRoi !== null);
-  const isLandlord = contract.vaiTroXem === 'CHU_TRO';
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO && contract.vaiTroXem === 'CHU_TRO';
   const isActive = contract.trangThai === TrangThaiHopDong.DANG_HIEU_LUC;
 
   async function handleCancelCheckout() {

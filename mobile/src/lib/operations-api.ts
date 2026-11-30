@@ -354,3 +354,20 @@ export function sendThongBaoChung(
     thoiDiemGui: string;
   }>(`/api/nha-tro/${maNhaTro}/thong-bao`, body, 'POST');
 }
+
+type UnreadListener = (count: number) => void;
+const unreadListeners = new Set<UnreadListener>();
+
+export function subscribeUnreadCount(listener: UnreadListener): () => void {
+  unreadListeners.add(listener);
+  return () => {
+    unreadListeners.delete(listener);
+  };
+}
+
+export function emitUnreadCount(count: number): void {
+  const safe = Math.max(0, Math.round(count));
+  for (const listener of unreadListeners) {
+    listener(safe);
+  }
+}

@@ -36,7 +36,10 @@ export default function SignedInLayout() {
         <Stack.Screen name="hop-dong/[maHopDong]/thanh-ly" options={{ title: 'Trả phòng & Thanh lý' }} />
         <Stack.Screen name="thu-phi/chi-so/[maPhong]" options={{ title: 'Chốt chỉ số điện nước' }} />
         <Stack.Screen name="thu-phi/phieu/[maPhieu]" options={{ title: 'Chi tiết phiếu báo phí' }} />
-        <Stack.Screen name="su-co/tao" options={{ title: 'Ghi nhận sự cố' }} />
+        <Stack.Screen name="thu-phi/vietqr/[maPhieu]" options={{ title: 'Thanh toán VietQR' }} />
+        <Stack.Screen name="khach-thue/hop-dong" options={{ title: 'Hợp đồng & Phòng của tôi' }} />
+        <Stack.Screen name="khong-kha-dung" options={{ title: 'Không khả dụng' }} />
+        <Stack.Screen name="su-co/tao" options={{ title: 'Báo sự cố mới' }} />
         <Stack.Screen name="su-co/[maSuCo]" options={{ title: 'Chi tiết sự cố' }} />
         <Stack.Screen name="thu-chi/index" options={{ title: 'Thu chi khác' }} />
         <Stack.Screen name="thong-ke/index" options={{ title: 'Thống kê thu chi' }} />
