@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import {
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -14,7 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Button, FormError, theme } from '@/components/auth-ui';
+import { Body, Button, FormError, theme } from '@/components/auth-ui';
 import { errorMessage, resolveUploadUrl, type UploadFolder } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
@@ -61,19 +62,22 @@ export function ImageViewerModal({
           <View style={styles.viewerNav}>
             <Pressable
               accessibilityRole="button"
-              disabled={safeIndex <= 0}
-              onPress={() => setIndex((i) => Math.max(0, i - 1))}
-              style={[styles.viewerNavBtn, safeIndex <= 0 && styles.viewerNavDisabled]}
+              disabled={safeIndex === 0}
+              onPress={() => setIndex(Math.max(0, safeIndex - 1))}
+              style={[styles.viewerNavBtn, safeIndex === 0 && styles.viewerNavDisabled]}
             >
-              <Text style={styles.viewerNavText}>Trước</Text>
+              <Text style={styles.viewerNavText}>‹ Ảnh trước</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              disabled={safeIndex >= uris.length - 1}
-              onPress={() => setIndex((i) => Math.min(uris.length - 1, i + 1))}
-              style={[styles.viewerNavBtn, safeIndex >= uris.length - 1 && styles.viewerNavDisabled]}
+              disabled={safeIndex === uris.length - 1}
+              onPress={() => setIndex(Math.min(uris.length - 1, safeIndex + 1))}
+              style={[
+                styles.viewerNavBtn,
+                safeIndex === uris.length - 1 && styles.viewerNavDisabled,
+              ]}
             >
-              <Text style={styles.viewerNavText}>Sau</Text>
+              <Text style={styles.viewerNavText}>Ảnh sau ›</Text>
             </Pressable>
           </View>
         ) : null}
@@ -105,26 +109,50 @@ export function ImageAttachmentList({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [permissionAlert, setPermissionAlert] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
-  async function pickAndUpload() {
+  async function pickAndUpload(source: 'library' | 'camera') {
     if (!editable || !onChange || uploading || disabled) return;
     setUploadError('');
 
-    if (Platform.OS !== 'web') {
+    if (source === 'camera') {
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          setPermissionAlert({
+            title: 'Cần quyền truy cập Máy ảnh',
+            message:
+              'Ứng dụng chưa được cấp quyền sử dụng Máy ảnh để chụp ảnh trực tiếp. Vui lòng mở Cài đặt thiết bị để bật quyền rồi thử lại.',
+          });
+          return;
+        }
+      }
+    } else if (Platform.OS !== 'web') {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        setUploadError(
-          'Ứng dụng chưa được cấp quyền truy cập Thư viện ảnh. Vui lòng bật quyền trong Cài đặt thiết bị rồi thử lại.',
-        );
+        setPermissionAlert({
+          title: 'Cần quyền truy cập Thư viện ảnh',
+          message:
+            'Ứng dụng chưa được cấp quyền truy cập Thư viện ảnh để chọn hình đính kèm. Vui lòng mở Cài đặt thiết bị để bật quyền rồi thử lại.',
+        });
         return;
       }
     }
 
-    const picked = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.85,
-      allowsMultipleSelection: false,
-    });
+    const picked =
+      source === 'camera'
+        ? await ImagePicker.launchCameraAsync({
+            mediaTypes: ['images'],
+            quality: 0.85,
+          })
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            quality: 0.85,
+            allowsMultipleSelection: false,
+          });
 
     if (picked.canceled || !picked.assets[0]) {
       return;
@@ -198,12 +226,33 @@ export function ImageAttachmentList({
       <FormError message={uploadError} />
 
       {editable && onChange && paths.length < maxImages ? (
-        <Button
-          title={uploading ? 'Đang tải ảnh lên…' : `Thêm ảnh (${paths.length}/${maxImages})`}
-          secondary
-          disabled={disabled || uploading}
-          onPress={() => void pickAndUpload()}
-        />
+        Platform.OS === 'web' ? (
+          <Button
+            title={uploading ? 'Đang tải ảnh lên…' : `Thêm ảnh (${paths.length}/${maxImages})`}
+            secondary
+            disabled={disabled || uploading}
+            onPress={() => void pickAndUpload('library')}
+          />
+        ) : (
+          <View style={styles.pickerRow}>
+            <View style={styles.pickerBtnWrap}>
+              <Button
+                title={uploading ? 'Đang tải…' : `Thư viện (${paths.length}/${maxImages})`}
+                secondary
+                disabled={disabled || uploading}
+                onPress={() => void pickAndUpload('library')}
+              />
+            </View>
+            <View style={styles.pickerBtnWrap}>
+              <Button
+                title={uploading ? 'Đang tải…' : 'Chụp ảnh'}
+                secondary
+                disabled={disabled || uploading}
+                onPress={() => void pickAndUpload('camera')}
+              />
+            </View>
+          </View>
+        )
       ) : null}
 
       <ImageViewerModal
@@ -212,6 +261,39 @@ export function ImageAttachmentList({
         initialIndex={viewerIndex}
         onClose={() => setViewerIndex(null)}
       />
+
+      <Modal
+        visible={permissionAlert !== null}
+        transparent
+        onRequestClose={() => setPermissionAlert(null)}
+      >
+        <SafeAreaView style={styles.permOverlay}>
+          <ScrollView contentContainerStyle={styles.permCenter}>
+            <View accessibilityViewIsModal style={styles.permDialog}>
+              {permissionAlert ? (
+                <>
+                  <Text accessibilityRole="header" style={styles.permTitle}>
+                    {permissionAlert.title}
+                  </Text>
+                  <Body>{permissionAlert.message}</Body>
+                  <Button
+                    title="Mở Cài đặt thiết bị"
+                    onPress={() => {
+                      setPermissionAlert(null);
+                      void Linking.openSettings();
+                    }}
+                  />
+                  <Button
+                    title="Đóng"
+                    secondary
+                    onPress={() => setPermissionAlert(null)}
+                  />
+                </>
+              ) : null}
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
     </View>
   );
 }
@@ -246,6 +328,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   removeText: { color: color.white, fontSize: 18, fontWeight: '700', lineHeight: 20 },
+  pickerRow: { flexDirection: 'row', gap: space.small },
+  pickerBtnWrap: { flex: 1 },
+  permOverlay: { flex: 1, backgroundColor: 'rgba(25, 36, 55, 0.55)' },
+  permCenter: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: space.large,
+  },
+  permDialog: {
+    width: '100%',
+    maxWidth: 440,
+    borderRadius: 12,
+    backgroundColor: color.background,
+    padding: space.large,
+    gap: space.medium,
+  },
+  permTitle: { fontSize: 20, fontWeight: '700', color: color.text },
   viewerOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.96)',

@@ -494,7 +494,7 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(accountsRes.length, 1);
     assert.equal(accountsRes[0]!.trangThai, 'TAO_MOI');
     const matKhauBanDau = accountsRes[0]!.matKhauBanDau as string;
-    assert.match(matKhauBanDau, /^\d{6}$/);
+    assert.equal(matKhauBanDau, '123456');
 
     // Lần đầu Khách thuê đăng nhập bắt buộc OTP qua SMS (2.3.1.16)
     const firstLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
@@ -734,7 +734,7 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(linked?.trangThai, 'DA_LIEN_KET');
     assert.equal(linked?.daCoVaiTroChuTro, true);
     assert.equal(created?.trangThai, 'TAO_MOI');
-    assert.equal(typeof created?.matKhauBanDau, 'string');
+    assert.equal(created?.matKhauBanDau, '123456');
 
     // Tài khoản A giữ nguyên mật khẩu và quyền Chủ trọ, đồng thời đăng nhập thấy có thêm vai trò Khách thuê
     const tkA = await prisma.taiKhoan.findUniqueOrThrow({ where: { maTaiKhoan: otherLandlord.tk.maTaiKhoan } });

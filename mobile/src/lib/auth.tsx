@@ -2,6 +2,7 @@ import { createContext, type Dispatch, type PropsWithChildren, type SetStateActi
 
 import { ApiError, createSessionClient, errorMessage, type LoginResult, type OtpRequired, type Session } from './api';
 import { persistSession, readRefreshToken } from './auth-storage';
+import { registerDevicePushToken } from './push-notifications';
 
 export type OtpChallenge = OtpRequired & {
   soDienThoai: string;
@@ -68,6 +69,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     void checkStoredSession().then(setStartupResult);
   }, [checkStoredSession]);
+
+  const signedInUserId = session?.taiKhoan.maTaiKhoan ?? null;
+  useEffect(() => {
+    if (signedInUserId === null) return;
+    void registerDevicePushToken(client.request);
+  }, [client, signedInUserId]);
 
   return (
     <AuthContext.Provider value={{

@@ -1,9 +1,13 @@
-// SCR-22
+// SCR-22, SCR-64
 import { TrangThaiPhong } from '@lvtn/shared';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import {
+  AccessUnavailableView,
+  isAccessUnavailableError,
+} from '@/components/access-unavailable-view';
 import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { HoldRoomModal } from '@/components/hold-room-modal';
@@ -42,6 +46,7 @@ export default function PhongDetailScreen() {
   const [room, setRoom] = useState<PhongDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
   const [holdVisible, setHoldVisible] = useState(false);
@@ -64,9 +69,12 @@ export default function PhongDetailScreen() {
           if (!active) return;
           setRoom(res);
           setLoadError('');
+          setAccessDenied(false);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active) return;
+          setLoadError(errorMessage(err));
+          setAccessDenied(isAccessUnavailableError(err));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -81,9 +89,16 @@ export default function PhongDetailScreen() {
     if (invalidId) return;
     setLoading(true);
     setLoadError('');
+    setAccessDenied(false);
     void fetchDetail()
-      .then(setRoom)
-      .catch((err) => setLoadError(errorMessage(err)))
+      .then((res) => {
+        setRoom(res);
+        setAccessDenied(false);
+      })
+      .catch((err) => {
+        setLoadError(errorMessage(err));
+        setAccessDenied(isAccessUnavailableError(err));
+      })
       .finally(() => setLoading(false));
   }
 
@@ -114,7 +129,7 @@ export default function PhongDetailScreen() {
   if (invalidId) {
     return (
       <Screen title="Chi tiết phòng">
-        <FormError message="Mã phòng không hợp lệ." />
+        <AccessUnavailableView message="Mã phòng không hợp lệ." />
       </Screen>
     );
   }
@@ -130,7 +145,11 @@ export default function PhongDetailScreen() {
   if (loadError && !room) {
     return (
       <Screen title="Chi tiết phòng">
-        <ErrorRetryBox message={loadError} onRetry={retry} />
+        {accessDenied ? (
+          <AccessUnavailableView message={loadError} />
+        ) : (
+          <ErrorRetryBox message={loadError} onRetry={retry} />
+        )}
       </Screen>
     );
   }
@@ -138,7 +157,7 @@ export default function PhongDetailScreen() {
   if (!room) {
     return (
       <Screen title="Chi tiết phòng">
-        <FormError message="Không tìm thấy phòng." />
+        <AccessUnavailableView message="Không tìm thấy phòng." />
       </Screen>
     );
   }

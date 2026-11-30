@@ -57,7 +57,7 @@ export function TenantAccountsModal({
             {hasNewAccount ? (
               <InfoBanner
                 tone="warning"
-                message="Mật khẩu ban đầu chỉ hiển thị một lần tại đây. Hãy gửi cho khách trước khi đóng; lần đầu đăng nhập khách sẽ xác minh OTP qua SMS."
+                message="Mật khẩu ban đầu cố định là 123456. Hãy gửi cho khách; lần đầu đăng nhập khách sẽ xác minh OTP qua SMS và nên đổi mật khẩu."
               />
             ) : null}
 

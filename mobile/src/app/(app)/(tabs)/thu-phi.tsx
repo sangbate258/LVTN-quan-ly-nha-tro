@@ -25,10 +25,12 @@ import {
   Screen,
   theme,
 } from '@/components/auth-ui';
+import {
+  AccessUnavailableView,
+} from '@/components/access-unavailable-view';
 import { CashPaymentModal } from '@/components/cash-payment-modal';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { HouseSwitcherDrawer } from '@/components/house-switcher-drawer';
-import { LaterScreen } from '@/components/later-screen';
 import { PaymentHistoryModal } from '@/components/payment-history-modal';
 import {
   Card,
@@ -85,7 +87,11 @@ export default function ThuPhiHubScreen() {
   if (!session) return null;
 
   if (session.vaiTro !== VaiTro.CHU_TRO) {
-    return <LaterScreen title="Thu phí" />;
+    return (
+      <Screen title="Thu phí">
+        <AccessUnavailableView message="Mục Thu phí chỉ dành cho tài khoản Chủ trọ." />
+      </Screen>
+    );
   }
 
   return <LandlordBillingHub />;

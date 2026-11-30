@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import {
   CachTinhDichVu,
   LoaiDichVu,
@@ -62,9 +61,9 @@ export interface HopDongSummaryDto {
   soThanhVienDangO: number;
 }
 
-/** Sinh mật khẩu ban đầu ngẫu nhiên gồm 6 chữ số; không bao giờ ghi log. */
+/** Mật khẩu ban đầu cố định 123456 theo quyết định của chủ dự án (xem CAN_SUA_LUAN_VAN.md). */
 function generateInitialPassword(): string {
-  return String(crypto.randomInt(100000, 1000000));
+  return '123456';
 }
 
 async function resolveMemberAccountInTx(
