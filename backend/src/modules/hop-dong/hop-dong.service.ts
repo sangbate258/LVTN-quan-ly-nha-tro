@@ -5,10 +5,12 @@ import {
   LoaiDoiTuongNhatKy,
   LoaiGhiNhanChiSo,
   LoaiHinhAnhHopDong,
+  LoaiPhieu,
   LoaiThongBao,
   TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhong,
+  TrangThaiPhieuBaoPhi,
 } from '@lvtn/shared';
 import type { DichVu, Prisma } from '../../../generated/prisma/client.js';
 import {
@@ -231,7 +233,7 @@ function assertValidBirthDates(
   }
 }
 
-async function fetchFullContractInTx(tx: DbClient, maHopDong: number) {
+export async function fetchFullContractInTx(tx: DbClient, maHopDong: number) {
   return tx.hopDong.findUnique({
     where: { maHopDong },
     include: {
@@ -267,8 +269,22 @@ async function fetchFullContractInTx(tx: DbClient, maHopDong: number) {
         orderBy: { maHinhAnh: 'asc' },
       },
       chiSoDienNuoc: {
-        where: { loaiGhiNhan: LoaiGhiNhanChiSo.BAN_DAU },
+        where: {
+          loaiGhiNhan: {
+            in: [LoaiGhiNhanChiSo.BAN_DAU, LoaiGhiNhanChiSo.TRA_PHONG],
+          },
+        },
         orderBy: { maChiSo: 'desc' },
+      },
+      phieuBaoPhi: {
+        where: { loaiPhieu: LoaiPhieu.THANH_LY },
+        select: {
+          maPhieu: true,
+          kyThang: true,
+          trangThai: true,
+          ngayPhatHanh: true,
+        },
+        orderBy: { maPhieu: 'desc' },
         take: 1,
       },
     },
@@ -278,7 +294,8 @@ async function fetchFullContractInTx(tx: DbClient, maHopDong: number) {
 type FullContractRow = NonNullable<Awaited<ReturnType<typeof fetchFullContractInTx>>>;
 
 function buildAuditSnapshot(contract: FullContractRow) {
-  const banDau = contract.chiSoDienNuoc[0] ?? null;
+  const banDau =
+    contract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) ?? null;
   return {
     ngayKetThuc: dateToIsoDateOnly(contract.ngayKetThuc),
     giaThue: toVnd(contract.giaThue),
@@ -320,7 +337,7 @@ function buildAuditSnapshot(contract: FullContractRow) {
   };
 }
 
-function serializeContractDetail(
+export function serializeContractDetail(
   contract: FullContractRow,
   viewerId: number,
   vaiTroXem: 'CHU_TRO' | 'KHACH_THUE',
@@ -349,7 +366,22 @@ function serializeContractDetail(
     return a.maThanhVien - b.maThanhVien;
   });
 
-  const banDau = contract.chiSoDienNuoc[0] ?? null;
+  const banDau =
+    contract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) ?? null;
+  const traPhong =
+    contract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG) ?? null;
+  const rawThanhLy = contract.phieuBaoPhi[0] ?? null;
+  const phieuThanhLy =
+    rawThanhLy && (isLandlord || rawThanhLy.trangThai !== TrangThaiPhieuBaoPhi.NHAP)
+      ? {
+          maPhieu: rawThanhLy.maPhieu,
+          kyThang: rawThanhLy.kyThang,
+          trangThai: rawThanhLy.trangThai as TrangThaiPhieuBaoPhi,
+          ngayPhatHanh: rawThanhLy.ngayPhatHanh
+            ? dateToIsoDateOnly(rawThanhLy.ngayPhatHanh)
+            : null,
+        }
+      : null;
 
   return {
     vaiTroXem,
@@ -399,6 +431,17 @@ function serializeContractDetail(
           hinhAnhNuoc: banDau.hinhAnhNuoc,
         }
       : null,
+    chiSoTraPhong: traPhong
+      ? {
+          maChiSo: traPhong.maChiSo,
+          ngayGhi: dateToIsoDateOnly(traPhong.ngayGhi),
+          chiSoDien: traPhong.chiSoDien,
+          chiSoNuoc: traPhong.chiSoNuoc,
+          hinhAnhDien: traPhong.hinhAnhDien,
+          hinhAnhNuoc: traPhong.hinhAnhNuoc,
+        }
+      : null,
+    phieuThanhLy,
     thanhVien: sortedMembers.map((tv) => {
       const laBanThan = tv.maTaiKhoan !== null && tv.maTaiKhoan === viewerId;
       // Quy tắc 2.3.1.21 & 4.1.13: Khách thuê không xem ngày sinh, số giấy tờ, quê quán, SĐT của thành viên khác.
@@ -439,7 +482,7 @@ function serializeContractDetail(
   };
 }
 
-async function fetchLandlordAuditLogs(tx: DbClient, maHopDong: number) {
+export async function fetchLandlordAuditLogs(tx: DbClient, maHopDong: number) {
   return tx.nhatKyThayDoi.findMany({
     where: {
       loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,

@@ -1,5 +1,6 @@
 import {
   HOP_DONG_CONFIG,
+  LoaiPhieu,
   LoaiThongBao,
   TrangThaiHopDong,
 } from '@lvtn/shared';
@@ -132,6 +133,66 @@ export async function notifyOverdueContractsMonthly(runDate = new Date()): Promi
         loaiThongBao: LoaiThongBao.HOP_DONG,
         tieuDe,
         noiDung: `Hợp đồng phòng ${hd.phong.tenPhong} (${hd.phong.nhaTro.tenNhaTro}) đã quá ngày kết thúc ${formatDateVi(endIso)} nhưng chưa gia hạn hoặc ghi ngày chấm dứt.`,
+        maDoiTuong: hd.maHopDong,
+        recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
+      });
+    });
+    createdCount += 1;
+  }
+
+  return createdCount;
+}
+
+/**
+ * Nhắc Chủ trọ vào đúng ngayChamDut nếu hợp đồng vẫn đang hiệu lực và chưa lập phiếu thanh lý (2.3.1.31).
+ */
+export async function notifyCheckoutDueContracts(runDate = new Date()): Promise<number> {
+  const today = todayVietnamDateOnly(runDate);
+  const todayDate = isoDateOnlyToDate(today);
+
+  const contracts = await prisma.hopDong.findMany({
+    where: {
+      trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+      ngayChamDut: todayDate,
+      phieuBaoPhi: {
+        none: { loaiPhieu: LoaiPhieu.THANH_LY },
+      },
+    },
+    include: {
+      phong: {
+        select: {
+          tenPhong: true,
+          maNhaTro: true,
+          nhaTro: {
+            select: { maTaiKhoan: true, tenNhaTro: true },
+          },
+        },
+      },
+    },
+  });
+
+  let createdCount = 0;
+  for (const hd of contracts) {
+    const tieuDe = `Phòng ${hd.phong.tenPhong} đến ngày trả phòng (${formatDateVi(today)})`;
+    const exists = await prisma.thongBao.findFirst({
+      where: {
+        maNhaTro: hd.phong.maNhaTro,
+        loaiThongBao: LoaiThongBao.HOP_DONG,
+        maDoiTuong: hd.maHopDong,
+        tieuDe,
+      },
+      select: { maThongBao: true },
+    });
+    if (exists) {
+      continue;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await createNotificationInTx(tx, {
+        maNhaTro: hd.phong.maNhaTro,
+        loaiThongBao: LoaiThongBao.HOP_DONG,
+        tieuDe,
+        noiDung: `Hợp đồng phòng ${hd.phong.tenPhong} (${hd.phong.nhaTro.tenNhaTro}) có ngày chấm dứt ${formatDateVi(today)}. Vui lòng kiểm tra bàn giao trả phòng, chốt chỉ số cuối kỳ và lập phiếu thanh lý.`,
         maDoiTuong: hd.maHopDong,
         recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
       });

@@ -4,7 +4,7 @@ import { isValidIsoDateOnly } from '../../lib/date.js';
 import { isValidUploadPath } from '../../lib/upload.js';
 import { hoTenSchema, normalizePhone } from '../tai-khoan/auth.validation.js';
 
-function optionalTrimmedText(maxLen: number, label: string) {
+export function optionalTrimmedText(maxLen: number, label: string) {
   return z
     .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
     .optional()
@@ -27,7 +27,7 @@ function optionalTrimmedText(maxLen: number, label: string) {
     });
 }
 
-function isoDateOnlySchema(label: string) {
+export function isoDateOnlySchema(label: string) {
   return z
     .string({ error: `Vui lòng nhập ${label.toLowerCase()}.` })
     .trim()
@@ -36,7 +36,7 @@ function isoDateOnlySchema(label: string) {
     });
 }
 
-function optionalIsoDateOnlySchema(label: string) {
+export function optionalIsoDateOnlySchema(label: string) {
   return z
     .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
     .optional()
@@ -88,7 +88,7 @@ const moneyVndSchema = (label: string) =>
     .min(0, `${label} không được âm.`)
     .max(999_999_999_999, `${label} vượt quá giới hạn.`);
 
-const nonNegativeIntSchema = (label: string) =>
+export const nonNegativeIntSchema = (label: string) =>
   z
     .number({ error: `${label} phải là số nguyên.` })
     .int(`${label} phải là số nguyên.`)
@@ -108,7 +108,7 @@ const uploadPathSchema = z
     message: 'Đường dẫn hình ảnh không hợp lệ.',
   });
 
-const optionalUploadPathSchema = z
+export const optionalUploadPathSchema = z
   .union([z.string({ error: 'Đường dẫn hình ảnh phải là chuỗi.' }), z.null()])
   .optional()
   .transform((val, ctx) => {
@@ -129,7 +129,7 @@ const optionalUploadPathSchema = z
     return trimmed;
   });
 
-const imageListSchema = (label: string) =>
+export const imageListSchema = (label: string) =>
   z
     .array(uploadPathSchema, { error: `${label} phải là danh sách đường dẫn ảnh.` })
     .max(

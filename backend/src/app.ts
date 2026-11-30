@@ -31,6 +31,7 @@ import {
   thanhToanRouter,
   webhookRouter,
 } from './modules/thanh-toan/thanh-toan.routes.js';
+import { thanhLyRouter } from './modules/thanh-ly/thanh-ly.routes.js';
 import { uploadRouter } from './modules/upload/upload.routes.js';
 
 export function createApp() {
@@ -70,6 +71,7 @@ export function createApp() {
   app.use('/api/khach-thue/hop-dong', khachThueHopDongRouter);
   app.use('/api/khach-thue/phieu-bao-phi', khachThuePhieuRouter);
   app.use('/api/hop-dong/:maHopDong/phieu-bao-phi', hopDongPhieuRouter);
+  app.use('/api', thanhLyRouter);
   app.use('/api/hop-dong', hopDongRouter);
   app.use('/api/phieu-bao-phi', phieuThanhToanRouter);
   app.use('/api/phieu-bao-phi', phieuRouter);
