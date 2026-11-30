@@ -32,6 +32,17 @@ import {
   webhookRouter,
 } from './modules/thanh-toan/thanh-toan.routes.js';
 import { thanhLyRouter } from './modules/thanh-ly/thanh-ly.routes.js';
+import {
+  khachThueSuCoRouter,
+  nhaTroSuCoRouter,
+  suCoRouter,
+} from './modules/su-co/su-co.routes.js';
+import { nhaTroThuChiRouter, thuChiRouter } from './modules/thu-chi/thu-chi.routes.js';
+import { thongKeRouter } from './modules/thong-ke/thong-ke.routes.js';
+import {
+  nhaTroThongBaoRouter,
+  thongBaoRouter,
+} from './modules/thong-bao/thong-bao.routes.js';
 import { uploadRouter } from './modules/upload/upload.routes.js';
 
 export function createApp() {
@@ -61,6 +72,9 @@ export function createApp() {
   app.use('/api/nha-tro/:maNhaTro/hop-dong', nhaTroHopDongRouter);
   app.use('/api/nha-tro/:maNhaTro/chi-so', nhaTroChiSoRouter);
   app.use('/api/nha-tro/:maNhaTro/phieu-bao-phi', nhaTroPhieuRouter);
+  app.use('/api/nha-tro/:maNhaTro/su-co', nhaTroSuCoRouter);
+  app.use('/api/nha-tro/:maNhaTro/thu-chi', nhaTroThuChiRouter);
+  app.use('/api/nha-tro/:maNhaTro/thong-bao', nhaTroThongBaoRouter);
   app.use('/api/nha-tro/:maNhaTro', nhaTroThanhToanRouter);
   app.use('/api/nha-tro', nhaTroRouter);
   app.use('/api/phong/:maPhong/hop-dong', phongHopDongRouter);
@@ -70,6 +84,7 @@ export function createApp() {
   app.use('/api/chi-so', chiSoRouter);
   app.use('/api/khach-thue/hop-dong', khachThueHopDongRouter);
   app.use('/api/khach-thue/phieu-bao-phi', khachThuePhieuRouter);
+  app.use('/api/khach-thue/su-co', khachThueSuCoRouter);
   app.use('/api/hop-dong/:maHopDong/phieu-bao-phi', hopDongPhieuRouter);
   app.use('/api/hop-dong', thanhLyRouter);
   app.use('/api/hop-dong', hopDongRouter);
@@ -77,6 +92,10 @@ export function createApp() {
   app.use('/api/phieu-bao-phi', phieuRouter);
   app.use('/api/thanh-toan', thanhToanRouter);
   app.use('/api/giao-dich-ngan-hang', giaoDichNganHangRouter);
+  app.use('/api/su-co', suCoRouter);
+  app.use('/api/thu-chi', thuChiRouter);
+  app.use('/api/thong-ke', thongKeRouter);
+  app.use('/api/thong-bao', thongBaoRouter);
   app.use('/api/webhooks', webhookRouter);
 
   app.use((_req, _res, next) => {

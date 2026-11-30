@@ -1,5 +1,6 @@
 import type { LoaiThongBao } from '@lvtn/shared';
 import type { DbClient } from '../../lib/prisma.js';
+import { getPushSender, type PushPayload } from '../../lib/push.js';
 
 export interface CreateNotificationInput {
   maNhaTro: number;
@@ -8,6 +9,22 @@ export interface CreateNotificationInput {
   noiDung: string;
   maDoiTuong?: number | null;
   recipientAccountIds: number[];
+}
+
+export async function dispatchPushBestEffort(tokens: string[], payload: PushPayload): Promise<void> {
+  const uniqueTokens = Array.from(
+    new Set(tokens.map((token) => token.trim()).filter((token) => token.length > 0)),
+  );
+  if (uniqueTokens.length === 0) {
+    return;
+  }
+
+  try {
+    await getPushSender().send(uniqueTokens, payload);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Lỗi không xác định';
+    console.warn(`[PUSH WARN] Không thể đẩy thông báo #${payload.maThongBao}: ${message}`);
+  }
 }
 
 /** Lưu thông báo vào CSDL trước; bỏ qua người nhận trùng hoặc rỗng. */
@@ -38,6 +55,26 @@ export async function createNotificationInTx(
     select: { maThongBao: true },
   });
 
+  const deviceRows = await tx.taiKhoan.findMany({
+    where: {
+      maTaiKhoan: { in: uniqueIds },
+      maThietBiNhanThongBao: { not: null },
+    },
+    select: { maThietBiNhanThongBao: true },
+  });
+  const tokens = deviceRows
+    .map((row) => row.maThietBiNhanThongBao ?? '')
+    .filter((token) => token.trim().length > 0);
+
   // Quy ước triển khai §Log an toàn: đẩy thông báo ngoài thiết bị nếu lỗi không làm hỏng nghiệp vụ.
+  await dispatchPushBestEffort(tokens, {
+    maThongBao: created.maThongBao,
+    maNhaTro: input.maNhaTro,
+    loaiThongBao: input.loaiThongBao,
+    tieuDe: input.tieuDe,
+    noiDung: input.noiDung,
+    maDoiTuong: input.maDoiTuong ?? null,
+  });
+
   return created.maThongBao;
 }
