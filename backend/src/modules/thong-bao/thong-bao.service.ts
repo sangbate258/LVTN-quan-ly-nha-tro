@@ -34,17 +34,25 @@ export interface ThongBaoDetailDto extends ThongBaoItemDto {
 
 export async function listThongBaoCuaToi(
   maTaiKhoan: number,
+  vaiTro: VaiTro,
   query: ListThongBaoQuery,
 ) {
   const onlyUnread = query.chiChuaDoc === 'true';
   const limit = query.limit ?? 50;
+  const roleHouseFilter =
+    vaiTro === VaiTro.CHU_TRO
+      ? { nhaTro: { maTaiKhoan } }
+      : { nhaTro: { maTaiKhoan: { not: maTaiKhoan } } };
 
   const [rows, soChuaDoc] = await Promise.all([
     prisma.thongBaoNguoiNhan.findMany({
       where: {
         maTaiKhoan,
         ...(onlyUnread ? { daDoc: false } : {}),
-        ...(query.maNhaTro ? { thongBao: { maNhaTro: query.maNhaTro } } : {}),
+        thongBao: {
+          ...roleHouseFilter,
+          ...(query.maNhaTro ? { maNhaTro: query.maNhaTro } : {}),
+        },
       },
       include: {
         thongBao: {
@@ -60,6 +68,7 @@ export async function listThongBaoCuaToi(
       where: {
         maTaiKhoan,
         daDoc: false,
+        thongBao: roleHouseFilter,
       },
     }),
   ]);
@@ -274,10 +283,18 @@ export async function markThongBaoRead(maThongBao: number, maTaiKhoan: number) {
   };
 }
 
-export async function markAllThongBaoRead(maTaiKhoan: number) {
+export async function markAllThongBaoRead(maTaiKhoan: number, vaiTro: VaiTro) {
   const now = new Date();
+  const roleHouseFilter =
+    vaiTro === VaiTro.CHU_TRO
+      ? { nhaTro: { maTaiKhoan } }
+      : { nhaTro: { maTaiKhoan: { not: maTaiKhoan } } };
   const res = await prisma.thongBaoNguoiNhan.updateMany({
-    where: { maTaiKhoan, daDoc: false },
+    where: {
+      maTaiKhoan,
+      daDoc: false,
+      thongBao: roleHouseFilter,
+    },
     data: { daDoc: true, thoiDiemDoc: now },
   });
   return { updatedCount: res.count };

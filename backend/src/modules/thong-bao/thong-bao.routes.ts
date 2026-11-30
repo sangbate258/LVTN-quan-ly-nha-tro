@@ -37,12 +37,19 @@ thongBaoRouter.use(requireAuth);
 
 thongBaoRouter.get('/', async (req, res) => {
   const query = listThongBaoQuerySchema.parse(req.query);
-  const result = await thongBaoService.listThongBaoCuaToi(req.auth!.maTaiKhoan, query);
+  const result = await thongBaoService.listThongBaoCuaToi(
+    req.auth!.maTaiKhoan,
+    req.auth!.vaiTro,
+    query,
+  );
   res.json(result);
 });
 
 thongBaoRouter.post('/doc-tat-ca', async (req, res) => {
-  const result = await thongBaoService.markAllThongBaoRead(req.auth!.maTaiKhoan);
+  const result = await thongBaoService.markAllThongBaoRead(
+    req.auth!.maTaiKhoan,
+    req.auth!.vaiTro,
+  );
   res.json(result);
 });
 
