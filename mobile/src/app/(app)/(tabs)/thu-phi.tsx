@@ -214,10 +214,17 @@ function LandlordBillingHub() {
   }
 
   function switchTab(nextTab: ThuPhiTab) {
+    if (nextTab === activeTab) return;
     setStatusMessage('');
     setError('');
     setLoading(true);
     router.setParams({ tab: nextTab });
+  }
+
+  function selectDoiChieuFilter(next: TrangThaiDoiChieu) {
+    if (next === doiChieuFilter) return;
+    setLoading(true);
+    setDoiChieuFilter(next);
   }
 
   function stepMonth(delta: number) {
@@ -674,26 +681,17 @@ function LandlordBillingHub() {
             <Chip
               label={`Cần đối chiếu (${bankTxData?.demTrangThai.CAN_DOI_CHIEU ?? 0})`}
               selected={doiChieuFilter === TrangThaiDoiChieu.CAN_DOI_CHIEU}
-              onPress={() => {
-                setLoading(true);
-                setDoiChieuFilter(TrangThaiDoiChieu.CAN_DOI_CHIEU);
-              }}
+              onPress={() => selectDoiChieuFilter(TrangThaiDoiChieu.CAN_DOI_CHIEU)}
             />
             <Chip
               label={`Đã khớp (${bankTxData?.demTrangThai.DA_KHOP ?? 0})`}
               selected={doiChieuFilter === TrangThaiDoiChieu.DA_KHOP}
-              onPress={() => {
-                setLoading(true);
-                setDoiChieuFilter(TrangThaiDoiChieu.DA_KHOP);
-              }}
+              onPress={() => selectDoiChieuFilter(TrangThaiDoiChieu.DA_KHOP)}
             />
             <Chip
               label={`Không ghi nhận (${bankTxData?.demTrangThai.KHONG_GHI_NHAN ?? 0})`}
               selected={doiChieuFilter === TrangThaiDoiChieu.KHONG_GHI_NHAN}
-              onPress={() => {
-                setLoading(true);
-                setDoiChieuFilter(TrangThaiDoiChieu.KHONG_GHI_NHAN);
-              }}
+              onPress={() => selectDoiChieuFilter(TrangThaiDoiChieu.KHONG_GHI_NHAN)}
             />
           </View>
 
