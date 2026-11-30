@@ -11,10 +11,10 @@ import {
 type HopDongParams = { maHopDong: string };
 
 export const thanhLyRouter = Router();
-thanhLyRouter.use(requireAuth);
 
 thanhLyRouter.post(
-  '/hop-dong/:maHopDong/yeu-cau-tra-phong',
+  '/:maHopDong/yeu-cau-tra-phong',
+  requireAuth,
   async (req: Request<HopDongParams>, res) => {
     const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
     const input = yeuCauTraPhongSchema.parse(req.body);
@@ -28,7 +28,8 @@ thanhLyRouter.post(
 );
 
 thanhLyRouter.post(
-  '/hop-dong/:maHopDong/ngay-cham-dut',
+  '/:maHopDong/ngay-cham-dut',
+  requireAuth,
   requireLandlordAccount,
   async (req: Request<HopDongParams>, res) => {
     const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
@@ -43,7 +44,8 @@ thanhLyRouter.post(
 );
 
 thanhLyRouter.post(
-  '/hop-dong/:maHopDong/huy-bao-tra',
+  '/:maHopDong/huy-bao-tra',
+  requireAuth,
   requireLandlordAccount,
   async (req: Request<HopDongParams>, res) => {
     const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
@@ -53,7 +55,8 @@ thanhLyRouter.post(
 );
 
 thanhLyRouter.get(
-  '/hop-dong/:maHopDong/thanh-ly/chuan-bi',
+  '/:maHopDong/thanh-ly/chuan-bi',
+  requireAuth,
   requireLandlordAccount,
   async (req: Request<HopDongParams>, res) => {
     const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
@@ -63,7 +66,8 @@ thanhLyRouter.get(
 );
 
 thanhLyRouter.post(
-  '/hop-dong/:maHopDong/thanh-ly',
+  '/:maHopDong/thanh-ly',
+  requireAuth,
   requireLandlordAccount,
   async (req: Request<HopDongParams>, res) => {
     const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
