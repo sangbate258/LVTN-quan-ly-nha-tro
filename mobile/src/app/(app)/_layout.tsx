@@ -33,6 +33,7 @@ export default function SignedInLayout() {
         <Stack.Screen name="hop-dong/[maHopDong]/index" options={{ title: 'Chi tiết hợp đồng' }} />
         <Stack.Screen name="hop-dong/[maHopDong]/sua" options={{ title: 'Cập nhật hợp đồng' }} />
         <Stack.Screen name="hop-dong/[maHopDong]/ban-giao-nhan" options={{ title: 'Bàn giao nhận phòng' }} />
+        <Stack.Screen name="hop-dong/[maHopDong]/thanh-ly" options={{ title: 'Trả phòng & Thanh lý' }} />
         <Stack.Screen name="thu-phi/chi-so/[maPhong]" options={{ title: 'Chốt chỉ số điện nước' }} />
         <Stack.Screen name="thu-phi/phieu/[maPhieu]" options={{ title: 'Chi tiết phiếu báo phí' }} />
       </Stack>

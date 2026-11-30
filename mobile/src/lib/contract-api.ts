@@ -4,8 +4,10 @@ import {
   TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhong,
+  TrangThaiPhieuBaoPhi,
 } from '@lvtn/shared';
 
+import type { PhieuDetailDto } from './billing-api';
 import type { DichVuDto, RequestFn, StatusMeta } from './property-api';
 
 export type KetQuaTaiKhoanKhachThue =
@@ -101,6 +103,13 @@ export interface HopDongDetailDto {
   ngayCapNhat: string;
   dichVu: ContractServiceItemDto[];
   chiSoBanDau: ChiSoBanDauDto | null;
+  chiSoTraPhong: ChiSoBanDauDto | null;
+  phieuThanhLy: {
+    maPhieu: number;
+    kyThang: string;
+    trangThai: TrangThaiPhieuBaoPhi;
+    ngayPhatHanh: string | null;
+  } | null;
   thanhVien: ThanhVienHopDongDto[];
   hinhAnhChungTu: HinhAnhHopDongDto[];
   hinhAnhBanGiaoNhan: HinhAnhHopDongDto[];
@@ -365,4 +374,126 @@ export function updateBanGiaoNhan(
     input,
     'PATCH',
   );
+}
+
+export function endOfCurrentMonthIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+}
+
+export interface ThanhLyChuanBiDto {
+  maHopDong: number;
+  tenPhong: string;
+  khuDay: string | null;
+  tenNhaTro: string;
+  ngayBatDau: string;
+  ngayKetThuc: string;
+  ngayDuKienTra: string | null;
+  ngayChamDut: string | null;
+  giaThue: number;
+  tienCoc: number;
+  trangThai: TrangThaiHopDong;
+  todayVN: string;
+  coPhieuThanhLy: {
+    maPhieu: number;
+    kyThang: string;
+    trangThai: TrangThaiPhieuBaoPhi;
+    ngayPhatHanh: string | null;
+  } | null;
+  coTheLapThanhLy: boolean;
+  lyDoChuaTheLap: string | null;
+  banGiaoNhan: {
+    ghiChuBanGiaoNhan: string | null;
+    hinhAnhBanGiaoNhan: HinhAnhHopDongDto[];
+    chiSoBanDau: ChiSoBanDauDto | null;
+  };
+  congTo: {
+    coDienCongTo: boolean;
+    coNuocCongTo: boolean;
+    tenDichVuDien: string | null;
+    tenDichVuNuoc: string | null;
+    donGiaDien: number | null;
+    donGiaNuoc: number | null;
+    chiSoDienCuHopDong: number | null;
+    chiSoNuocCuHopDong: number | null;
+    chiSoDienToiThieu: number | null;
+    chiSoNuocToiThieu: number | null;
+  };
+  kyThangThanhLy: string | null;
+  thangChamDutDaCoPhieuThuong: boolean;
+  tienPhongDuKien: {
+    noiDung: string;
+    donGia: number;
+    soTien: number;
+  } | null;
+  dichVuCoDinhDuKien: {
+    maDichVu: number;
+    noiDung: string;
+    soLuong: number;
+    donGia: number;
+    soTien: number;
+  }[];
+  suCoChuaTinh: {
+    maSuCo: number;
+    moTa: string;
+    chiPhi: number;
+    ngayHoanTat: string | null;
+  }[];
+  congNoCu: {
+    tongTien: number;
+    unpaidInvoices: {
+      maPhieu: number;
+      kyThang: string;
+      soConThieu: number;
+    }[];
+  };
+  soPhieuNhapSeBiXoa: number;
+  soBaoChuyenKhoanChoDuyet: number;
+}
+
+export function submitTenantCheckoutRequest(
+  request: RequestFn,
+  maHopDong: number,
+  ngayDuKienTra: string,
+) {
+  return request<HopDongDetailDto>(`/api/hop-dong/${maHopDong}/yeu-cau-tra-phong`, {
+    ngayDuKienTra,
+  });
+}
+
+export function setLandlordTerminationDate(
+  request: RequestFn,
+  maHopDong: number,
+  ngayChamDut: string,
+) {
+  return request<HopDongDetailDto>(`/api/hop-dong/${maHopDong}/ngay-cham-dut`, {
+    ngayChamDut,
+  });
+}
+
+export function cancelCheckoutNotice(request: RequestFn, maHopDong: number) {
+  return request<HopDongDetailDto>(`/api/hop-dong/${maHopDong}/huy-bao-tra`, {});
+}
+
+export function getThanhLyChuanBi(request: RequestFn, maHopDong: number) {
+  return request<ThanhLyChuanBiDto>(`/api/hop-dong/${maHopDong}/thanh-ly/chuan-bi`);
+}
+
+export function createThanhLyDraft(
+  request: RequestFn,
+  maHopDong: number,
+  body: {
+    ngayBanGiaoTra?: string | null;
+    ghiChuBanGiaoTra?: string | null;
+    hinhAnhBanGiaoTra?: string[];
+    chiSoDienCuoi?: number | null;
+    chiSoNuocCuoi?: number | null;
+    hinhAnhDienCuoi?: string | null;
+    hinhAnhNuocCuoi?: string | null;
+  },
+) {
+  return request<PhieuDetailDto>(`/api/hop-dong/${maHopDong}/thanh-ly`, body);
 }

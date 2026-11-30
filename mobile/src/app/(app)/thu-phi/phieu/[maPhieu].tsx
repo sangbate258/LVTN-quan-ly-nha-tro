@@ -1,6 +1,7 @@
 // SCR-34
 import {
   LoaiKhoan,
+  LoaiPhieu,
   TrangThaiPhieuBaoPhi,
   TrangThaiThanhToan,
 } from '@lvtn/shared';
@@ -150,11 +151,21 @@ export default function InvoiceDetailScreen() {
       if (confirmAction === 'publish') {
         const updated = await publishPhieu(request, invoice.maPhieu);
         setInvoice(updated);
-        setStatusMessage('Đã phát hành phiếu báo phí và thông báo tới Khách thuê.');
+        setStatusMessage(
+          updated.loaiPhieu === LoaiPhieu.THANH_LY
+            ? 'Đã phát hành phiếu thanh lý. Hợp đồng đã thanh lý và phòng đã chuyển về Trống.'
+            : 'Đã phát hành phiếu báo phí và thông báo tới Khách thuê.',
+        );
       } else if (confirmAction === 'delete') {
+        const wasLiquidation = invoice.loaiPhieu === LoaiPhieu.THANH_LY;
+        const contractId = invoice.maHopDong;
         await deleteDraftPhieu(request, invoice.maPhieu);
         setConfirmAction(null);
-        router.back();
+        if (wasLiquidation) {
+          router.replace(`/hop-dong/${contractId}`);
+        } else {
+          router.back();
+        }
         return;
       } else {
         const res = await sendDebtReminder(request, invoice.maPhieu);
@@ -190,6 +201,8 @@ export default function InvoiceDetailScreen() {
 
   if (!invoice) return null;
 
+  const isLandlord = invoice.vaiTroXem === 'CHU_TRO';
+  const isLiquidation = invoice.loaiPhieu === LoaiPhieu.THANH_LY;
   const isDraft = invoice.trangThai === TrangThaiPhieuBaoPhi.NHAP;
   const isIssued = invoice.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH;
   const pendingReports = invoice.thanhToan.filter(
@@ -197,14 +210,23 @@ export default function InvoiceDetailScreen() {
   );
 
   return (
-    <Screen title={`${invoice.tenPhong} · ${invoice.kyThang}`}>
+    <Screen
+      title={
+        isLiquidation
+          ? `Phiếu thanh lý · ${invoice.tenPhong}`
+          : `${invoice.tenPhong} · ${invoice.kyThang}`
+      }
+    >
       <FormStatus message={statusMessage} />
       <FormError message={error} />
 
       <Card>
         <View style={styles.headerRow}>
           <View style={styles.flexOne}>
-            <Text style={styles.title}>{invoice.tenNhaTro}</Text>
+            <Text style={styles.title}>
+              {invoice.tenNhaTro}
+              {isLiquidation ? ' · Thanh lý hợp đồng' : ''}
+            </Text>
             <Text style={styles.sub}>
               {formatKyThangVi(invoice.kyThang)} · Người đứng tên:{' '}
               {invoice.nguoiDungTen ?? 'Chưa có'}
@@ -229,6 +251,16 @@ export default function InvoiceDetailScreen() {
         {invoice.ghiChu ? <KeyValueRow label="Ghi chú" value={invoice.ghiChu} /> : null}
       </Card>
 
+      {isLiquidation && isIssued && invoice.tongTien <= 0 ? (
+        <InfoBanner
+          message={
+            invoice.tongTien < 0
+              ? `Phiếu thanh lý đã tất toán. Chủ trọ cần hoàn lại cho Khách thuê ${formatVnd(Math.abs(invoice.tongTien))} ngoài ứng dụng (không ghi vào Thu chi).`
+              : 'Phiếu thanh lý đã tất toán (tổng công nợ sau khấu trừ cọc bằng 0 đ).'
+          }
+        />
+      ) : null}
+
       {invoice.thieuChiSo ? (
         <InfoBanner
           tone="warning"
@@ -241,7 +273,7 @@ export default function InvoiceDetailScreen() {
           message="Phiếu đã quá hạn thanh toán nhưng không tự tính phạt. Bạn có thể bấm Nhắc thanh toán để gửi thông báo."
         />
       ) : null}
-      {invoice.soTienDu > 0 ? (
+      {invoice.soTienDu > 0 && !(isLiquidation && invoice.tongTien <= 0 && invoice.soDaTra === 0) ? (
         <InfoBanner
           message={`Khách đã thanh toán dư ${formatVnd(invoice.soTienDu)} (Dư – cần hoàn cho khách ngoài ứng dụng).`}
         />
@@ -303,11 +335,18 @@ export default function InvoiceDetailScreen() {
         <KeyValueRow label="Đã xác nhận thanh toán" value={formatVnd(invoice.soDaTra)} />
         <KeyValueRow label="Còn thiếu" value={formatVnd(invoice.soConThieu)} />
         {invoice.soTienDu > 0 ? (
-          <KeyValueRow label="Tiền dư cần hoàn" value={formatVnd(invoice.soTienDu)} />
+          <KeyValueRow
+            label={
+              isLiquidation && invoice.tongTien <= 0 && invoice.soDaTra === 0
+                ? 'Cần hoàn trả cho khách'
+                : 'Tiền dư cần hoàn'
+            }
+            value={formatVnd(invoice.soTienDu)}
+          />
         ) : null}
       </Card>
 
-      {pendingReports.length > 0 ? (
+      {isLandlord && pendingReports.length > 0 ? (
         <View style={styles.stack}>
           <SectionHeader title={`Báo chuyển khoản chờ duyệt (${pendingReports.length})`} />
           {pendingReports.map((tt) => (
@@ -325,7 +364,7 @@ export default function InvoiceDetailScreen() {
       ) : null}
 
       <View style={styles.stack}>
-        {isDraft ? (
+        {isLandlord && isDraft ? (
           <>
             <Button title="Điều chỉnh khoản / miễn phí" onPress={() => setAdjustOpen(true)} />
             <Button
@@ -341,7 +380,7 @@ export default function InvoiceDetailScreen() {
           </>
         ) : null}
 
-        {isIssued ? (
+        {isLandlord && isIssued ? (
           <>
             {invoice.soConThieu > 0 ? (
               <Button title="Thu tiền mặt" onPress={() => setCashOpen(true)} />
@@ -361,12 +400,23 @@ export default function InvoiceDetailScreen() {
                 onPress={() => setConfirmAction('remind')}
               />
             ) : null}
-            <Button
-              title={`Lịch sử thanh toán (${invoice.thanhToan.length})`}
-              secondary
-              onPress={() => setHistoryOpen(true)}
-            />
           </>
+        ) : null}
+
+        {isIssued || invoice.trangThai === TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY ? (
+          <Button
+            title={`Lịch sử thanh toán (${invoice.thanhToan.length})`}
+            secondary
+            onPress={() => setHistoryOpen(true)}
+          />
+        ) : null}
+
+        {isLiquidation ? (
+          <Button
+            title="Xem chi tiết hợp đồng"
+            secondary
+            onPress={() => router.push(`/hop-dong/${invoice.maHopDong}`)}
+          />
         ) : null}
 
         {invoice.nhatKyThayDoi.length > 0 ? (
@@ -445,9 +495,13 @@ export default function InvoiceDetailScreen() {
         visible={confirmAction !== null}
         message={
           confirmAction === 'publish'
-            ? `Phát hành phiếu báo phí phòng ${invoice.tenPhong} tổng ${formatVnd(invoice.tongTien)}? Hệ thống sẽ thông báo tới Khách thuê.`
+            ? isLiquidation
+              ? `Phát hành phiếu thanh lý phòng ${invoice.tenPhong}? Hợp đồng sẽ chuyển sang Đã thanh lý, phòng chuyển về Trống và các phiếu cũ chưa thanh toán đủ sẽ gộp sang thanh lý.`
+              : `Phát hành phiếu báo phí phòng ${invoice.tenPhong} tổng ${formatVnd(invoice.tongTien)}? Hệ thống sẽ thông báo tới Khách thuê.`
             : confirmAction === 'delete'
-              ? `Xóa phiếu nháp kỳ ${invoice.kyThang} của phòng ${invoice.tenPhong}? Hệ thống sẽ bỏ qua kỳ này khi lập tự động, nhưng bạn vẫn có thể lập lại thủ công.`
+              ? isLiquidation
+                ? `Xóa phiếu thanh lý nháp của phòng ${invoice.tenPhong}? Phiếu nháp, chỉ số cuối kỳ và thông tin bàn giao trả phòng sẽ bị xóa hẳn (vẫn giữ ngày chấm dứt hợp đồng).`
+                : `Xóa phiếu nháp kỳ ${invoice.kyThang} của phòng ${invoice.tenPhong}? Hệ thống sẽ bỏ qua kỳ này khi lập tự động, nhưng bạn vẫn có thể lập lại thủ công.`
               : `Gửi thông báo nhắc thanh toán ${formatVnd(invoice.soConThieu)} cho phòng ${invoice.tenPhong}?`
         }
         confirmTitle={

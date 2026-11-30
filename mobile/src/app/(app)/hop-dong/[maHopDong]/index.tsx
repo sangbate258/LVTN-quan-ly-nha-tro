@@ -1,14 +1,17 @@
 // SCR-27
-import { TrangThaiHopDong } from '@lvtn/shared';
+import { TrangThaiHopDong, TrangThaiPhieuBaoPhi } from '@lvtn/shared';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, FormError, Screen, theme } from '@/components/auth-ui';
+import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
 import { AuditLogModal } from '@/components/audit-log-modal';
+import { CheckoutDateModal } from '@/components/checkout-date-modal';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
 import {
   Card,
+  DangerButton,
   ErrorRetryBox,
   InfoBanner,
   KeyValueRow,
@@ -20,6 +23,7 @@ import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   HOP_DONG_STATUS_META,
+  cancelCheckoutNotice,
   diffDaysIso,
   formatDateVi,
   getHopDongDetail,
@@ -38,6 +42,13 @@ export default function HopDongDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [auditVisible, setAuditVisible] = useState(false);
+  const [checkoutModalMode, setCheckoutModalMode] = useState<'TENANT_REQUEST' | 'LANDLORD_SET' | null>(
+    null,
+  );
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [cancellingCheckout, setCancellingCheckout] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const invalidId = !Number.isInteger(maHopDong) || maHopDong <= 0;
 
@@ -116,8 +127,28 @@ export default function HopDongDetailScreen() {
   const isLandlord = contract.vaiTroXem === 'CHU_TRO';
   const isActive = contract.trangThai === TrangThaiHopDong.DANG_HIEU_LUC;
 
+  async function handleCancelCheckout() {
+    if (!contract) return;
+    setCancellingCheckout(true);
+    setActionError('');
+    setStatusMessage('');
+    try {
+      const updated = await cancelCheckoutNotice(request, contract.maHopDong);
+      setContract(updated);
+      setCancelConfirmOpen(false);
+      setStatusMessage('Đã hủy lịch báo trả phòng và thông báo tới Khách thuê.');
+    } catch (err) {
+      setCancelConfirmOpen(false);
+      setActionError(errorMessage(err));
+    } finally {
+      setCancellingCheckout(false);
+    }
+  }
+
   return (
     <Screen title={`Hợp đồng · ${contract.phong.tenPhong}`}>
+      <FormStatus message={statusMessage} />
+      <FormError message={actionError} />
       <Card>
         <View style={styles.headerRow}>
           <Text style={styles.titleText}>
@@ -289,13 +320,143 @@ export default function HopDongDetailScreen() {
         />
       </Card>
 
+      {contract.ngayDuKienTra || contract.ngayChamDut || contract.phieuThanhLy ? (
+        <>
+          <SectionHeader title="Tình trạng trả phòng & thanh lý" />
+          <Card>
+            {contract.ngayDuKienTra ? (
+              <KeyValueRow
+                label="Ngày khách dự kiến trả phòng"
+                value={formatDateVi(contract.ngayDuKienTra)}
+              />
+            ) : null}
+            {contract.ngayChamDut ? (
+              <KeyValueRow
+                label="Ngày chấm dứt hợp đồng"
+                value={formatDateVi(contract.ngayChamDut)}
+              />
+            ) : null}
+            {contract.phieuThanhLy ? (
+              <KeyValueRow
+                label="Phiếu thanh lý"
+                value={`Kỳ ${contract.phieuThanhLy.kyThang} · ${
+                  contract.phieuThanhLy.trangThai === TrangThaiPhieuBaoPhi.NHAP
+                    ? 'Nháp'
+                    : 'Đã phát hành'
+                }`}
+              />
+            ) : null}
+          </Card>
+        </>
+      ) : null}
+
+      {contract.ngayBanGiaoTra ||
+      contract.ghiChuBanGiaoTra ||
+      contract.hinhAnhBanGiaoTra.length > 0 ||
+      contract.chiSoTraPhong ? (
+        <>
+          <SectionHeader
+            title="Bàn giao trả phòng & chỉ số cuối"
+            subtitle={
+              contract.ngayBanGiaoTra
+                ? `Ngày bàn giao trả: ${formatDateVi(contract.ngayBanGiaoTra)}`
+                : undefined
+            }
+          />
+          <Card>
+            {contract.chiSoTraPhong?.chiSoDien !== null &&
+            contract.chiSoTraPhong?.chiSoDien !== undefined ? (
+              <KeyValueRow
+                label="Chỉ số điện cuối kỳ"
+                value={`${contract.chiSoTraPhong.chiSoDien} kWh`}
+              />
+            ) : null}
+            {contract.chiSoTraPhong?.chiSoNuoc !== null &&
+            contract.chiSoTraPhong?.chiSoNuoc !== undefined ? (
+              <KeyValueRow
+                label="Chỉ số nước cuối kỳ"
+                value={`${contract.chiSoTraPhong.chiSoNuoc} m³`}
+              />
+            ) : null}
+            {contract.chiSoTraPhong?.hinhAnhDien ? (
+              <ImageAttachmentList
+                label="Ảnh công tơ điện cuối kỳ"
+                paths={[contract.chiSoTraPhong.hinhAnhDien]}
+                editable={false}
+              />
+            ) : null}
+            {contract.chiSoTraPhong?.hinhAnhNuoc ? (
+              <ImageAttachmentList
+                label="Ảnh công tơ nước cuối kỳ"
+                paths={[contract.chiSoTraPhong.hinhAnhNuoc]}
+                editable={false}
+              />
+            ) : null}
+            <KeyValueRow
+              label="Ghi chú bàn giao trả phòng"
+              value={contract.ghiChuBanGiaoTra ?? 'Không có'}
+            />
+            <ImageAttachmentList
+              label="Ảnh bàn giao trả phòng"
+              paths={contract.hinhAnhBanGiaoTra.map((img) => img.duongDan)}
+              editable={false}
+              emptyText="Chưa đính kèm ảnh bàn giao trả phòng."
+            />
+          </Card>
+        </>
+      ) : null}
+
       {isLandlord ? (
         <>
           <SectionHeader title="Thao tác hợp đồng" />
           {isActive ? (
             <View style={styles.stack}>
+              {contract.phieuThanhLy ? (
+                <Button
+                  title={
+                    contract.phieuThanhLy.trangThai === TrangThaiPhieuBaoPhi.NHAP
+                      ? 'Mở phiếu thanh lý (Nháp)'
+                      : 'Xem phiếu thanh lý'
+                  }
+                  onPress={() => router.push(`/thu-phi/phieu/${contract.phieuThanhLy!.maPhieu}`)}
+                />
+              ) : (
+                <>
+                  {contract.ngayChamDut && contract.ngayChamDut <= today ? (
+                    <Button
+                      title="Kiểm tra & Lập phiếu thanh lý"
+                      onPress={() => router.push(`/hop-dong/${contract.maHopDong}/thanh-ly`)}
+                    />
+                  ) : null}
+                  {contract.ngayChamDut && contract.ngayChamDut > today ? (
+                    <InfoBanner
+                      message={`Đã ghi nhận ngày chấm dứt ${formatDateVi(contract.ngayChamDut)}. Từ ngày này trở đi, bạn mới có thể lập phiếu thanh lý.`}
+                    />
+                  ) : null}
+                  <Button
+                    title={
+                      contract.ngayChamDut ? 'Đổi ngày chấm dứt' : 'Ghi nhận ngày trả phòng'
+                    }
+                    secondary
+                    onPress={() => {
+                      setActionError('');
+                      setStatusMessage('');
+                      setCheckoutModalMode('LANDLORD_SET');
+                    }}
+                  />
+                  {contract.ngayDuKienTra || contract.ngayChamDut ? (
+                    <DangerButton
+                      title="Hủy báo trả phòng"
+                      disabled={cancellingCheckout}
+                      onPress={() => setCancelConfirmOpen(true)}
+                    />
+                  ) : null}
+                </>
+              )}
+
               <Button
                 title="Cập nhật / Gia hạn hợp đồng"
+                secondary
                 onPress={() => router.push(`/hop-dong/${contract.maHopDong}/sua`)}
               />
               <Button
@@ -306,22 +467,82 @@ export default function HopDongDetailScreen() {
                 }
               />
             </View>
+          ) : contract.phieuThanhLy ? (
+            <Button
+              title="Xem phiếu thanh lý"
+              onPress={() => router.push(`/thu-phi/phieu/${contract.phieuThanhLy!.maPhieu}`)}
+            />
           ) : null}
           <Button
             title={`Xem nhật ký thay đổi (${contract.nhatKyThayDoi.length})`}
             secondary
             onPress={() => setAuditVisible(true)}
           />
-          {isActive ? (
-            <InfoBanner message="Nghiệp vụ trả phòng và lập phiếu thanh lý hợp đồng sẽ có ở Nhóm E." />
+        </>
+      ) : (
+        <>
+          {isActive || contract.phieuThanhLy ? (
+            <>
+              <SectionHeader title="Trả phòng & thanh lý" />
+              <View style={styles.stack}>
+                {isActive && !contract.phieuThanhLy ? (
+                  <Button
+                    title={
+                      contract.ngayDuKienTra ? 'Đổi ngày dự kiến trả phòng' : 'Báo trả phòng'
+                    }
+                    onPress={() => {
+                      setActionError('');
+                      setStatusMessage('');
+                      setCheckoutModalMode('TENANT_REQUEST');
+                    }}
+                  />
+                ) : null}
+                {contract.phieuThanhLy ? (
+                  <Button
+                    title="Xem phiếu thanh lý"
+                    onPress={() =>
+                      router.push(`/thu-phi/phieu/${contract.phieuThanhLy!.maPhieu}`)
+                    }
+                  />
+                ) : null}
+              </View>
+            </>
           ) : null}
         </>
-      ) : null}
+      )}
 
       <AuditLogModal
         visible={auditVisible}
         logs={contract.nhatKyThayDoi}
         onClose={() => setAuditVisible(false)}
+      />
+
+      <CheckoutDateModal
+        visible={checkoutModalMode !== null}
+        mode={checkoutModalMode ?? 'LANDLORD_SET'}
+        maHopDong={contract.maHopDong}
+        tenPhong={contract.phong.tenPhong}
+        ngayBatDau={contract.ngayBatDau}
+        ngayDuKienTra={contract.ngayDuKienTra}
+        ngayChamDut={contract.ngayChamDut}
+        onClose={() => setCheckoutModalMode(null)}
+        onSaved={(updated) => {
+          setCheckoutModalMode(null);
+          setContract(updated);
+          setStatusMessage(
+            checkoutModalMode === 'TENANT_REQUEST'
+              ? 'Đã gửi yêu cầu dự kiến trả phòng tới Chủ trọ.'
+              : 'Đã lưu ngày chấm dứt hợp đồng và thông báo tới Khách thuê.',
+          );
+        }}
+      />
+
+      <ConfirmDialog
+        visible={cancelConfirmOpen}
+        message="Hủy lịch báo trả phòng của hợp đồng này? Ngày dự kiến trả và ngày chấm dứt sẽ được xóa, hợp đồng tiếp tục hiệu lực bình thường."
+        confirmTitle={cancellingCheckout ? 'Đang xử lý…' : 'Hủy báo trả'}
+        onCancel={() => setCancelConfirmOpen(false)}
+        onConfirm={handleCancelCheckout}
       />
     </Screen>
   );

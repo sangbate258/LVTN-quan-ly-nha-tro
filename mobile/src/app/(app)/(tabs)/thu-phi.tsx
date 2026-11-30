@@ -1,5 +1,6 @@
 // SCR-30, SCR-31, SCR-33, SCR-38, SCR-40
 import {
+  LoaiPhieu,
   TrangThaiDoiChieu,
   TrangThaiPhieuBaoPhi,
   VaiTro,
@@ -70,7 +71,7 @@ import { formatDateTimeVi, formatDateVi } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 
 type ThuPhiTab = 'chi-so' | 'phieu-phi' | 'cong-no' | 'doi-soat';
-type PhieuFilter = 'ALL' | 'NHAP' | 'DA_PHAT_HANH' | 'THIEU_CHI_SO';
+type PhieuFilter = 'ALL' | 'NHAP' | 'DA_PHAT_HANH' | 'THIEU_CHI_SO' | 'THANH_LY';
 
 function normalizeTab(raw?: string): ThuPhiTab {
   if (raw === 'phieu-phi' || raw === 'cong-no' || raw === 'doi-soat') {
@@ -290,6 +291,7 @@ function LandlordBillingHub() {
     if (phieuFilter === 'NHAP') return item.trangThai === TrangThaiPhieuBaoPhi.NHAP;
     if (phieuFilter === 'DA_PHAT_HANH') return item.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH;
     if (phieuFilter === 'THIEU_CHI_SO') return item.thieuChiSo;
+    if (phieuFilter === 'THANH_LY') return item.loaiPhieu === LoaiPhieu.THANH_LY;
     return true;
   });
 
@@ -299,6 +301,7 @@ function LandlordBillingHub() {
   const issuedCount = phieuItems.filter(
     (p) => p.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
   ).length;
+  const liquidationCount = phieuItems.filter((p) => p.loaiPhieu === LoaiPhieu.THANH_LY).length;
 
   return (
     <Screen title="Thu phí & đối soát">
@@ -490,6 +493,11 @@ function LandlordBillingHub() {
               selected={phieuFilter === 'THIEU_CHI_SO'}
               onPress={() => setPhieuFilter('THIEU_CHI_SO')}
             />
+            <Chip
+              label={`Thanh lý (${liquidationCount})`}
+              selected={phieuFilter === 'THANH_LY'}
+              onPress={() => setPhieuFilter('THANH_LY')}
+            />
           </View>
 
           {filteredPhieu.length === 0 ? (
@@ -507,6 +515,7 @@ function LandlordBillingHub() {
                   <View style={styles.flexOne}>
                     <Text style={styles.cardTitle}>
                       {item.tenPhong} · {item.maThamChieu}
+                      {item.loaiPhieu === LoaiPhieu.THANH_LY ? ' · Thanh lý' : ''}
                     </Text>
                     <Text style={styles.cardSub}>
                       {item.nguoiDungTen ?? 'Chưa có tên người đứng'}
@@ -525,7 +534,9 @@ function LandlordBillingHub() {
                   ) : null}
                   {item.soTienDu > 0 ? (
                     <Text style={styles.overpayText}>
-                      Dư – cần hoàn: {formatVnd(item.soTienDu)}
+                      {item.loaiPhieu === LoaiPhieu.THANH_LY && item.tongTien < 0
+                        ? `Hoàn khách: ${formatVnd(Math.abs(item.tongTien))}`
+                        : `Dư – cần hoàn: ${formatVnd(item.soTienDu)}`}
                     </Text>
                   ) : null}
                 </View>

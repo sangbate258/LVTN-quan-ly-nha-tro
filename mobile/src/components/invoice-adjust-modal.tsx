@@ -1,5 +1,5 @@
 // SCR-35
-import { BILLING_CONFIG, LoaiKhoan, TrangThaiPhieuBaoPhi } from '@lvtn/shared';
+import { BILLING_CONFIG, LoaiKhoan, LoaiPhieu, TrangThaiPhieuBaoPhi } from '@lvtn/shared';
 import { useState } from 'react';
 import {
   Modal,
@@ -60,6 +60,7 @@ function InvoiceAdjustContent({
 }) {
   const { request } = useAuth();
   const isDraft = invoice.trangThai === TrangThaiPhieuBaoPhi.NHAP;
+  const isLiquidation = invoice.loaiPhieu === LoaiPhieu.THANH_LY;
 
   const [ghiChu, setGhiChu] = useState(invoice.ghiChu ?? '');
   const [overallReason, setOverallReason] = useState('');
@@ -83,6 +84,12 @@ function InvoiceAdjustContent({
 
   function isLineEditable(line: LineDraftState): boolean {
     if (isDraft) {
+      if (line.loaiKhoan === LoaiKhoan.KHAU_TRU_COC || line.loaiKhoan === LoaiKhoan.CONG_NO_CU) {
+        return false;
+      }
+      if (isLiquidation && line.loaiKhoan === LoaiKhoan.TIEN_PHONG) {
+        return true;
+      }
       return line.loaiKhoan === LoaiKhoan.DICH_VU || line.loaiKhoan === LoaiKhoan.DIEU_CHINH;
     }
     return (
@@ -180,7 +187,10 @@ function InvoiceAdjustContent({
 
       for (const l of lines) {
         if (l.deleted) continue;
-        if (l.loaiKhoan === LoaiKhoan.DICH_VU) {
+        if (
+          l.loaiKhoan === LoaiKhoan.DICH_VU ||
+          (isLiquidation && l.loaiKhoan === LoaiKhoan.TIEN_PHONG)
+        ) {
           const val = parseNonNegativeInt(l.amountText);
           if (val === null) {
             setError(`Số tiền của "${l.noiDung}" phải là số nguyên không âm.`);
@@ -356,7 +366,11 @@ function InvoiceAdjustContent({
                     </>
                   ) : (
                     <Text style={styles.lockedText}>
-                      Giữ nguyên: {formatVnd(line.soTienMacDinh)}
+                      {line.loaiKhoan === LoaiKhoan.KHAU_TRU_COC
+                        ? `Giữ nguyên theo tiền cọc (${formatVnd(line.soTienMacDinh)}) — muốn giữ lại một phần cọc, hãy thêm dòng Điều chỉnh dương bên dưới.`
+                        : line.loaiKhoan === LoaiKhoan.CONG_NO_CU
+                          ? `Tự động tổng hợp từ các phiếu cũ chưa thanh toán đủ (${formatVnd(line.soTienMacDinh)}).`
+                          : `Giữ nguyên: ${formatVnd(line.soTienMacDinh)}`}
                     </Text>
                   )}
                 </Card>
@@ -366,15 +380,47 @@ function InvoiceAdjustContent({
             <View style={styles.addRow}>
               <Text style={styles.sectionLabel}>Thêm dòng điều chỉnh (+ / -)</Text>
               <View style={styles.presetWrap}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() =>
-                    addAdjustmentRow(BILLING_CONFIG.EXISTING_DEBT_LABEL, 'Chốt công nợ cũ từ sổ tay')
-                  }
-                  style={styles.presetChip}
-                >
-                  <Text style={styles.presetChipText}>+ Công nợ tồn trước khi dùng app</Text>
-                </Pressable>
+                {isLiquidation ? (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        addAdjustmentRow('Khấu trừ hư hỏng tài sản', 'Khấu trừ theo biên bản bàn giao trả phòng')
+                      }
+                      style={styles.presetChip}
+                    >
+                      <Text style={styles.presetChipText}>+ Khấu trừ hư hỏng</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        addAdjustmentRow('Giữ lại một phần tiền cọc', 'Giữ lại một phần cọc theo thỏa thuận')
+                      }
+                      style={styles.presetChip}
+                    >
+                      <Text style={styles.presetChipText}>+ Giữ lại một phần cọc</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        addAdjustmentRow('Hoàn tiền ngày chưa ở', 'Hoàn tiền theo thỏa thuận trả phòng')
+                      }
+                      style={styles.presetChip}
+                    >
+                      <Text style={styles.presetChipText}>+ Hoàn tiền ngày không ở</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      addAdjustmentRow(BILLING_CONFIG.EXISTING_DEBT_LABEL, 'Chốt công nợ cũ từ sổ tay')
+                    }
+                    style={styles.presetChip}
+                  >
+                    <Text style={styles.presetChipText}>+ Công nợ tồn trước khi dùng app</Text>
+                  </Pressable>
+                )}
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => addAdjustmentRow()}
