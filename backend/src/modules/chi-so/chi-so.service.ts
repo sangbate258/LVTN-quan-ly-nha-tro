@@ -6,19 +6,28 @@ import {
   TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhieuBaoPhi,
+  formatTenPhongDisplay,
 } from '@lvtn/shared';
 import type { ChiSoDienNuoc } from '../../../generated/prisma/client.js';
 import {
   dateToIsoDateOnly,
+  formatKyThangVi,
   isoDateOnlyToDate,
   todayVietnamDateOnly,
 } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
+import { normalizeMeterImages, toDbMeterImages } from '../../lib/upload.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 
 function compareNatural(a: string, b: string): number {
   return a.localeCompare(b, 'vi', { numeric: true, sensitivity: 'base' });
+}
+
+function getContractMinMeterMonth(hd: { ngayBatDau: Date; ngayTao: Date }): string {
+  const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
+  const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
+  return startMonth < entryMonth ? entryMonth : startMonth;
 }
 
 async function resolveRoomMeterCapabilities(
@@ -63,11 +72,12 @@ async function resolveRoomMeterCapabilities(
   return { activeContract: hd, canDien, canNuoc };
 }
 
-/** Tìm chỉ số chốt liền trước kỳ `kyThang` (ưu tiên kỳ định kỳ < kyThang hoặc BAN_DAU/TRA_PHONG <= kyThang). */
+/** Tìm chỉ số chốt liền trước kỳ `kyThang` (BAN_DAU <= kyThang; DINH_KY/TRA_PHONG < kyThang). */
 export async function resolvePreviousAndNextReadingsInTx(
   tx: DbClient,
   maPhong: number,
   kyThang: string,
+  excludeMaChiSo?: number,
 ): Promise<{
   chiSoDienTruoc: number | null;
   chiSoNuocTruoc: number | null;
@@ -75,7 +85,10 @@ export async function resolvePreviousAndNextReadingsInTx(
   chiSoNuocSau: number | null;
 }> {
   const allRows = await tx.chiSoDienNuoc.findMany({
-    where: { maPhong },
+    where: {
+      maPhong,
+      ...(excludeMaChiSo !== undefined ? { maChiSo: { not: excludeMaChiSo } } : {}),
+    },
     orderBy: [{ ngayGhi: 'desc' }, { maChiSo: 'desc' }],
   });
 
@@ -86,12 +99,17 @@ export async function resolvePreviousAndNextReadingsInTx(
         row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && row.kyThang
           ? row.kyThang
           : dateToIsoDateOnly(row.ngayGhi).slice(0, 7),
-      typeRank: row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY ? 2 : 1,
+      typeRank:
+        row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY
+          ? 2
+          : row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU
+            ? 1
+            : 0,
     }))
     .filter(({ row, effectiveMonth }) =>
-      row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY
-        ? effectiveMonth < kyThang
-        : effectiveMonth <= kyThang,
+      row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU
+        ? effectiveMonth <= kyThang
+        : effectiveMonth < kyThang,
     )
     .sort((a, b) => {
       if (a.effectiveMonth !== b.effectiveMonth) {
@@ -117,18 +135,27 @@ export async function resolvePreviousAndNextReadingsInTx(
     if (chiSoDienTruoc !== null && chiSoNuocTruoc !== null) break;
   }
 
-  const afterPeriodic = allRows
-    .filter(
-      (row) =>
-        row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY &&
-        row.kyThang !== null &&
-        row.kyThang > kyThang,
-    )
-    .sort((a, b) => a.kyThang!.localeCompare(b.kyThang!));
+  const afterCandidates = allRows
+    .map((row) => ({
+      row,
+      effectiveMonth:
+        row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && row.kyThang
+          ? row.kyThang
+          : dateToIsoDateOnly(row.ngayGhi).slice(0, 7),
+    }))
+    .filter(({ effectiveMonth }) => effectiveMonth > kyThang)
+    .sort((a, b) => {
+      if (a.effectiveMonth !== b.effectiveMonth) {
+        return a.effectiveMonth.localeCompare(b.effectiveMonth);
+      }
+      const dateDiff = a.row.ngayGhi.getTime() - b.row.ngayGhi.getTime();
+      if (dateDiff !== 0) return dateDiff;
+      return a.row.maChiSo - b.row.maChiSo;
+    });
 
   let chiSoDienSau: number | null = null;
   let chiSoNuocSau: number | null = null;
-  for (const row of afterPeriodic) {
+  for (const { row } of afterCandidates) {
     if (chiSoDienSau === null && row.chiSoDien !== null) {
       chiSoDienSau = row.chiSoDien;
     }
@@ -168,8 +195,8 @@ function serializeChiSoRow(row: ChiSoDienNuoc, coTheSua: boolean) {
     ngayGhi: dateToIsoDateOnly(row.ngayGhi),
     chiSoDien: row.chiSoDien,
     chiSoNuoc: row.chiSoNuoc,
-    hinhAnhDien: row.hinhAnhDien,
-    hinhAnhNuoc: row.hinhAnhNuoc,
+    hinhAnhDien: normalizeMeterImages(row.hinhAnhDien),
+    hinhAnhNuoc: normalizeMeterImages(row.hinhAnhNuoc),
     coTheSua,
   };
 }
@@ -180,7 +207,8 @@ export async function listChiSoByNhaTro(
   kyThangInput?: string,
 ) {
   await assertNhaTroOwnership(maNhaTro, maTaiKhoan);
-  const kyThang = kyThangInput ?? todayVietnamDateOnly().slice(0, 7);
+  const currentMonthVN = todayVietnamDateOnly().slice(0, 7);
+  const kyThang = kyThangInput ?? currentMonthVN;
 
   const rooms = await prisma.phong.findMany({
     where: { maNhaTro },
@@ -242,6 +270,12 @@ export async function listChiSoByNhaTro(
       continue;
     }
 
+    if (!record) {
+      if (!hd || kyThang > currentMonthVN || kyThang < getContractMinMeterMonth(hd)) {
+        continue;
+      }
+    }
+
     const prevNext = await resolvePreviousAndNextReadingsInTx(prisma, room.maPhong, kyThang);
     const coTheSua = record ? !(await isChiSoLockedByIssuedInvoice(prisma, record.maChiSo)) : true;
 
@@ -274,11 +308,15 @@ export async function createChiSo(
     ngayGhi?: string;
     chiSoDien?: number | null;
     chiSoNuoc?: number | null;
-    hinhAnhDien?: string | null;
-    hinhAnhNuoc?: string | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
   },
 ) {
   const ngayGhiStr = input.ngayGhi ?? todayVietnamDateOnly();
+  const todayVN = todayVietnamDateOnly();
+  if (ngayGhiStr > todayVN) {
+    throw new AppError(400, 'NGAY_GHI_O_TUONG_LAI', 'Ngày ghi chỉ số không được sau ngày hiện tại.');
+  }
 
   return prisma.$transaction(async (tx) => {
     const lockedRooms = await tx.$queryRaw<
@@ -305,7 +343,7 @@ export async function createChiSo(
       throw new AppError(
         409,
         'CHI_SO_KY_DA_CHOT',
-        `Phòng ${room.tenPhong} đã chốt chỉ số cho kỳ ${input.kyThang}. Vui lòng dùng chức năng sửa chỉ số.`,
+        `${formatTenPhongDisplay(room.tenPhong, true)} đã chốt chỉ số cho ${formatKyThangVi(input.kyThang)}. Vui lòng dùng chức năng sửa chỉ số.`,
       );
     }
 
@@ -325,6 +363,23 @@ export async function createChiSo(
       );
     }
 
+    const currentMonthVN = todayVN.slice(0, 7);
+    if (input.kyThang > currentMonthVN) {
+      throw new AppError(
+        400,
+        'KY_CHI_SO_TUONG_LAI',
+        `Không thể chốt chỉ số cho kỳ tương lai (${formatKyThangVi(input.kyThang)}). Kỳ mới nhất được chốt là ${formatKyThangVi(currentMonthVN)}.`,
+      );
+    }
+    const minMonth = getContractMinMeterMonth(activeContract);
+    if (input.kyThang < minMonth) {
+      throw new AppError(
+        400,
+        'KY_CHI_SO_TRUOC_HOP_DONG',
+        `Không thể chốt chỉ số cho ${formatKyThangVi(input.kyThang)} vì hợp đồng áp dụng chốt chỉ số từ ${formatKyThangVi(minMonth)}.`,
+      );
+    }
+
     if (canDien && input.chiSoDien == null) {
       throw new AppError(400, 'THIEU_CHI_SO_DIEN', 'Vui lòng nhập chỉ số điện mới.');
     }
@@ -335,8 +390,8 @@ export async function createChiSo(
     const { chiSoDienTruoc, chiSoNuocTruoc, chiSoDienSau, chiSoNuocSau } =
       await resolvePreviousAndNextReadingsInTx(tx, maPhong, input.kyThang);
 
-    const nextDien = canDien ? input.chiSoDien! : (input.chiSoDien ?? null);
-    const nextNuoc = canNuoc ? input.chiSoNuoc! : (input.chiSoNuoc ?? null);
+    const nextDien = canDien ? input.chiSoDien! : null;
+    const nextNuoc = canNuoc ? input.chiSoNuoc! : null;
 
     if (nextDien !== null && chiSoDienTruoc !== null && nextDien < chiSoDienTruoc) {
       throw new AppError(
@@ -376,8 +431,8 @@ export async function createChiSo(
         ngayGhi: isoDateOnlyToDate(ngayGhiStr),
         chiSoDien: nextDien,
         chiSoNuoc: nextNuoc,
-        hinhAnhDien: canDien ? (input.hinhAnhDien ?? null) : null,
-        hinhAnhNuoc: canNuoc ? (input.hinhAnhNuoc ?? null) : null,
+        hinhAnhDien: toDbMeterImages(canDien ? input.hinhAnhDien : []),
+        hinhAnhNuoc: toDbMeterImages(canNuoc ? input.hinhAnhNuoc : []),
       },
     });
 
@@ -405,7 +460,12 @@ export async function getChiSoDetail(maChiSo: number, maTaiKhoan: number) {
 
   const locked = await isChiSoLockedByIssuedInvoice(prisma, maChiSo);
   const kyThangRef = row.kyThang ?? dateToIsoDateOnly(row.ngayGhi).slice(0, 7);
-  const prevNext = await resolvePreviousAndNextReadingsInTx(prisma, row.maPhong, kyThangRef);
+  const prevNext = await resolvePreviousAndNextReadingsInTx(
+    prisma,
+    row.maPhong,
+    kyThangRef,
+    row.maChiSo,
+  );
   const logs = await prisma.nhatKyThayDoi.findMany({
     where: { loaiDoiTuong: LoaiDoiTuongNhatKy.CHI_SO, maDoiTuong: maChiSo },
     include: { taiKhoan: { select: { hoTen: true } } },
@@ -436,8 +496,8 @@ export async function updateChiSo(
   input: {
     chiSoDien?: number | null;
     chiSoNuoc?: number | null;
-    hinhAnhDien?: string | null;
-    hinhAnhNuoc?: string | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
     lyDo?: string | null;
   },
 ) {
@@ -476,15 +536,36 @@ export async function updateChiSo(
       );
     }
 
+    const { canDien, canNuoc } = await resolveRoomMeterCapabilities(tx, current.maPhong);
+    if ((canDien || current.chiSoDien !== null) && input.chiSoDien === null) {
+      throw new AppError(
+        400,
+        'THIEU_CHI_SO_DIEN',
+        'Không thể xóa trống chỉ số điện của phòng đang tính theo công tơ.',
+      );
+    }
+    if ((canNuoc || current.chiSoNuoc !== null) && input.chiSoNuoc === null) {
+      throw new AppError(
+        400,
+        'THIEU_CHI_SO_NUOC',
+        'Không thể xóa trống chỉ số nước của phòng đang tính theo công tơ.',
+      );
+    }
+
     const { chiSoDienTruoc, chiSoNuocTruoc, chiSoDienSau, chiSoNuocSau } =
-      await resolvePreviousAndNextReadingsInTx(tx, current.maPhong, current.kyThang);
+      await resolvePreviousAndNextReadingsInTx(
+        tx,
+        current.maPhong,
+        current.kyThang,
+        current.maChiSo,
+      );
 
     const nextDien = input.chiSoDien !== undefined ? input.chiSoDien : current.chiSoDien;
     const nextNuoc = input.chiSoNuoc !== undefined ? input.chiSoNuoc : current.chiSoNuoc;
-    const nextImgDien =
-      input.hinhAnhDien !== undefined ? input.hinhAnhDien : current.hinhAnhDien;
-    const nextImgNuoc =
-      input.hinhAnhNuoc !== undefined ? input.hinhAnhNuoc : current.hinhAnhNuoc;
+    const currImgDien = normalizeMeterImages(current.hinhAnhDien);
+    const currImgNuoc = normalizeMeterImages(current.hinhAnhNuoc);
+    const nextImgDien = input.hinhAnhDien !== undefined ? input.hinhAnhDien : currImgDien;
+    const nextImgNuoc = input.hinhAnhNuoc !== undefined ? input.hinhAnhNuoc : currImgNuoc;
 
     if (nextDien !== null && chiSoDienTruoc !== null && nextDien < chiSoDienTruoc) {
       throw new AppError(
@@ -518,8 +599,8 @@ export async function updateChiSo(
     const beforeSnap = {
       chiSoDien: current.chiSoDien,
       chiSoNuoc: current.chiSoNuoc,
-      hinhAnhDien: current.hinhAnhDien,
-      hinhAnhNuoc: current.hinhAnhNuoc,
+      hinhAnhDien: currImgDien,
+      hinhAnhNuoc: currImgNuoc,
     };
     const afterSnap = {
       chiSoDien: nextDien,
@@ -530,7 +611,12 @@ export async function updateChiSo(
 
     const updated = await tx.chiSoDienNuoc.update({
       where: { maChiSo },
-      data: afterSnap,
+      data: {
+        chiSoDien: nextDien,
+        chiSoNuoc: nextNuoc,
+        hinhAnhDien: toDbMeterImages(nextImgDien),
+        hinhAnhNuoc: toDbMeterImages(nextImgNuoc),
+      },
     });
 
     if (JSON.stringify(beforeSnap) !== JSON.stringify(afterSnap)) {

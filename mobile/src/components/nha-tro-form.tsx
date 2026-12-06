@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { Body, Button, FormError, TextField } from '@/components/auth-ui';
-import { parseNonNegativeInt } from '@/lib/property-api';
+import { parseStrictNonNegativeInt } from '@/lib/property-api';
 
 export interface NhaTroFormValues {
   tenNhaTro: string;
@@ -14,6 +14,7 @@ export interface NhaTroFormValues {
 export function NhaTroForm({
   initialValues,
   submitLabel,
+  cancelLabel = 'Hủy',
   busy = false,
   serverError = '',
   onSubmit,
@@ -21,6 +22,7 @@ export function NhaTroForm({
 }: {
   initialValues?: Partial<NhaTroFormValues>;
   submitLabel: string;
+  cancelLabel?: string;
   busy?: boolean;
   serverError?: string;
   onSubmit: (values: NhaTroFormValues) => void;
@@ -39,8 +41,8 @@ export function NhaTroForm({
   function handleSave() {
     const trimmedName = tenNhaTro.trim();
     const trimmedAddress = diaChi.trim();
-    const ngayLap = parseNonNegativeInt(ngayLapPhieuText);
-    const hanThanhToan = parseNonNegativeInt(hanThanhToanText);
+    const ngayLap = parseStrictNonNegativeInt(ngayLapPhieuText);
+    const hanThanhToan = parseStrictNonNegativeInt(hanThanhToanText);
 
     if (!trimmedName) {
       setLocalError('Vui lòng nhập tên nhà trọ.');
@@ -54,8 +56,8 @@ export function NhaTroForm({
       setLocalError('Ngày dự kiến lập phiếu phải nằm trong khoảng từ ngày 1 đến ngày 28.');
       return;
     }
-    if (hanThanhToan === null || hanThanhToan < 1) {
-      setLocalError('Số ngày cho phép thanh toán phải là số nguyên lớn hơn 0.');
+    if (hanThanhToan === null || hanThanhToan < 1 || hanThanhToan > 365) {
+      setLocalError('Số ngày cho phép thanh toán phải là số nguyên từ 1 đến 365.');
       return;
     }
 
@@ -98,7 +100,7 @@ export function NhaTroForm({
         editable={!busy}
       />
       <TextField
-        label="Số ngày cho phép thanh toán (mặc định 5 ngày)"
+        label="Số ngày cho phép thanh toán"
         keyboardType="number-pad"
         maxLength={3}
         placeholder="5"
@@ -107,13 +109,15 @@ export function NhaTroForm({
         editable={!busy}
         onSubmitEditing={handleSave}
       />
-      <Body>
-        Thay đổi ngày lập phiếu hoặc số ngày hạn thanh toán chỉ áp dụng cho các phiếu chưa phát hành.
-      </Body>
+      {initialValues ? (
+        <Body>
+          Thay đổi ngày lập phiếu hoặc số ngày hạn thanh toán chỉ áp dụng cho các phiếu chưa phát hành.
+        </Body>
+      ) : null}
       <FormError message={localError || serverError} />
       <Button title={busy ? 'Đang lưu…' : submitLabel} disabled={busy} onPress={handleSave} />
       {onCancel ? (
-        <Button title="Hủy" secondary disabled={busy} onPress={onCancel} />
+        <Button title={cancelLabel} secondary disabled={busy} onPress={onCancel} />
       ) : null}
     </View>
   );

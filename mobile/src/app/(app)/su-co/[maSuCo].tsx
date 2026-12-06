@@ -7,7 +7,7 @@ import {
   VaiTro,
 } from '@lvtn/shared';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -39,7 +39,7 @@ import {
   type SuCoDto,
   updateSuCo,
 } from '@/lib/operations-api';
-import { formatVnd, parseNonNegativeInt } from '@/lib/property-api';
+import { formatTenPhongDisplay, formatVnd, parseNonNegativeInt } from '@/lib/property-api';
 
 type CostPayerChoice = 'NONE' | BenChiuChiPhi;
 
@@ -51,7 +51,8 @@ export default function SuCoDetailScreen() {
   const invalidId = !Number.isInteger(maSuCo) || maSuCo <= 0;
 
   const [detail, setDetail] = useState<SuCoDto | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadedId, setLoadedId] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
 
@@ -64,6 +65,18 @@ export default function SuCoDetailScreen() {
   const [actionError, setActionError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false);
+
+  const hydratedForIdRef = useRef<number | null>(null);
+  const reqIdRef = useRef(0);
+
+  const isWrongItem = !invalidId && loadedId !== maSuCo;
+  const visibleDetail = isWrongItem ? null : detail;
+  const effectiveLoading = !invalidId && (isWrongItem || loading);
+  const visibleError = isWrongItem ? '' : loadError;
+  const visibleAccessDenied = !isWrongItem && accessDenied;
+  const visibleActionError = isWrongItem ? '' : actionError;
+  const visibleStatusMessage = isWrongItem ? '' : statusMessage;
 
   const hydrateForm = useCallback((row: SuCoDto) => {
     setNguyenNhan(row.nguyenNhan ?? '');
@@ -79,50 +92,73 @@ export default function SuCoDetailScreen() {
 
   const reload = useCallback(() => {
     if (invalidId) return;
+    const reqId = ++reqIdRef.current;
+    const targetId = maSuCo;
     setLoading(true);
     setLoadError('');
     setAccessDenied(false);
     void fetchDetail()
       .then((row) => {
+        if (reqId !== reqIdRef.current) return;
         setDetail(row);
+        setLoadedId(targetId);
         hydrateForm(row);
+        hydratedForIdRef.current = row.maSuCo;
         setAccessDenied(false);
       })
       .catch((err) => {
+        if (reqId !== reqIdRef.current) return;
+        const denied = isAccessUnavailableError(err);
+        setAccessDenied(denied);
+        if (denied) setDetail(null);
         setLoadError(errorMessage(err));
-        setAccessDenied(isAccessUnavailableError(err));
+        setLoadedId(targetId);
       })
-      .finally(() => setLoading(false));
-  }, [fetchDetail, hydrateForm, invalidId]);
+      .finally(() => {
+        if (reqId === reqIdRef.current) setLoading(false);
+      });
+  }, [fetchDetail, hydrateForm, invalidId, maSuCo]);
 
   useFocusEffect(
     useCallback(() => {
       if (invalidId) return;
       let active = true;
+      const reqId = ++reqIdRef.current;
+      const targetId = maSuCo;
       void fetchDetail()
         .then((row) => {
-          if (!active) return;
+          if (!active || reqId !== reqIdRef.current) return;
           setDetail(row);
-          hydrateForm(row);
+          if (hydratedForIdRef.current !== row.maSuCo) {
+            hydrateForm(row);
+            hydratedForIdRef.current = row.maSuCo;
+            setActionError('');
+            setStatusMessage('');
+            setCancelConfirmOpen(false);
+          }
+          setLoadedId(targetId);
           setLoadError('');
           setAccessDenied(false);
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || reqId !== reqIdRef.current) return;
+          const denied = isAccessUnavailableError(err);
+          setAccessDenied(denied);
+          if (denied) setDetail(null);
           setLoadError(errorMessage(err));
-          setAccessDenied(isAccessUnavailableError(err));
+          setLoadedId(targetId);
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && reqId === reqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
       };
-    }, [fetchDetail, hydrateForm, invalidId]),
+    }, [fetchDetail, hydrateForm, invalidId, maSuCo]),
   );
 
   async function handleSave(targetStatus?: TrangThaiSuCo) {
-    if (!detail || busy) return;
+    if (!visibleDetail || busy) return;
     setActionError('');
     setStatusMessage('');
 
@@ -138,15 +174,8 @@ export default function SuCoDetailScreen() {
       ketQua: ketQua.trim() || null,
     };
 
-    if (!detail.daTinhVaoPhieu) {
+    if (!visibleDetail.daTinhVaoPhieu) {
       if (payerChoice === 'NONE') {
-        if (chiPhiText.trim() !== '') {
-          const parsed = parseNonNegativeInt(chiPhiText);
-          if (parsed !== null && parsed > 0) {
-            setActionError('Vui lòng chọn bên chịu chi phí (Chủ trọ hoặc Khách thuê).');
-            return;
-          }
-        }
         body.chiPhi = null;
         body.benChiuChiPhi = null;
       } else {
@@ -162,9 +191,10 @@ export default function SuCoDetailScreen() {
 
     setBusy(true);
     try {
-      const updated = await updateSuCo(request, detail.maSuCo, body);
+      const updated = await updateSuCo(request, visibleDetail.maSuCo, body);
       setDetail(updated);
       hydrateForm(updated);
+      hydratedForIdRef.current = updated.maSuCo;
       setStatusMessage(
         targetStatus === TrangThaiSuCo.HOAN_TAT
           ? 'Đã hoàn tất xử lý sự cố.'
@@ -180,16 +210,19 @@ export default function SuCoDetailScreen() {
   }
 
   async function handleCancel() {
-    if (!detail || busy) return;
-    setCancelConfirmOpen(false);
+    if (!visibleDetail || busy) return;
     setActionError('');
+    setStatusMessage('');
     setBusy(true);
     try {
-      const canceled = await cancelSuCo(request, detail.maSuCo);
+      const canceled = await cancelSuCo(request, visibleDetail.maSuCo);
+      setCancelConfirmOpen(false);
       setDetail(canceled);
       hydrateForm(canceled);
+      hydratedForIdRef.current = canceled.maSuCo;
       setStatusMessage('Đã hủy yêu cầu sự cố.');
     } catch (err) {
+      setCancelConfirmOpen(false);
       setActionError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -197,96 +230,97 @@ export default function SuCoDetailScreen() {
   }
 
   const canChargeTenant =
-    detail !== null &&
-    detail.maHopDong !== null &&
-    detail.hopDongTrangThai === TrangThaiHopDong.DANG_HIEU_LUC;
+    visibleDetail !== null &&
+    visibleDetail.maHopDong !== null &&
+    visibleDetail.hopDongTrangThai === TrangThaiHopDong.DANG_HIEU_LUC;
   const showLandlordForm =
-    detail !== null && session?.vaiTro === VaiTro.CHU_TRO && detail.coTheCapNhat;
+    visibleDetail !== null && session?.vaiTro === VaiTro.CHU_TRO && visibleDetail.coTheCapNhat;
 
   if (invalidId) {
     return (
-      <Screen title="Chi tiết sự cố">
+      <Screen title="Chi tiết sự cố" hideTitle>
         <AccessUnavailableView message="Mã sự cố không hợp lệ." />
       </Screen>
     );
   }
 
   return (
-    <Screen title="Chi tiết sự cố">
-      {loading && !detail ? <LoadingBox /> : null}
-      {!loading && loadError && !detail ? (
-        accessDenied ? (
-          <AccessUnavailableView message={loadError} />
-        ) : (
-          <ErrorRetryBox message={loadError} onRetry={reload} />
-        )
+    <Screen title="Chi tiết sự cố" hideTitle>
+      {effectiveLoading && !visibleDetail ? <LoadingBox /> : null}
+      {visibleAccessDenied ? (
+        <AccessUnavailableView
+          message={visibleError || 'Bạn không có quyền xem sự cố này hoặc sự cố không tồn tại.'}
+        />
+      ) : null}
+      {!effectiveLoading && visibleError && !visibleDetail && !visibleAccessDenied ? (
+        <ErrorRetryBox message={visibleError} onRetry={reload} />
       ) : null}
 
-      {detail ? (
+      {visibleDetail ? (
         <>
           <Card>
             <View style={styles.headerRow}>
               <Text style={styles.roomTitle}>
-                Phòng {detail.tenPhong} • {detail.tenNhaTro}
+                {formatTenPhongDisplay(visibleDetail.tenPhong)}
               </Text>
-              <StatusBadge meta={getSuCoStatusMeta(detail.trangThai)} />
+              <StatusBadge meta={getSuCoStatusMeta(visibleDetail.trangThai)} />
             </View>
-            <KeyValueRow label="Người báo" value={detail.nguoiBaoHoTen} />
-            <KeyValueRow label="Thời điểm báo" value={formatDateTimeVi(detail.ngayTao)} />
-            {detail.ngayHoanTat ? (
-              <KeyValueRow label="Hoàn tất lúc" value={formatDateTimeVi(detail.ngayHoanTat)} />
+            <KeyValueRow label="Người báo" value={visibleDetail.nguoiBaoHoTen} />
+            <KeyValueRow label="Thời điểm báo" value={formatDateTimeVi(visibleDetail.ngayTao)} />
+            {visibleDetail.ngayHoanTat ? (
+              <KeyValueRow label="Hoàn tất lúc" value={formatDateTimeVi(visibleDetail.ngayHoanTat)} />
             ) : null}
             <View style={styles.descBox}>
               <Text style={styles.descLabel}>Mô tả sự cố</Text>
-              <Text style={styles.descText}>{detail.moTa}</Text>
+              <Text style={styles.descText}>{visibleDetail.moTa}</Text>
             </View>
-            {detail.hinhAnh.length > 0 ? (
+            {visibleDetail.hinhAnh.length > 0 ? (
               <ImageAttachmentList
                 label="Ảnh đính kèm"
-                paths={detail.hinhAnh.map((img) => img.duongDan)}
+                paths={visibleDetail.hinhAnh.map((img) => img.duongDan)}
                 editable={false}
               />
             ) : null}
           </Card>
 
-          {detail.nguyenNhan ||
-          detail.ketQua ||
-          detail.chiPhi !== null ||
-          detail.daTinhVaoPhieu ? (
+          {visibleDetail.nguyenNhan ||
+          visibleDetail.ketQua ||
+          visibleDetail.chiPhi !== null ||
+          visibleDetail.daTinhVaoPhieu ? (
             <Card>
               <SectionHeader title="Kết quả & chi phí" />
-              {detail.nguyenNhan ? (
-                <KeyValueRow label="Nguyên nhân" value={detail.nguyenNhan} />
+              {visibleDetail.nguyenNhan ? (
+                <KeyValueRow label="Nguyên nhân" value={visibleDetail.nguyenNhan} />
               ) : null}
-              {detail.ketQua ? <KeyValueRow label="Kết quả" value={detail.ketQua} /> : null}
+              {visibleDetail.ketQua ? <KeyValueRow label="Kết quả" value={visibleDetail.ketQua} /> : null}
               <KeyValueRow
                 label="Chi phí"
-                value={detail.chiPhi !== null ? formatVnd(detail.chiPhi) : 'Không phát sinh'}
+                value={visibleDetail.chiPhi !== null ? formatVnd(visibleDetail.chiPhi) : 'Không phát sinh'}
               />
-              {detail.benChiuChiPhi ? (
+              {visibleDetail.benChiuChiPhi ? (
                 <KeyValueRow
                   label="Bên chịu"
-                  value={BEN_CHIU_LABEL[detail.benChiuChiPhi]}
+                  value={BEN_CHIU_LABEL[visibleDetail.benChiuChiPhi]}
                 />
               ) : null}
-              {detail.daTinhVaoPhieu && detail.maPhieuLienQuan ? (
+              {visibleDetail.daTinhVaoPhieu && visibleDetail.maPhieuLienQuan ? (
                 <Button
-                  title={`Xem phiếu báo phí #${detail.maPhieuLienQuan}`}
+                  title={`Xem phiếu báo phí #${visibleDetail.maPhieuLienQuan}`}
                   secondary
-                  onPress={() => router.push(`/thu-phi/phieu/${detail.maPhieuLienQuan}`)}
+                  onPress={() => router.push(`/thu-phi/phieu/${visibleDetail.maPhieuLienQuan}`)}
                 />
               ) : null}
             </Card>
           ) : null}
 
-          <FormStatus message={statusMessage} />
-          <FormError message={actionError} />
+          <FormStatus message={visibleStatusMessage} />
+          <FormError message={visibleActionError} />
 
           {showLandlordForm ? (
             <Card>
               <SectionHeader title="Xử lý sự cố (Chủ trọ)" />
 
-              {detail.trangThai === TrangThaiSuCo.MOI ? (
+              {visibleDetail.trangThai === TrangThaiSuCo.MOI ? (
                 <Button
                   title={busy ? 'Đang cập nhật…' : 'Tiếp nhận xử lý'}
                   disabled={busy}
@@ -314,9 +348,9 @@ export default function SuCoDetailScreen() {
                 editable={!busy}
               />
 
-              {detail.daTinhVaoPhieu ? (
+              {visibleDetail.daTinhVaoPhieu ? (
                 <InfoBanner
-                  message={`Chi phí sự cố đã được đưa vào phiếu #${detail.maPhieuLienQuan}, không thể chỉnh sửa chi phí hoặc bên chịu chi phí.`}
+                  message={`Chi phí sự cố đã được đưa vào phiếu #${visibleDetail.maPhieuLienQuan}, không thể chỉnh sửa chi phí hoặc bên chịu chi phí.`}
                 />
               ) : (
                 <>
@@ -347,7 +381,7 @@ export default function SuCoDetailScreen() {
                     </View>
                     {!canChargeTenant ? (
                       <Text style={styles.helperHint}>
-                        {detail.maHopDong === null
+                        {visibleDetail.maHopDong === null
                           ? 'Phòng chưa có hợp đồng hiệu lực lúc tạo sự cố nên không thể gán chi phí cho Khách thuê.'
                           : 'Hợp đồng của sự cố đã thanh lý nên không thể gán chi phí cho Khách thuê.'}
                       </Text>
@@ -357,10 +391,10 @@ export default function SuCoDetailScreen() {
                   {payerChoice !== 'NONE' ? (
                     <TextField
                       label="Chi phí sửa chữa (đồng) *"
+                      money
                       value={chiPhiText}
                       onChangeText={setChiPhiText}
-                      placeholder="Ví dụ: 250000"
-                      keyboardType="numeric"
+                      placeholder="Ví dụ: 250.000"
                       editable={!busy}
                     />
                   ) : null}
@@ -370,22 +404,28 @@ export default function SuCoDetailScreen() {
               <View style={styles.buttonStack}>
                 <Button
                   title={busy ? 'Đang lưu…' : 'Lưu cập nhật'}
-                  secondary={detail.trangThai !== TrangThaiSuCo.HOAN_TAT}
+                  secondary={visibleDetail.trangThai !== TrangThaiSuCo.HOAN_TAT}
                   disabled={busy}
                   onPress={() => void handleSave()}
                 />
-                {detail.trangThai !== TrangThaiSuCo.HOAN_TAT ? (
+                {visibleDetail.trangThai !== TrangThaiSuCo.HOAN_TAT ? (
                   <Button
                     title={busy ? 'Đang xử lý…' : 'Hoàn tất xử lý'}
                     disabled={busy}
-                    onPress={() => void handleSave(TrangThaiSuCo.HOAN_TAT)}
+                    onPress={() => {
+                      if (visibleDetail.trangThai === TrangThaiSuCo.MOI) {
+                        setCompleteConfirmOpen(true);
+                      } else {
+                        void handleSave(TrangThaiSuCo.HOAN_TAT);
+                      }
+                    }}
                   />
                 ) : null}
               </View>
             </Card>
           ) : null}
 
-          {detail.coTheHuy ? (
+          {visibleDetail.coTheHuy ? (
             <DangerButton
               title="Hủy yêu cầu sự cố"
               disabled={busy}
@@ -395,10 +435,29 @@ export default function SuCoDetailScreen() {
 
           <ConfirmDialog
             visible={cancelConfirmOpen}
+            destructive
             message="Xác nhận hủy yêu cầu sự cố này? Sự cố đã hủy không thể mở lại."
-            confirmTitle="Xác nhận hủy"
-            onCancel={() => setCancelConfirmOpen(false)}
+            confirmTitle={busy ? 'Đang hủy…' : 'Xác nhận hủy'}
+            busy={busy}
+            onCancel={() => {
+              if (!busy) setCancelConfirmOpen(false);
+            }}
             onConfirm={() => void handleCancel()}
+          />
+
+          <ConfirmDialog
+            visible={completeConfirmOpen}
+            title="Hoàn tất sự cố ngay?"
+            message="Sự cố này vẫn đang ở trạng thái Mới (chưa chuyển qua Đang xử lý). Xác nhận chuyển thẳng sang Hoàn tất xử lý?"
+            confirmTitle={busy ? 'Đang xử lý…' : 'Xác nhận hoàn tất'}
+            busy={busy}
+            onCancel={() => {
+              if (!busy) setCompleteConfirmOpen(false);
+            }}
+            onConfirm={() => {
+              setCompleteConfirmOpen(false);
+              void handleSave(TrangThaiSuCo.HOAN_TAT);
+            }}
           />
         </>
       ) : null}

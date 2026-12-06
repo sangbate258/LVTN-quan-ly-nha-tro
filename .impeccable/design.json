@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T03:10:00+07:00",
+  "title": "Design System: Quản Lý Nhà Trọ — Sổ Tay Tin Cậy",
+  "extensions": {
+    "colorMeta": {
+      "cobalt-trust": {
+        "role": "primary",
+        "displayName": "Cobalt Trust",
+        "canonical": "#1746A2",
+        "tonalRamp": ["#0A1E4A", "#0F2B63", "#123578", "#1746A2", "#2D60C0", "#6B93DE", "#BFDBFE", "#EEF4FF"]
+      },
+      "cobalt-soft": {
+        "role": "primary-container",
+        "displayName": "Cobalt Soft",
+        "canonical": "#EEF4FF",
+        "tonalRamp": ["#1E3A8A", "#2549A8", "#3B62C4", "#6386DC", "#93B4EE", "#BFDBFE", "#DBEAFE", "#EEF4FF"]
+      },
+      "canvas": {
+        "role": "background",
+        "displayName": "Cool Ledger Canvas",
+        "canonical": "#F3F6FA",
+        "tonalRamp": ["#0F172A", "#334155", "#64748B", "#94A3B8", "#CBD5E1", "#E2E8F0", "#F1F5F9", "#F3F6FA"]
+      },
+      "surface": {
+        "role": "surface",
+        "displayName": "Paper White",
+        "canonical": "#FFFFFF",
+        "tonalRamp": ["#334155", "#475569", "#64748B", "#94A3B8", "#CBD5E1", "#E2E8F0", "#F8FAFC", "#FFFFFF"]
+      },
+      "ink-primary": {
+        "role": "on-surface",
+        "displayName": "Slate Ink",
+        "canonical": "#0F172A",
+        "tonalRamp": ["#0F172A", "#1E293B", "#334155", "#475569", "#64748B", "#94A3B8", "#CBD5E1", "#F1F5F9"]
+      },
+      "emerald-text": {
+        "role": "success",
+        "displayName": "Emerald Success",
+        "canonical": "#047857",
+        "tonalRamp": ["#022C22", "#064E3B", "#065F46", "#047857", "#10B981", "#6EE7B7", "#A7F3D0", "#ECFDF5"]
+      },
+      "amber-text": {
+        "role": "warning",
+        "displayName": "Amber Pending",
+        "canonical": "#B45309",
+        "tonalRamp": ["#451A03", "#78350F", "#92400E", "#B45309", "#D97706", "#FBBF24", "#FDE68A", "#FFFBEB"]
+      },
+      "crimson-text": {
+        "role": "error",
+        "displayName": "Crimson Alert",
+        "canonical": "#B91C1C",
+        "tonalRamp": ["#450A0A", "#7F1D1D", "#991B1B", "#B91C1C", "#DC2626", "#F87171", "#FECACA", "#FEF2F2"]
+      }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Screen Headline", "purpose": "Tiêu đề đầu mỗi màn hình trong vùng Screen." },
+      "title": { "displayName": "Section & Card Title", "purpose": "Tiêu đề nhóm SectionHeader và tên thẻ đối tượng." },
+      "body": { "displayName": "Body & Control", "purpose": "Nội dung chính, giá trị bảng kê và nhãn nút bấm." },
+      "label": { "displayName": "Label & Hint", "purpose": "Nhãn trường nhập, phụ đề, huy hiệu và nhãn tab bar." },
+      "money": { "displayName": "Tabular Money", "purpose": "Số tiền VND, công tơ và số đếm KPI dùng font-variant tabular-nums." }
+    },
+    "shadows": [
+      { "name": "modal-overlay", "value": "0 12px 32px rgba(15, 23, 42, 0.16)", "purpose": "Chỉ áp dụng cho hộp thoại, modal và ngăn kéo nổi trên lớp phủ." }
+    ],
+    "motion": [
+      { "name": "press-feedback", "value": "120ms cubic-bezier(0.2, 0, 0, 1)", "purpose": "Phản hồi trạng thái nhấn nhanh cho nút, chip và hàng chọn." }
+    ],
+    "breakpoints": [
+      { "name": "compact-phone", "value": "390px" },
+      { "name": "content-max", "value": "460px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Hành động chính duy nhất trên màn hình (Đăng nhập, Thanh toán VietQR, Phát hành phiếu).",
+      "html": "<button class=\"ds-btn-primary\">Thanh toán VietQR</button>",
+      "css": ".ds-btn-primary { min-height: 48px; padding: 12px 16px; border-radius: 12px; border: 1px solid #1746A2; background: #1746A2; color: #FFFFFF; font-size: 15px; font-weight: 600; cursor: pointer; transition: background 0.15s ease; } .ds-btn-primary:hover { background: #123578; } .ds-btn-primary:focus-visible { outline: 2px solid #93C5FD; outline-offset: 2px; }"
+    },
+    {
+      "name": "Soft Action Button",
+      "kind": "button",
+      "refersTo": "button-soft",
+      "description": "Hành động phụ nổi bật hoặc nút sao chép thông tin chuyển khoản.",
+      "html": "<button class=\"ds-btn-soft\">Sao chép STK</button>",
+      "css": ".ds-btn-soft { min-height: 40px; padding: 8px 14px; border-radius: 12px; border: 1px solid #BFDBFE; background: #EEF4FF; color: #1746A2; font-size: 14px; font-weight: 600; cursor: pointer; transition: background 0.15s ease; } .ds-btn-soft:hover { background: #DBEAFE; }"
+    },
+    {
+      "name": "Ledger Card",
+      "kind": "card",
+      "refersTo": "card-surface",
+      "description": "Thẻ nội dung phẳng viền mảnh nằm trên nền Canvas #F3F6FA.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-title\">Phòng P101</div><div class=\"ds-card-sub\">Giá thuê 3.000.000 đ / tháng</div></div>",
+      "css": ".ds-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 16px; color: #0F172A; } .ds-card-title { font-size: 17px; font-weight: 700; margin-bottom: 4px; } .ds-card-sub { font-size: 14px; color: #64748B; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Ô nhập liệu chiều cao 48px có trạng thái focus xanh tin cậy.",
+      "html": "<div class=\"ds-field\"><label class=\"ds-field-label\">Số điện thoại</label><input class=\"ds-input\" value=\"0988880001\" /></div>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 6px; } .ds-field-label { font-size: 14px; font-weight: 600; color: #334155; } .ds-input { min-height: 48px; padding: 10px 14px; border-radius: 12px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; font-size: 15px; outline: none; } .ds-input:focus { border-color: #1746A2; border-width: 1.5px; }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "status-badge",
+      "description": "Huy hiệu trạng thái kèm chấm màu và nhãn chữ tiếng Việt rõ ràng.",
+      "html": "<span class=\"ds-badge\"><span class=\"ds-badge-dot\"></span>Đã thanh toán đủ</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: #ECFDF5; border: 1px solid #A7F3D0; color: #047857; font-size: 12px; font-weight: 700; } .ds-badge-dot { width: 6px; height: 6px; border-radius: 999px; background: #047857; }"
+    },
+    {
+      "name": "Segmented Switcher",
+      "kind": "nav",
+      "refersTo": "card-surface",
+      "description": "Thanh chuyển 4 nhóm nghiệp vụ trên màn hình Thu phí & đối soát.",
+      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-item ds-seg-active\">Chỉ số</button><button class=\"ds-seg-item\">Phiếu phí</button><button class=\"ds-seg-item\">Công nợ</button><button class=\"ds-seg-item\">Đối soát</button></div>",
+      "css": ".ds-seg { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: #EEF2F6; } .ds-seg-item { flex: 1; padding: 8px 6px; border: none; border-radius: 9px; background: transparent; color: #475569; font-size: 13px; font-weight: 600; cursor: pointer; } .ds-seg-active { background: #FFFFFF; color: #1746A2; font-weight: 700; border: 1px solid #E2E8F0; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Sổ Tay Tin Cậy",
+    "overview": "Ứng dụng phục vụ công việc quản lý vận hành và thanh toán tiền phòng hằng ngày cho Chủ trọ quy mô nhỏ và Khách thuê. Giao diện đi theo hướng công cụ vận hành chuẩn mực, giống một cuốn sổ cái gọn gàng trên điện thoại: nền sáng dịu giúp thẻ trắng nổi bật tự nhiên, số liệu tài chính căn đều cột thẳng hàng, mọi trạng thái phòng, phiếu báo phí hay giao dịch đều đi kèm nhãn chữ tiếng Việt rõ ràng để người dùng ở mọi độ tuổi đọc lướt là hiểu ngay mà không phải đoán.\n\nThay vì trang trí nặng nề hay bày nhiều hộp viền đậm tạo cảm giác như biểu mẫu hành chính, mọi màn hình dùng chung một nhịp khoảng cách nhất quán, nút bấm đủ lớn cho thao tác một tay (tối thiểu 48dp), gom nhóm danh sách cài đặt liền mạch và giữ một màu nhấn xanh dương tin cậy duy nhất cho hành động chính.",
+    "keyCharacteristics": [
+      "Bề mặt phẳng nhiều lớp dịu mắt: nền xám lam mát (#F3F6FA) làm nổi bật thẻ nội dung trắng (#FFFFFF) với đường viền mảnh vừa đủ rõ (1px #E2E8F0).",
+      "Số tiền và chỉ số điện nước dùng số thẳng cột (tabular-nums) để dễ cộng nhẩm, đối chiếu phải trả — đã trả — còn thiếu.",
+      "Một ngôn ngữ hình ảnh thống nhất cho 65 màn hình (SCR-01 đến SCR-65), phân tách rõ hai không gian Chủ trọ và Khách thuê ngay từ thanh điều hướng dưới cùng."
+    ],
+    "rules": [
+      { "name": "The One-Accent Voice Rule", "body": "Màu Cobalt Trust (#1746A2) chỉ xuất hiện trên hành động chính, lựa chọn hiện tại, liên kết thao tác và điểm nhấn số tiền — không dùng làm màu trang trí tràn lan trên mọi tiêu đề hay thẻ phụ.", "section": "colors" },
+      { "name": "The Semantic Duo Rule", "body": "Mọi trạng thái luôn kết hợp nhãn chữ tiếng Việt rõ ràng cùng chấm tròn và nền pastel có tương phản chữ đạt ≥4.5:1; không bao giờ chỉ dùng màu sắc làm tín hiệu duy nhất.", "section": "colors" },
+      { "name": "The Tabular Money Rule", "body": "Toàn bộ số tiền tệ VND, số công tơ điện nước và số đếm KPI phải bật tabular-nums để thẳng hàng dọc khi quét mắt nhanh.", "section": "typography" },
+      { "name": "The Whisper Hairline Rule", "body": "Chọn một cách phân tách cho mỗi thẻ: viền mảnh #E2E8F0 1px trên nền #F3F6FA cho mọi thẻ nội dung và nhóm cài đặt; chỉ những lớp phủ nổi (modal, drawer) mới dùng bóng đổ.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do dùng Theme từ auth-ui.tsx và các component dùng chung (Card, SettingGroup, SettingRow, KeyValueRow, InfoBanner, StatusBadge) cho mọi màn hình.",
+      "Do giữ vùng chạm tối thiểu 48dp cho nút/ô nhập và khoảng đệm rộng trên Tab Bar để nhãn tiếng Việt có dấu không bị cắt mép dưới.",
+      "Do dùng SymbolView (expo-symbols) đồng nhất cho mọi biểu tượng giao diện và bật tabular-nums cho mọi số tiền, chỉ số công tơ."
+    ],
+    "donts": [
+      "Don't xếp thẻ lồng thẻ (Card bên trong Card) hay đặt vạch màu chỉ có ở một cạnh bên trái/phải của hộp bo góc.",
+      "Don't dùng emoji hoặc ký tự Unicode làm biểu tượng thay thế icon hệ thống (SymbolView).",
+      "Don't gắn thêm bóng đổ lớn lên trên thẻ đã có viền 1px, hoặc tự ý đặt mã màu cứng tách khỏi bảng màu ngữ nghĩa của hệ thống."
+    ]
+  }
+}

@@ -1,14 +1,15 @@
 // SCR-56
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AccessUnavailableView,
   isAccessUnavailableError,
 } from '@/components/access-unavailable-view';
-import { Body, Button, FormStatus, Screen, theme } from '@/components/auth-ui';
+import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
 import {
   Card,
   ErrorRetryBox,
@@ -21,7 +22,7 @@ import {
 import { ReportTransferModal } from '@/components/report-transfer-modal';
 import { ApiError, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { formatVnd, getPhieuVietQr, type VietQrDto } from '@/lib/billing-api';
+import { formatVnd, getPhieuDetail, getPhieuVietQr, type VietQrDto } from '@/lib/billing-api';
 
 export default function VietQrPaymentScreen() {
   const router = useRouter();
@@ -33,13 +34,38 @@ export default function VietQrPaymentScreen() {
   const [loading, setLoading] = useState(true);
   const [loadErrorObj, setLoadErrorObj] = useState<unknown>(null);
   const [copyFeedback, setCopyFeedback] = useState('');
+  const [partialNotice, setPartialNotice] = useState('');
+  const [paidResult, setPaidResult] = useState<{
+    maThamChieu: string;
+    tongTien: number;
+    soDaTra: number;
+    soTienDu: number;
+  } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+
+  const qrRef = useRef<VietQrDto | null>(null);
+  const pollingRef = useRef(false);
+
+  useEffect(() => {
+    qrRef.current = qr;
+  }, [qr]);
 
   const invalidId = !Number.isInteger(maPhieu) || maPhieu <= 0;
 
   const fetchQr = useCallback(async () => {
     return getPhieuVietQr(request, maPhieu);
   }, [maPhieu, request]);
+
+  const handleLoadError = useCallback((err: unknown) => {
+    setLoadErrorObj(err);
+    const shouldClear =
+      isAccessUnavailableError(err) ||
+      (err instanceof ApiError &&
+        (err.code === 'CHUA_CO_TAI_KHOAN_NGAN_HANG' || err.status === 409));
+    if (shouldClear) {
+      setQr(null);
+    }
+  }, []);
 
   const reload = useCallback(() => {
     if (invalidId) return;
@@ -49,13 +75,11 @@ export default function VietQrPaymentScreen() {
       .then((res) => {
         setQr(res);
       })
-      .catch((err) => {
-        setLoadErrorObj(err);
-      })
+      .catch(handleLoadError)
       .finally(() => {
         setLoading(false);
       });
-  }, [fetchQr, invalidId]);
+  }, [fetchQr, handleLoadError, invalidId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -68,7 +92,7 @@ export default function VietQrPaymentScreen() {
           setLoadErrorObj(null);
         })
         .catch((err) => {
-          if (active) setLoadErrorObj(err);
+          if (active) handleLoadError(err);
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -76,21 +100,82 @@ export default function VietQrPaymentScreen() {
       return () => {
         active = false;
       };
-    }, [fetchQr, invalidId]),
+    }, [fetchQr, handleLoadError, invalidId]),
+  );
+
+  const hasLoadedQr = qr !== null;
+  const isAlreadyPaid = paidResult !== null;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (invalidId || !hasLoadedQr || isAlreadyPaid || reportOpen) return;
+      let active = true;
+
+      async function pollPaymentStatus() {
+        const currentQr = qrRef.current;
+        if (pollingRef.current || !currentQr) return;
+        pollingRef.current = true;
+        try {
+          const detail = await getPhieuDetail(request, maPhieu);
+          if (!active || !qrRef.current) return;
+
+          if (detail.soConThieu <= 0) {
+            setPaidResult({
+              maThamChieu: detail.maThamChieu,
+              tongTien: detail.tongTien,
+              soDaTra: detail.soDaTra,
+              soTienDu: detail.soTienDu,
+            });
+            setReportOpen(false);
+            setPartialNotice('');
+            return;
+          }
+
+          if (detail.soConThieu < qrRef.current.soConThieu) {
+            const newlyReceived = Math.max(
+              detail.soDaTra - qrRef.current.soDaTra,
+              qrRef.current.soConThieu - detail.soConThieu,
+            );
+            const freshQr = await getPhieuVietQr(request, maPhieu);
+            if (!active) return;
+            qrRef.current = freshQr;
+            setQr(freshQr);
+            setPartialNotice(
+              `Đã nhận ${formatVnd(newlyReceived)}! Mã QR và số tiền đã cập nhật theo số còn thiếu mới (${formatVnd(freshQr.soConThieu)}).`,
+            );
+          }
+        } catch {
+          // Bỏ qua lỗi mạng thoáng qua khi tự kiểm tra trạng thái thanh toán
+        } finally {
+          pollingRef.current = false;
+        }
+      }
+
+      const timer = setInterval(() => {
+        void pollPaymentStatus();
+      }, 4000);
+
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
+    }, [hasLoadedQr, invalidId, isAlreadyPaid, maPhieu, reportOpen, request]),
   );
 
   async function handleCopy(label: string, value: string) {
     const mode = await copyText(value);
     setCopyFeedback(
-      mode === 'manual'
-        ? `Vui lòng tự sao chép ${label.toLowerCase()}: ${value}`
-        : `Đã sao chép ${label.toLowerCase()}.`,
+      mode === 'copied'
+        ? `Đã sao chép ${label.toLowerCase()}.`
+        : mode === 'shared'
+          ? `Đã mở bảng chia sẻ ${label.toLowerCase()}.`
+          : `Vui lòng tự sao chép ${label.toLowerCase()}: ${value}`,
     );
   }
 
   if (invalidId) {
     return (
-      <Screen title="Thanh toán VietQR">
+      <Screen title="Thanh toán VietQR" hideTitle>
         <AccessUnavailableView message="Mã phiếu báo phí không hợp lệ." />
       </Screen>
     );
@@ -98,7 +183,7 @@ export default function VietQrPaymentScreen() {
 
   if (loading && !qr) {
     return (
-      <Screen title="Thanh toán VietQR">
+      <Screen title="Thanh toán VietQR" hideTitle>
         <LoadingBox label="Đang tải mã thanh toán VietQR…" />
       </Screen>
     );
@@ -107,7 +192,7 @@ export default function VietQrPaymentScreen() {
   if (loadErrorObj && !qr) {
     if (isAccessUnavailableError(loadErrorObj)) {
       return (
-        <Screen title="Thanh toán VietQR">
+        <Screen title="Thanh toán VietQR" hideTitle>
           <AccessUnavailableView message={errorMessage(loadErrorObj)} />
         </Screen>
       );
@@ -118,7 +203,7 @@ export default function VietQrPaymentScreen() {
       (loadErrorObj.code === 'CHUA_CO_TAI_KHOAN_NGAN_HANG' || loadErrorObj.status === 409);
 
     return (
-      <Screen title="Thanh toán VietQR">
+      <Screen title="Thanh toán VietQR" hideTitle>
         {isBusinessBlocked ? (
           <View style={styles.stack}>
             <InfoBanner tone="warning" message={errorMessage(loadErrorObj)} />
@@ -136,6 +221,42 @@ export default function VietQrPaymentScreen() {
     );
   }
 
+  if (paidResult) {
+    return (
+      <Screen title="Thanh toán VietQR" hideTitle>
+        <Card>
+          <View style={styles.successWrap}>
+            <SymbolView
+              name={{
+                ios: 'checkmark.circle.fill',
+                android: 'check_circle',
+                web: 'check_circle',
+              }}
+              size={48}
+              tintColor="#047857"
+            />
+            <Text style={styles.successTitle}>Đã thanh toán thành công!</Text>
+            <Text style={styles.successBody}>
+              Phiếu {paidResult.maThamChieu} đã được xác nhận thanh toán đủ (
+              {formatVnd(paidResult.soDaTra)}).
+            </Text>
+            {paidResult.soTienDu > 0 ? (
+              <InfoBanner
+                message={`Bạn đã chuyển dư ${formatVnd(paidResult.soTienDu)} — Chủ trọ sẽ hoàn lại phần dư ngoài ứng dụng.`}
+              />
+            ) : null}
+          </View>
+        </Card>
+        <Button
+          title="Xem chi tiết phiếu"
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace(`/thu-phi/phieu/${maPhieu}`)
+          }
+        />
+      </Screen>
+    );
+  }
+
   if (!qr) return null;
 
   const bankName = qr.nganHang
@@ -143,8 +264,16 @@ export default function VietQrPaymentScreen() {
     : qr.maNganHang;
 
   return (
-    <Screen title="Thanh toán VietQR">
+    <Screen title="Thanh toán VietQR" hideTitle>
       <Card>
+        <View style={styles.qrCardHeader}>
+          <SymbolView
+            name={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }}
+            size={18}
+            tintColor={color.primary}
+          />
+          <Text style={styles.qrHeaderLabel}>Quét mã bằng ứng dụng ngân hàng</Text>
+        </View>
         <View style={styles.qrFrame}>
           <Image
             source={{ uri: qr.qrUrl }}
@@ -153,45 +282,93 @@ export default function VietQrPaymentScreen() {
             accessibilityLabel="Mã QR chuyển khoản VietQR"
           />
         </View>
-        <Text style={styles.amountHighlight}>{formatVnd(qr.soConThieu)}</Text>
-        <Body>Quét mã bằng ứng dụng ngân hàng để điền sẵn số tiền và nội dung chuyển khoản.</Body>
+        <View style={styles.amountWrap}>
+          <Text style={styles.amountCaption}>Số tiền cần chuyển</Text>
+          <Text style={styles.amountHighlight}>{formatVnd(qr.soConThieu)}</Text>
+        </View>
+        <Text style={styles.autoPollHint}>
+          Tự động cập nhật khi ngân hàng xác nhận thanh toán…
+        </Text>
+        <Body>
+          Hệ thống điền sẵn số tài khoản, số tiền và mã tham chiếu {qr.maThamChieu} để bạn kiểm tra lại trước khi chuyển.
+        </Body>
       </Card>
 
+      <FormError message={loadErrorObj ? errorMessage(loadErrorObj) : ''} />
+      <FormStatus message={partialNotice} />
       <FormStatus message={copyFeedback} />
 
       <Card>
         <SectionHeader title="Thông tin chuyển khoản" />
         <KeyValueRow label="Ngân hàng" value={bankName} />
-
-        <View style={styles.copyBlock}>
-          <KeyValueRow label="Số tài khoản" value={qr.soTaiKhoan} selectable />
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void handleCopy('Số tài khoản', qr.soTaiKhoan)}
-          >
-            <Text style={styles.copyLink}>Sao chép STK</Text>
-          </Pressable>
-        </View>
-
         <KeyValueRow label="Chủ tài khoản" value={qr.tenChuTaiKhoan} />
 
-        <View style={styles.copyBlock}>
-          <KeyValueRow label="Số tiền còn thiếu" value={formatVnd(qr.soConThieu)} />
+        <View style={styles.divider} />
+
+        <View style={styles.copyRow}>
+          <View style={styles.copyMeta}>
+            <Text style={styles.copyLabel}>Số tài khoản</Text>
+            <Text selectable style={styles.copyValue}>
+              {qr.soTaiKhoan}
+            </Text>
+          </View>
           <Pressable
             accessibilityRole="button"
-            onPress={() => void handleCopy('Số tiền', String(qr.soConThieu))}
+            accessibilityLabel="Sao chép số tài khoản"
+            hitSlop={8}
+            onPress={() => void handleCopy('Số tài khoản', qr.soTaiKhoan)}
+            style={({ pressed }) => [styles.copyPill, pressed && styles.copyPillPressed]}
           >
-            <Text style={styles.copyLink}>Sao chép số tiền</Text>
+            <SymbolView
+              name={{ ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }}
+              size={14}
+              tintColor={color.primary}
+            />
+            <Text style={styles.copyPillText}>Sao chép</Text>
           </Pressable>
         </View>
 
-        <View style={styles.copyBlock}>
-          <KeyValueRow label="Nội dung chuyển khoản" value={qr.maThamChieu} selectable />
+        <View style={styles.copyRow}>
+          <View style={styles.copyMeta}>
+            <Text style={styles.copyLabel}>Số tiền còn thiếu</Text>
+            <Text style={styles.copyValue}>{formatVnd(qr.soConThieu)}</Text>
+          </View>
           <Pressable
             accessibilityRole="button"
-            onPress={() => void handleCopy('Nội dung chuyển khoản', qr.maThamChieu)}
+            accessibilityLabel="Sao chép số tiền"
+            hitSlop={8}
+            onPress={() => void handleCopy('Số tiền', String(qr.soConThieu))}
+            style={({ pressed }) => [styles.copyPill, pressed && styles.copyPillPressed]}
           >
-            <Text style={styles.copyLink}>Sao chép nội dung</Text>
+            <SymbolView
+              name={{ ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }}
+              size={14}
+              tintColor={color.primary}
+            />
+            <Text style={styles.copyPillText}>Sao chép</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.copyRow}>
+          <View style={styles.copyMeta}>
+            <Text style={styles.copyLabel}>Nội dung chuyển khoản</Text>
+            <Text selectable style={styles.copyValueHighlight}>
+              {qr.maThamChieu}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Sao chép nội dung chuyển khoản"
+            hitSlop={8}
+            onPress={() => void handleCopy('Nội dung chuyển khoản', qr.maThamChieu)}
+            style={({ pressed }) => [styles.copyPill, pressed && styles.copyPillPressed]}
+          >
+            <SymbolView
+              name={{ ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }}
+              size={14}
+              tintColor={color.primary}
+            />
+            <Text style={styles.copyPillText}>Sao chép</Text>
           </Pressable>
         </View>
       </Card>
@@ -212,46 +389,135 @@ export default function VietQrPaymentScreen() {
       <ReportTransferModal
         visible={reportOpen}
         maPhieu={qr.maPhieu}
-        tenPhong="Phiếu báo phí"
-        kyThang={qr.maThamChieu}
+        subtitle={`Mã tham chiếu ${qr.maThamChieu}`}
         soConThieu={qr.soConThieu}
         onClose={() => setReportOpen(false)}
         onSaved={() => {
           setReportOpen(false);
-          router.replace(`/thu-phi/phieu/${maPhieu}`);
+          if (router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace(`/thu-phi/phieu/${maPhieu}`);
+          }
         }}
       />
     </Screen>
   );
 }
 
-const { color, space } = theme;
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
+  qrCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  qrHeaderLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: color.primary,
+  },
   qrFrame: {
     alignSelf: 'center',
-    width: 240,
-    height: 240,
-    borderRadius: 12,
-    backgroundColor: color.white,
+    width: 248,
+    height: 248,
+    borderRadius: radius.lg,
+    backgroundColor: color.surface,
     borderWidth: 1,
     borderColor: color.border,
-    padding: space.small,
+    padding: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   qrImage: { width: '100%', height: '100%' },
+  amountWrap: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  amountCaption: {
+    fontSize: 13,
+    color: color.subtle,
+    fontWeight: '500',
+  },
   amountHighlight: {
-    fontSize: 22,
+    fontSize: 26,
     fontWeight: '700',
     color: color.primary,
     textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
-  copyBlock: { gap: 4 },
-  copyLink: {
-    fontSize: 14,
+  divider: {
+    height: 1,
+    backgroundColor: color.divider,
+  },
+  copyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.md,
+  },
+  copyMeta: {
+    flex: 1,
+    gap: 2,
+  },
+  copyLabel: {
+    fontSize: 13,
+    color: color.subtle,
+    fontWeight: '500',
+  },
+  copyValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: color.text,
+    fontVariant: ['tabular-nums'],
+  },
+  copyValueHighlight: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: color.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  copyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    backgroundColor: color.primarySoft,
+    borderWidth: 1,
+    borderColor: color.primaryBorder,
+  },
+  copyPillPressed: {
+    backgroundColor: '#DBEAFE',
+  },
+  copyPillText: {
+    fontSize: 13,
     fontWeight: '600',
     color: color.primary,
-    textAlign: 'right',
   },
   stack: { gap: space.small },
+  autoPollHint: {
+    fontSize: 12,
+    color: color.muted,
+    textAlign: 'center',
+  },
+  successWrap: {
+    alignItems: 'center',
+    gap: space.small,
+    paddingVertical: space.md,
+  },
+  successTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#047857',
+    textAlign: 'center',
+  },
+  successBody: {
+    fontSize: 15,
+    lineHeight: 22,
+    color: color.muted,
+    textAlign: 'center',
+  },
 });

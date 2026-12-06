@@ -334,6 +334,7 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
       data: {
         maNhaTro: nhaTro.maNhaTro,
         tenPhong: 'P101',
+        khuDay: 'Dãy 1',
         soNguoiToiDa: 2,
         giaThueNiemYet: 3000000,
         trangThai: TrangThaiPhong.DANG_THUE,
@@ -343,6 +344,7 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
       data: {
         maNhaTro: nhaTro.maNhaTro,
         tenPhong: 'P102',
+        khuDay: 'Dãy 1',
         soNguoiToiDa: 2,
         giaThueNiemYet: 2500000,
         trangThai: TrangThaiPhong.DANG_THUE,
@@ -352,6 +354,7 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
       data: {
         maNhaTro: nhaTro.maNhaTro,
         tenPhong: 'P103',
+        khuDay: 'Dãy 1',
         soNguoiToiDa: 2,
         giaThueNiemYet: 2200000,
         trangThai: TrangThaiPhong.TRONG,
@@ -610,19 +613,19 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
 
     // Phòng nhà A: 1 DANG_THUE, 1 DA_GIU_CHO; nhà B: 1 TRONG, 1 TAM_NGUNG
     const pA1 = await prisma.phong.create({
-      data: { maNhaTro: house1.maNhaTro, tenPhong: 'A1', soNguoiToiDa: 2, giaThueNiemYet: 3000000, trangThai: TrangThaiPhong.DANG_THUE },
+      data: { maNhaTro: house1.maNhaTro, tenPhong: 'A1', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 3000000, trangThai: TrangThaiPhong.DANG_THUE },
     });
     const pA2 = await prisma.phong.create({
-      data: { maNhaTro: house1.maNhaTro, tenPhong: 'A2', soNguoiToiDa: 2, giaThueNiemYet: 2500000, trangThai: TrangThaiPhong.DA_GIU_CHO },
+      data: { maNhaTro: house1.maNhaTro, tenPhong: 'A2', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2500000, trangThai: TrangThaiPhong.DA_GIU_CHO },
     });
     const pB1 = await prisma.phong.create({
-      data: { maNhaTro: house2.maNhaTro, tenPhong: 'B1', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.TRONG },
+      data: { maNhaTro: house2.maNhaTro, tenPhong: 'B1', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.TRONG },
     });
     await prisma.phong.create({
-      data: { maNhaTro: house2.maNhaTro, tenPhong: 'B2', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.TAM_NGUNG },
+      data: { maNhaTro: house2.maNhaTro, tenPhong: 'B2', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.TAM_NGUNG },
     });
     const pAlien = await prisma.phong.create({
-      data: { maNhaTro: alienHouse.maNhaTro, tenPhong: 'Z1', soNguoiToiDa: 2, giaThueNiemYet: 5000000, trangThai: TrangThaiPhong.DANG_THUE },
+      data: { maNhaTro: alienHouse.maNhaTro, tenPhong: 'Z1', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 5000000, trangThai: TrangThaiPhong.DANG_THUE },
     });
 
     // Hợp đồng hiệu lực tại pA1 (cọc đang giữ = 3.000.000)
@@ -940,13 +943,13 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
       },
     });
     const r1 = await prisma.phong.create({
-      data: { maNhaTro: house.maNhaTro, tenPhong: 'P1', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.DANG_THUE },
+      data: { maNhaTro: house.maNhaTro, tenPhong: 'P1', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.DANG_THUE },
     });
     const r2 = await prisma.phong.create({
-      data: { maNhaTro: house.maNhaTro, tenPhong: 'P2', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.DANG_THUE },
+      data: { maNhaTro: house.maNhaTro, tenPhong: 'P2', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.DANG_THUE },
     });
     const rEmpty = await prisma.phong.create({
-      data: { maNhaTro: house.maNhaTro, tenPhong: 'P3', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.TRONG },
+      data: { maNhaTro: house.maNhaTro, tenPhong: 'P3', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2000000, trangThai: TrangThaiPhong.TRONG },
     });
 
     await prisma.hopDong.create({
@@ -1098,6 +1101,7 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
       data: {
         maNhaTro: otherHouse.maNhaTro,
         tenPhong: 'K1',
+        khuDay: 'Dãy 1',
         soNguoiToiDa: 1,
         giaThueNiemYet: 2500000,
         trangThai: TrangThaiPhong.DANG_THUE,
@@ -1143,5 +1147,117 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
     assert.equal(tenantRoleMsgs.length, 1);
     assert.equal(tenantRoleMsgs[0]!.maNhaTro, otherHouse.maNhaTro);
     assert.equal(tenantRoleMsgs[0]!.tieuDe, 'Thông báo từ chủ trọ khác');
+  });
+
+  it('Cập nhật chi phí sự cố sau hoàn tất, query rỗng hợp lệ và không đẩy push khi transaction rollback', async () => {
+    const landlord = await createAccountWithToken(TEST_PHONES[0]!, 'Chủ Trọ F Extra', VaiTro.CHU_TRO);
+    const tenant = await createAccountWithToken(TEST_PHONES[1]!, 'Khách F Extra', VaiTro.KHACH_THUE);
+    await prisma.taiKhoan.update({
+      where: { maTaiKhoan: tenant.tk.maTaiKhoan },
+      data: { maThietBiNhanThongBao: 'ExponentPushToken[f-extra]' },
+    });
+
+    const house = await prisma.nhaTro.create({
+      data: {
+        maTaiKhoan: landlord.tk.maTaiKhoan,
+        tenNhaTro: 'Nhà Trọ F Extra',
+        diaChi: '99 Lý Thường Kiệt',
+        ngayLapPhieu: 1,
+        soNgayHanThanhToan: 5,
+      },
+    });
+    const room = await prisma.phong.create({
+      data: {
+        maNhaTro: house.maNhaTro,
+        tenPhong: 'F101',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_500_000,
+        trangThai: TrangThaiPhong.DANG_THUE,
+      },
+    });
+    await prisma.hopDong.create({
+      data: {
+        maPhong: room.maPhong,
+        ngayBatDau: isoDateOnlyToDate('2026-11-01'),
+        ngayKetThuc: isoDateOnlyToDate('2027-11-01'),
+        giaThue: 2_500_000,
+        tienCoc: 2_500_000,
+        trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+        thanhVien: {
+          create: { hoTen: tenant.tk.hoTen, maTaiKhoan: tenant.tk.maTaiKhoan, laNguoiDungTen: true },
+        },
+      },
+    });
+
+    // 1. Sự cố cập nhật chi phí sau khi đã HOAN_TAT phải gửi thông báo cập nhật cho khách
+    const createSc = await api('POST', `/api/nha-tro/${house.maNhaTro}/su-co`, {
+      token: landlord.token,
+      body: { maPhong: room.maPhong, moTa: 'Sửa ống nước bồn rửa' },
+    });
+    assert.equal(createSc.status, 201);
+    const maSuCo = createSc.data!.maSuCo as number;
+
+    const completeSc = await api('PATCH', `/api/su-co/${maSuCo}`, {
+      token: landlord.token,
+      body: {
+        trangThai: TrangThaiSuCo.HOAN_TAT,
+        ketQua: 'Đã thay ống',
+        benChiuChiPhi: BenChiuChiPhi.KHACH_THUE,
+        chiPhi: 200_000,
+      },
+    });
+    assert.equal(completeSc.status, 200);
+    const notiAfterComplete = await prisma.thongBaoNguoiNhan.count({
+      where: { maTaiKhoan: tenant.tk.maTaiKhoan },
+    });
+
+    const updateCostSc = await api('PATCH', `/api/su-co/${maSuCo}`, {
+      token: landlord.token,
+      body: { chiPhi: 350_000 },
+    });
+    assert.equal(updateCostSc.status, 200);
+    const notiAfterCostEdit = await prisma.thongBaoNguoiNhan.count({
+      where: { maTaiKhoan: tenant.tk.maTaiKhoan },
+    });
+    assert.equal(notiAfterCostEdit, notiAfterComplete + 1);
+
+    // 2. Chấp nhận tham số query rỗng across su-co, thu-chi, thong-ke, thong-bao
+    const emptyQueries = await Promise.all([
+      api('GET', `/api/nha-tro/${house.maNhaTro}/su-co?trangThai=`, { token: landlord.token }),
+      api('GET', `/api/nha-tro/${house.maNhaTro}/thu-chi?loai=&tuNgay=&denNgay=`, { token: landlord.token }),
+      api('GET', '/api/thong-ke?maNhaTro=&tuNgay=&denNgay=', { token: landlord.token }),
+      api('GET', `/api/thong-bao?chuaDoc=`, { token: tenant.token }),
+    ]);
+    for (const res of emptyQueries) {
+      assert.equal(res.status, 200);
+    }
+
+    // 3. Transaction rollback không được đẩy push notification ra ngoài
+    let pushCalls = 0;
+    setPushSenderForTest({
+      async send() {
+        pushCalls += 1;
+      },
+    });
+    try {
+      const { createNotificationInTx } = await import('../src/modules/thong-bao/thong-bao.helper.js');
+      await assert.rejects(() =>
+        prisma.$transaction(async (tx) => {
+          await createNotificationInTx(tx, {
+            maNhaTro: house.maNhaTro,
+            loaiThongBao: LoaiThongBao.CHUNG,
+            tieuDe: 'Push ma',
+            noiDung: 'Không được gửi khi rollback',
+            recipientAccountIds: [tenant.tk.maTaiKhoan],
+          });
+          throw new Error('SIMULATED_ROLLBACK');
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(pushCalls, 0);
+    } finally {
+      resetPushSender();
+    }
   });
 });

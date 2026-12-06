@@ -1,8 +1,8 @@
 // SCR-54
-import { LoaiPhieu, TrangThaiPhieuBaoPhi } from '@lvtn/shared';
+import { LoaiPhieu, TrangThaiPhieuBaoPhi, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Screen, theme } from '@/components/auth-ui';
 import {
@@ -18,7 +18,10 @@ import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   formatKyThangVi,
+  getInvoiceRefundAmount,
   getPhieuStatusMeta,
+  isLiquidationRefundInvoice,
+  isLiquidationZeroSettlement,
   listPhieuKhachThue,
   type PhieuSummaryDto,
 } from '@/lib/billing-api';
@@ -27,13 +30,14 @@ import {
   listHopDongKhachThue,
   type HopDongSummaryDto,
 } from '@/lib/contract-api';
-import { formatVnd } from '@/lib/property-api';
+import { formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 
 type InvoiceFilter = 'ALL' | 'UNPAID' | 'PAID' | 'THANH_LY';
 
 export default function TenantInvoicesTabScreen() {
   const router = useRouter();
-  const { request } = useAuth();
+  const { request, session } = useAuth();
+  const isTenant = session?.vaiTro === VaiTro.KHACH_THUE;
 
   const [contracts, setContracts] = useState<HopDongSummaryDto[]>([]);
   const [invoices, setInvoices] = useState<PhieuSummaryDto[]>([]);
@@ -55,24 +59,38 @@ export default function TenantInvoicesTabScreen() {
   }, [request]);
 
   const reload = useCallback(() => {
+    if (!isTenant) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError('');
     void fetchData()
       .then((res) => {
         setContracts(res.contracts);
+        setSelectedContractId((prev) =>
+          prev === 'ALL' || res.contracts.some((c) => c.maHopDong === prev) ? prev : 'ALL',
+        );
         setInvoices(res.invoices);
       })
       .catch((err) => setLoadError(errorMessage(err)))
       .finally(() => setLoading(false));
-  }, [fetchData]);
+  }, [fetchData, isTenant]);
 
   useFocusEffect(
     useCallback(() => {
+      if (!isTenant) {
+        setLoading(false);
+        return;
+      }
       let active = true;
       void fetchData()
         .then((res) => {
           if (!active) return;
           setContracts(res.contracts);
+          setSelectedContractId((prev) =>
+            prev === 'ALL' || res.contracts.some((c) => c.maHopDong === prev) ? prev : 'ALL',
+          );
           setInvoices(res.invoices);
           setLoadError('');
         })
@@ -85,7 +103,7 @@ export default function TenantInvoicesTabScreen() {
       return () => {
         active = false;
       };
-    }, [fetchData]),
+    }, [fetchData, isTenant]),
   );
 
   const byContract =
@@ -109,16 +127,25 @@ export default function TenantInvoicesTabScreen() {
   const totalDebt = byContract
     .filter((inv) => inv.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH)
     .reduce((sum, inv) => sum + inv.soConThieu, 0);
+  const totalRefund = byContract
+    .filter((inv) => inv.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH)
+    .reduce((sum, inv) => sum + getInvoiceRefundAmount(inv), 0);
+
+  const hasMultipleHouses = new Set(contracts.map((c) => c.tenNhaTro)).size >= 2;
 
   return (
-    <Screen title="Phiếu báo phí">
+    <Screen title="Phiếu báo phí" inTab>
       {loading && invoices.length === 0 ? <LoadingBox /> : null}
       {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
 
       {!loadError ? (
         <>
           {contracts.length >= 2 ? (
-            <View style={styles.chipRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterScrollRow}
+            >
               <Chip
                 label="Tất cả phòng"
                 selected={selectedContractId === 'ALL'}
@@ -127,46 +154,61 @@ export default function TenantInvoicesTabScreen() {
               {contracts.map((hd) => (
                 <Chip
                   key={hd.maHopDong}
-                  label={`${hd.tenPhong} · ${hd.tenNhaTro}`}
+                  label={`${formatTenPhongDisplay(hd.tenPhong)}${hasMultipleHouses ? ` · ${hd.tenNhaTro}` : ''}`}
                   selected={selectedContractId === hd.maHopDong}
                   onPress={() => setSelectedContractId(hd.maHopDong)}
                 />
               ))}
-            </View>
+            </ScrollView>
           ) : null}
 
-          <Card>
-            <KeyValueRow
-              label="Tổng còn thiếu"
-              value={totalDebt > 0 ? formatVnd(totalDebt) : '0 đ'}
-            />
-          </Card>
+          {!loading || invoices.length > 0 ? (
+            <Card>
+              <KeyValueRow
+                label="Khách cần đóng thêm"
+                value={totalDebt > 0 ? formatVnd(totalDebt) : '0 đ'}
+              />
+              {totalRefund > 0 ? (
+                <KeyValueRow
+                  label="Chủ trọ cần hoàn lại"
+                  value={formatVnd(totalRefund)}
+                />
+              ) : null}
+            </Card>
+          ) : null}
 
-          <View style={styles.chipRow}>
-            <Chip
-              label="Tất cả"
-              selected={statusFilter === 'ALL'}
-              onPress={() => setStatusFilter('ALL')}
-            />
-            <Chip
-              label="Còn thiếu"
-              selected={statusFilter === 'UNPAID'}
-              onPress={() => setStatusFilter('UNPAID')}
-            />
-            <Chip
-              label="Đã thanh toán"
-              selected={statusFilter === 'PAID'}
-              onPress={() => setStatusFilter('PAID')}
-            />
-            <Chip
-              label="Thanh lý"
-              selected={statusFilter === 'THANH_LY'}
-              onPress={() => setStatusFilter('THANH_LY')}
-            />
-          </View>
+          {byContract.length > 0 || statusFilter !== 'ALL' ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterScrollRow}
+            >
+              <Chip
+                label="Tất cả"
+                selected={statusFilter === 'ALL'}
+                onPress={() => setStatusFilter('ALL')}
+              />
+              <Chip
+                label="Còn thiếu"
+                selected={statusFilter === 'UNPAID'}
+                onPress={() => setStatusFilter('UNPAID')}
+              />
+              <Chip
+                label="Đã thanh toán"
+                selected={statusFilter === 'PAID'}
+                onPress={() => setStatusFilter('PAID')}
+              />
+              <Chip
+                label="Thanh lý"
+                selected={statusFilter === 'THANH_LY'}
+                onPress={() => setStatusFilter('THANH_LY')}
+              />
+            </ScrollView>
+          ) : null}
 
           {!loading && filtered.length === 0 ? (
             <EmptyBox
+              icon={{ ios: 'doc.text', android: 'receipt_long' }}
               title="Chưa có phiếu báo phí"
               description="Phiếu báo phí hằng tháng hoặc phiếu thanh lý đã phát hành sẽ hiển thị tại đây."
             />
@@ -180,17 +222,39 @@ export default function TenantInvoicesTabScreen() {
                   <View style={styles.flexOne}>
                     <Text style={styles.cardTitle}>
                       {inv.loaiPhieu === LoaiPhieu.THANH_LY
-                        ? `Phiếu thanh lý · ${inv.tenPhong}`
-                        : `${formatKyThangVi(inv.kyThang)} · ${inv.tenPhong}`}
+                        ? `Phiếu thanh lý · ${formatTenPhongDisplay(inv.tenPhong)}`
+                        : `${formatKyThangVi(inv.kyThang)} · ${formatTenPhongDisplay(inv.tenPhong)}`}
                     </Text>
-                    <Text style={styles.metaText}>{inv.tenNhaTro}</Text>
+                    {hasMultipleHouses ? (
+                      <Text style={styles.metaText}>{inv.tenNhaTro}</Text>
+                    ) : null}
                   </View>
                   <StatusBadge meta={getPhieuStatusMeta(inv)} />
                 </View>
 
-                <KeyValueRow label="Tổng cộng" value={formatVnd(inv.tongTien)} />
-                <KeyValueRow label="Đã thanh toán" value={formatVnd(inv.soDaTra)} />
-                <KeyValueRow label="Còn thiếu" value={formatVnd(inv.soConThieu)} />
+                {isLiquidationRefundInvoice(inv) ? (
+                  <>
+                    <KeyValueRow
+                      label="Chủ trọ cần hoàn cọc"
+                      value={formatVnd(getInvoiceRefundAmount(inv))}
+                    />
+                    <KeyValueRow label="Khách cần đóng thêm" value="0 đ" />
+                  </>
+                ) : isLiquidationZeroSettlement(inv) ? (
+                  <>
+                    <KeyValueRow label="Tổng quyết toán" value="0 đ (Đã bù trừ cọc)" />
+                    <KeyValueRow label="Khách cần đóng thêm" value="0 đ" />
+                  </>
+                ) : (
+                  <>
+                    <KeyValueRow label="Tổng cộng" value={formatVnd(inv.tongTien)} />
+                    <KeyValueRow label="Đã thanh toán" value={formatVnd(inv.soDaTra)} />
+                    <KeyValueRow label="Còn thiếu" value={formatVnd(inv.soConThieu)} />
+                    {inv.soTienDu > 0 ? (
+                      <KeyValueRow label="Tiền dư cần hoàn" value={formatVnd(inv.soTienDu)} />
+                    ) : null}
+                  </>
+                )}
                 {inv.hanThanhToan ? (
                   <KeyValueRow label="Hạn thanh toán" value={formatDateVi(inv.hanThanhToan)} />
                 ) : null}
@@ -208,7 +272,12 @@ export default function TenantInvoicesTabScreen() {
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
+  filterScrollRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.small,
+    paddingVertical: 2,
+  },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

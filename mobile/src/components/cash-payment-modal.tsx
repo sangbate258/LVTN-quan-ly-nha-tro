@@ -1,6 +1,6 @@
 // SCR-36
 import { useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
@@ -13,7 +13,7 @@ import {
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatVnd, recordCashPayment } from '@/lib/billing-api';
-import { parseNonNegativeInt } from '@/lib/property-api';
+import { formatTenPhongDisplay, parseNonNegativeInt } from '@/lib/property-api';
 
 function CashPaymentContent({
   maPhieu,
@@ -40,6 +40,7 @@ function CashPaymentContent({
   const [error, setError] = useState('');
 
   async function handleSave() {
+    if (saving) return;
     setError('');
     const amount = parseNonNegativeInt(soTienText);
     if (amount === null || amount <= 0) {
@@ -67,51 +68,67 @@ function CashPaymentContent({
   }
 
   return (
-    <SafeAreaView style={styles.overlay}>
-      <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
-        <View accessibilityViewIsModal style={styles.dialog}>
-          <Text accessibilityRole="header" style={styles.title}>
-            Thu tiền mặt
-          </Text>
-          <Body>
-            {tenPhong} • Kỳ {kyThang} • Còn thiếu: {formatVnd(soConThieu)}
-          </Body>
+    <Modal
+      visible
+      transparent
+      onRequestClose={() => {
+        if (!saving) onClose();
+      }}
+    >
+      <SafeAreaView style={styles.overlay}>
+        <KeyboardAvoidingView
+          style={styles.fill}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
+            <View accessibilityViewIsModal style={styles.dialog}>
+              <Text accessibilityRole="header" style={styles.title}>
+                Thu tiền mặt
+              </Text>
+              <Body>
+                {formatTenPhongDisplay(tenPhong)} • Kỳ {kyThang} • Còn thiếu: {formatVnd(soConThieu)}
+              </Body>
 
-          <TextField
-            label="Số tiền thực nhận (đồng)"
-            value={soTienText}
-            onChangeText={setSoTienText}
-            keyboardType="number-pad"
-            placeholder="Nhập số tiền khách đưa"
-          />
-          <TextField
-            label="Họ tên người trả (không bắt buộc)"
-            value={tenNguoiTra}
-            onChangeText={setTenNguoiTra}
-            autoCapitalize="words"
-            maxLength={100}
-            placeholder="Ví dụ: Nguyễn Văn A"
-          />
-          <TextField
-            label="Ghi chú (không bắt buộc)"
-            value={ghiChu}
-            onChangeText={setGhiChu}
-            autoCapitalize="sentences"
-            maxLength={255}
-            placeholder="Ví dụ: Thu trực tiếp tại phòng"
-          />
+              <TextField
+                label="Số tiền thực nhận (đồng)"
+                money
+                editable={!saving}
+                value={soTienText}
+                onChangeText={setSoTienText}
+                placeholder="Nhập số tiền khách đưa"
+              />
+              <TextField
+                label="Họ tên người trả (không bắt buộc)"
+                editable={!saving}
+                value={tenNguoiTra}
+                onChangeText={setTenNguoiTra}
+                autoCapitalize="words"
+                maxLength={100}
+                placeholder="Ví dụ: Nguyễn Văn A"
+              />
+              <TextField
+                label="Ghi chú (không bắt buộc)"
+                editable={!saving}
+                value={ghiChu}
+                onChangeText={setGhiChu}
+                autoCapitalize="sentences"
+                maxLength={255}
+                placeholder="Ví dụ: Thu trực tiếp tại phòng"
+              />
 
-          <FormError message={error} />
+              <FormError message={error} />
 
-          <Button
-            title={saving ? 'Đang ghi nhận…' : 'Xác nhận đã thu'}
-            disabled={saving}
-            onPress={handleSave}
-          />
-          <Button title="Hủy" secondary disabled={saving} onPress={onClose} />
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+              <Button
+                title={saving ? 'Đang ghi nhận…' : 'Xác nhận đã thu'}
+                disabled={saving}
+                onPress={handleSave}
+              />
+              <Button title="Hủy" secondary disabled={saving} onPress={onClose} />
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -136,32 +153,32 @@ export function CashPaymentModal({
 }) {
   if (!visible || maPhieu === null) return null;
   return (
-    <Modal visible transparent onRequestClose={onClose}>
-      <CashPaymentContent
-        key={`${maPhieu}-${soConThieu}`}
-        maPhieu={maPhieu}
-        tenPhong={tenPhong}
-        kyThang={kyThang}
-        soConThieu={soConThieu}
-        defaultPayerName={defaultPayerName ?? null}
-        onClose={onClose}
-        onSaved={onSaved}
-      />
-    </Modal>
+    <CashPaymentContent
+      key={`${maPhieu}-${soConThieu}`}
+      maPhieu={maPhieu}
+      tenPhong={tenPhong}
+      kyThang={kyThang}
+      soConThieu={soConThieu}
+      defaultPayerName={defaultPayerName ?? null}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
   );
 }
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(25, 36, 55, 0.55)' },
+  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  fill: { flex: 1 },
   center: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: space.large },
   dialog: {
     width: '100%',
     maxWidth: 460,
-    borderRadius: 12,
-    backgroundColor: color.background,
+    borderRadius: theme.radius.xl,
+    backgroundColor: color.surface,
     padding: space.large,
     gap: space.medium,
+    ...theme.shadow.modal,
   },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
 });

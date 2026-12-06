@@ -7,9 +7,10 @@ import {
   TrangThaiThanhToan,
   extractMaPhieuFromContent,
   formatMaThamChieu,
+  formatTenPhongDisplay,
 } from '@lvtn/shared';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { parseVietnamDateTime } from '../../lib/date.js';
+import { formatKyThangVi, parseVietnamDateTime } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
@@ -238,7 +239,8 @@ export async function handleBankWebhook(
       }
 
       if (inv.trangThai === TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY) {
-        const lyDo = `Phiếu ${formatMaThamChieu(inv.maPhieu)} (${inv.tenPhong} - ${inv.kyThang}) đã được chuyển vào phiếu thanh lý.`;
+        const phongDisplay = formatTenPhongDisplay(inv.tenPhong, false);
+        const lyDo = `Phiếu ${formatMaThamChieu(inv.maPhieu)} (${formatTenPhongDisplay(inv.tenPhong)} - ${formatKyThangVi(inv.kyThang)}) đã được chuyển vào phiếu thanh lý.`;
         const created = await tx.giaoDichNganHang.create({
           data: {
             maTaiKhoan,
@@ -254,8 +256,8 @@ export async function handleBankWebhook(
         await createNotificationInTx(tx, {
           maNhaTro: inv.maNhaTro,
           loaiThongBao: LoaiThongBao.THANH_TOAN,
-          tieuDe: `Giao dịch ngân hàng cần đối chiếu (${inv.tenPhong})`,
-          noiDung: `Nhận ${formatVndPlain(parsed.soTien)} có mã ${formatMaThamChieu(inv.maPhieu)} nhưng phiếu đã chuyển vào thanh lý. Vui lòng đối chiếu thủ công.`,
+          tieuDe: `Giao dịch ngân hàng cần đối chiếu (${formatTenPhongDisplay(inv.tenPhong)})`,
+          noiDung: `Nhận ${formatVndPlain(parsed.soTien)} có mã ${formatMaThamChieu(inv.maPhieu)} nhưng phiếu ${phongDisplay} đã chuyển vào thanh lý. Vui lòng đối chiếu thủ công.`,
           maDoiTuong: inv.maPhieu,
           recipientAccountIds: [maTaiKhoan],
         });
@@ -298,8 +300,8 @@ export async function handleBankWebhook(
         await createNotificationInTx(tx, {
           maNhaTro: inv.maNhaTro,
           loaiThongBao: LoaiThongBao.THANH_TOAN,
-          tieuDe: `Giao dịch ngân hàng cần đối chiếu (${inv.tenPhong})`,
-          noiDung: `Nhận ${formatVndPlain(parsed.soTien)} cho phiếu ${formatMaThamChieu(inv.maPhieu)}, trùng với khoản đã xác nhận thủ công. Vui lòng kiểm tra để khớp hoặc ghi nhận thêm.`,
+          tieuDe: `Giao dịch ngân hàng cần đối chiếu (${formatTenPhongDisplay(inv.tenPhong)})`,
+          noiDung: `Nhận ${formatVndPlain(parsed.soTien)} cho phiếu ${formatMaThamChieu(inv.maPhieu)} (${formatTenPhongDisplay(inv.tenPhong, false)}), trùng với khoản đã xác nhận thủ công. Vui lòng kiểm tra để khớp hoặc ghi nhận thêm.`,
           maDoiTuong: inv.maPhieu,
           recipientAccountIds: [maTaiKhoan],
         });
@@ -353,8 +355,8 @@ export async function handleBankWebhook(
       await createNotificationInTx(tx, {
         maNhaTro: inv.maNhaTro,
         loaiThongBao: LoaiThongBao.THANH_TOAN,
-        tieuDe: `Đã nhận chuyển khoản ${inv.tenPhong} kỳ ${inv.kyThang}`,
-        noiDung: `Hệ thống đã tự động xác nhận chuyển khoản ${formatVndPlain(parsed.soTien)} cho phiếu ${inv.kyThang} phòng ${inv.tenPhong} (${formatMaThamChieu(inv.maPhieu)}).`,
+        tieuDe: `Đã nhận chuyển khoản ${formatTenPhongDisplay(inv.tenPhong, false)} (${formatKyThangVi(inv.kyThang)})`,
+        noiDung: `Hệ thống đã tự động xác nhận chuyển khoản ${formatVndPlain(parsed.soTien)} cho phiếu ${formatKyThangVi(inv.kyThang)} (${formatTenPhongDisplay(inv.tenPhong, false)}, ${formatMaThamChieu(inv.maPhieu)}).`,
         maDoiTuong: inv.maPhieu,
         recipientAccountIds: recipientIds,
       });

@@ -29,12 +29,14 @@ interface AuthContextValue {
   checkingSession: boolean;
   startupError: string;
   restore: () => Promise<void>;
-  signIn: (session: Session) => Promise<void>;
+  signIn: (session: Session, options?: { firstHouseOnboarding?: boolean }) => Promise<void>;
   signOut: () => Promise<void>;
+  pendingFirstHouseOnboarding: boolean;
+  clearFirstHouseOnboarding: () => void;
   request: ReturnType<typeof createSessionClient>['request'];
   uploadImage: ReturnType<typeof createSessionClient>['uploadImage'];
   account: Pick<ReturnType<typeof createSessionClient>,
-    'getAccount' | 'updateProfile' | 'changePassword' | 'reAuth' | 'switchRole'>;
+    'refreshMe' | 'updateProfile' | 'changePassword' | 'reAuth' | 'switchRole' | 'getDeleteAccountPreview' | 'deleteLandlordAccount'>;
   otp: OtpChallenge | null;
   setOtp: Dispatch<SetStateAction<OtpChallenge | null>>;
   startOtp: (result: OtpRequired, soDienThoai: string, requestNewOtp: OtpChallenge['requestNewOtp']) => void;
@@ -49,6 +51,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [startupResult, setStartupResult] = useState<string>();
   const [otp, setOtp] = useState<OtpChallenge | null>(null);
   const [resetToken, setResetToken] = useState<string | null>(null);
+  const [pendingFirstHouseOnboarding, setPendingFirstHouseOnboarding] = useState(false);
   const [client] = useState(() => createSessionClient(async (next) => {
     await persistSession(next);
     setSession(next);
@@ -76,6 +79,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
     void registerDevicePushToken(client.request);
   }, [client, signedInUserId]);
 
+  const clearFirstHouseOnboarding = useCallback(() => {
+    setPendingFirstHouseOnboarding(false);
+  }, []);
+
   return (
     <AuthContext.Provider value={{
       session,
@@ -85,12 +92,18 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setStartupResult(undefined);
         setStartupResult(await checkStoredSession());
       },
-      signIn: async (next) => {
+      signIn: async (next, options) => {
         await client.setSession(next);
+        setPendingFirstHouseOnboarding(Boolean(options?.firstHouseOnboarding));
         setOtp(null);
         setResetToken(null);
       },
-      signOut: client.signOut,
+      signOut: async () => {
+        setPendingFirstHouseOnboarding(false);
+        await client.signOut();
+      },
+      pendingFirstHouseOnboarding,
+      clearFirstHouseOnboarding,
       request: client.request,
       uploadImage: client.uploadImage,
       account: client,

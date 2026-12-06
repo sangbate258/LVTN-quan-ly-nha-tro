@@ -1,7 +1,7 @@
 // SCR-50, SCR-51
 import { LoaiThongBao, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -36,7 +36,16 @@ import {
 function buildTargetRoute(
   loai: LoaiThongBao,
   maDoiTuong: number | null,
-): `/thu-phi/phieu/${number}` | `/su-co/${number}` | `/hop-dong/${number}` | null {
+  tieuDe: string,
+):
+  | `/thu-phi/phieu/${number}`
+  | '/thu-phi?tab=doi-soat'
+  | `/su-co/${number}`
+  | `/hop-dong/${number}`
+  | null {
+  if (loai === LoaiThongBao.THANH_TOAN && tieuDe.toLowerCase().includes('đối chiếu')) {
+    return '/thu-phi?tab=doi-soat';
+  }
   if (maDoiTuong === null) return null;
   if (
     loai === LoaiThongBao.PHIEU_BAO_PHI ||
@@ -54,72 +63,153 @@ function buildTargetRoute(
   return null;
 }
 
-export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
+export function NotificationsListView({
+  isLandlord,
+  hideTitle = false,
+  initialTab = 'HOP_THU',
+}: {
+  isLandlord: boolean;
+  hideTitle?: boolean;
+  initialTab?: 'HOP_THU' | 'DA_GUI';
+}) {
   const router = useRouter();
   const { request, session } = useAuth();
-  const { selectedHouse, selectedHouseId } = useNhaTro();
+  const { selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
 
-  const [tab, setTab] = useState<'HOP_THU' | 'DA_GUI'>('HOP_THU');
+  const [tab, setTab] = useState<'HOP_THU' | 'DA_GUI'>(initialTab);
   const [unreadOnly, setUnreadOnly] = useState(false);
 
   const [items, setItems] = useState<ThongBaoItemDto[]>([]);
   const [soChuaDoc, setSoChuaDoc] = useState(0);
-  const [sentItems, setSentItems] = useState<ThongBaoDaGuiDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [settledInboxScope, setSettledInboxScope] = useState('');
+
+  const [sentItems, setSentItems] = useState<ThongBaoDaGuiDto[]>([]);
+  const [sentLoading, setSentLoading] = useState(false);
+  const [sentError, setSentError] = useState('');
+  const [settledSentHouseId, setSettledSentHouseId] = useState<number | null>(null);
+
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
-
   const [detailModal, setDetailModal] = useState<ThongBaoDetailDto | null>(null);
 
-  const fetchData = useCallback(async () => {
-    const inboxPromise = listThongBao(request, {
-      chiChuaDoc: unreadOnly,
-      limit: 60,
-    });
-    const sentPromise =
-      isLandlord && selectedHouseId !== null
-        ? listThongBaoDaGui(request, selectedHouseId)
-        : Promise.resolve({ danhSach: [] as ThongBaoDaGuiDto[] });
-    const [inboxRes, sentRes] = await Promise.all([inboxPromise, sentPromise]);
-    return { inboxRes, sentRes };
-  }, [isLandlord, request, selectedHouseId, unreadOnly]);
+  const inboxReqIdRef = useRef(0);
+  const sentReqIdRef = useRef(0);
 
-  const reload = useCallback(() => {
+  const inboxScope = String(unreadOnly);
+  const isInboxStale = settledInboxScope !== inboxScope;
+  const effectiveInboxLoading = loading || isInboxStale;
+  const visibleInboxError = isInboxStale ? '' : loadError;
+  const visibleInboxItems = isInboxStale ? [] : items;
+
+  const isSentStale =
+    isLandlord && selectedHouseId !== null && settledSentHouseId !== selectedHouseId;
+  const effectiveSentLoading =
+    isLandlord && selectedHouseId !== null ? sentLoading || isSentStale : false;
+  const visibleSentError = isSentStale ? '' : sentError;
+  const visibleSentItems = isSentStale ? [] : sentItems;
+
+  const reloadInbox = useCallback(async () => {
+    const reqId = ++inboxReqIdRef.current;
+    const targetScope = inboxScope;
     setLoadError('');
-    void fetchData()
-      .then(({ inboxRes, sentRes }) => {
-        setItems(inboxRes.danhSach);
-        setSoChuaDoc(inboxRes.soChuaDoc);
-        emitUnreadCount(inboxRes.soChuaDoc);
-        setSentItems(sentRes.danhSach);
-      })
-      .catch((err) => setLoadError(errorMessage(err)))
-      .finally(() => setLoading(false));
-  }, [fetchData]);
+    setLoading(true);
+    try {
+      const inboxRes = await listThongBao(request, {
+        chiChuaDoc: unreadOnly,
+        limit: 60,
+      });
+      if (reqId !== inboxReqIdRef.current) return;
+      setItems(inboxRes.danhSach);
+      setSoChuaDoc(inboxRes.soChuaDoc);
+      emitUnreadCount(inboxRes.soChuaDoc);
+      setSettledInboxScope(targetScope);
+    } catch (err) {
+      if (reqId !== inboxReqIdRef.current) return;
+      setLoadError(errorMessage(err));
+      setSettledInboxScope(targetScope);
+    } finally {
+      if (reqId === inboxReqIdRef.current) setLoading(false);
+    }
+  }, [inboxScope, request, unreadOnly]);
+
+  const reloadSent = useCallback(async () => {
+    if (!isLandlord || houseLoading || selectedHouseId === null) return;
+    const reqId = ++sentReqIdRef.current;
+    const targetHouseId = selectedHouseId;
+    setSentError('');
+    setSentLoading(true);
+    try {
+      const sentRes = await listThongBaoDaGui(request, selectedHouseId);
+      if (reqId !== sentReqIdRef.current) return;
+      setSentItems(sentRes.danhSach);
+      setSettledSentHouseId(targetHouseId);
+    } catch (err) {
+      if (reqId !== sentReqIdRef.current) return;
+      setSentError(errorMessage(err));
+      setSettledSentHouseId(targetHouseId);
+    } finally {
+      if (reqId === sentReqIdRef.current) setSentLoading(false);
+    }
+  }, [houseLoading, isLandlord, request, selectedHouseId]);
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      void fetchData()
-        .then(({ inboxRes, sentRes }) => {
-          if (!active) return;
+      const reqId = ++inboxReqIdRef.current;
+      const targetScope = inboxScope;
+      void listThongBao(request, {
+        chiChuaDoc: unreadOnly,
+        limit: 60,
+      })
+        .then((inboxRes) => {
+          if (!active || reqId !== inboxReqIdRef.current) return;
           setItems(inboxRes.danhSach);
           setSoChuaDoc(inboxRes.soChuaDoc);
           emitUnreadCount(inboxRes.soChuaDoc);
-          setSentItems(sentRes.danhSach);
           setLoadError('');
+          setSettledInboxScope(targetScope);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active || reqId !== inboxReqIdRef.current) return;
+          setLoadError(errorMessage(err));
+          setSettledInboxScope(targetScope);
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && reqId === inboxReqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
       };
-    }, [fetchData]),
+    }, [inboxScope, request, unreadOnly]),
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isLandlord || houseLoading || selectedHouseId === null) return;
+      let active = true;
+      const reqId = ++sentReqIdRef.current;
+      const targetHouseId = selectedHouseId;
+      void listThongBaoDaGui(request, selectedHouseId)
+        .then((sentRes) => {
+          if (!active || reqId !== sentReqIdRef.current) return;
+          setSentItems(sentRes.danhSach);
+          setSentError('');
+          setSettledSentHouseId(targetHouseId);
+        })
+        .catch((err) => {
+          if (!active || reqId !== sentReqIdRef.current) return;
+          setSentError(errorMessage(err));
+          setSettledSentHouseId(targetHouseId);
+        })
+        .finally(() => {
+          if (active && reqId === sentReqIdRef.current) setSentLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, [houseLoading, isLandlord, request, selectedHouseId]),
   );
 
   async function handleOpenItem(item: ThongBaoItemDto) {
@@ -140,7 +230,7 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
       }
 
       const detail = await getThongBaoDetail(request, item.maThongBao);
-      const targetRoute = buildTargetRoute(detail.loaiThongBao, detail.maDoiTuong);
+      const targetRoute = buildTargetRoute(detail.loaiThongBao, detail.maDoiTuong, detail.tieuDe);
       const roleMatches =
         detail.doiTuongVaiTro === null || detail.doiTuongVaiTro === session?.vaiTro;
 
@@ -163,7 +253,7 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
     setBusy(true);
     try {
       await markAllThongBaoRead(request);
-      reload();
+      await reloadInbox();
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
@@ -180,12 +270,12 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
       : null;
 
   return (
-    <Screen title="Thông báo">
+    <Screen title="Thông báo" hideTitle={hideTitle}>
       {isLandlord ? (
         <View style={styles.topActions}>
           {selectedHouse ? (
             <Button
-              title={`Gửi thông báo chung (${selectedHouse.tenNhaTro})`}
+              title="Gửi thông báo chung"
               onPress={() => router.push('/thong-bao/tao')}
             />
           ) : null}
@@ -196,7 +286,7 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
               onPress={() => setTab('HOP_THU')}
             />
             <Chip
-              label={`Đã gửi (${sentItems.length})`}
+              label={`Đã gửi (${visibleSentItems.length})`}
               selected={tab === 'DA_GUI'}
               onPress={() => setTab('DA_GUI')}
             />
@@ -206,91 +296,110 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
 
       <FormError message={actionError} />
 
-      {loading ? <LoadingBox /> : null}
-      {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
-
-      {!loading && !loadError && tab === 'HOP_THU' ? (
-        <>
-          <View style={styles.filterRow}>
-            <View style={styles.chipRow}>
-              <Chip
-                label="Tất cả"
-                selected={!unreadOnly}
-                onPress={() => setUnreadOnly(false)}
-              />
-              <Chip
-                label={`Chưa đọc (${soChuaDoc})`}
-                selected={unreadOnly}
-                onPress={() => setUnreadOnly(true)}
-              />
+      {tab === 'HOP_THU' ? (
+        effectiveInboxLoading ? (
+          <LoadingBox />
+        ) : visibleInboxError ? (
+          <ErrorRetryBox message={visibleInboxError} onRetry={() => void reloadInbox()} />
+        ) : (
+          <>
+            <View style={styles.filterRow}>
+              <View style={styles.chipRow}>
+                <Chip
+                  label="Tất cả"
+                  selected={!unreadOnly}
+                  onPress={() => setUnreadOnly(false)}
+                />
+                <Chip
+                  label={`Chưa đọc (${soChuaDoc})`}
+                  selected={unreadOnly}
+                  onPress={() => setUnreadOnly(true)}
+                />
+              </View>
+              {soChuaDoc > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => void handleMarkAllRead()}
+                  style={({ pressed }) => [styles.markAllBtn, pressed && styles.pressed]}
+                >
+                  <Text style={styles.markAllText}>Đọc tất cả</Text>
+                </Pressable>
+              ) : null}
             </View>
-            {soChuaDoc > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => void handleMarkAllRead()}
-                style={({ pressed }) => [styles.markAllBtn, pressed && styles.pressed]}
-              >
-                <Text style={styles.markAllText}>Đọc tất cả</Text>
-              </Pressable>
-            ) : null}
-          </View>
 
-          {items.length === 0 ? (
-            <EmptyBox
-              title={unreadOnly ? 'Không có thông báo chưa đọc' : 'Chưa có thông báo nào'}
-              description="Các thông báo hệ thống và tin nhắn từ nhà trọ sẽ xuất hiện tại đây."
-            />
-          ) : (
-            items.map((item) => (
-              <Card key={item.maThongBao} onPress={() => void handleOpenItem(item)}>
-                <View style={styles.cardHeader}>
-                  <View style={styles.titleWrap}>
-                    {!item.daDoc ? <View style={styles.unreadDot} /> : null}
-                    <Text style={[styles.itemTitle, !item.daDoc && styles.itemTitleUnread]}>
-                      {item.tieuDe}
-                    </Text>
+            {visibleInboxItems.length === 0 ? (
+              <EmptyBox
+                icon={{ ios: 'bell', android: 'notifications' }}
+                title={unreadOnly ? 'Không có thông báo chưa đọc' : 'Chưa có thông báo nào'}
+                description="Các thông báo hệ thống và tin nhắn từ nhà trọ sẽ xuất hiện tại đây."
+              />
+            ) : (
+              visibleInboxItems.map((item) => (
+                <Card key={item.maThongBao} onPress={() => void handleOpenItem(item)}>
+                  <View style={styles.cardHeader}>
+                    <View style={styles.titleWrap}>
+                      {!item.daDoc ? <View style={styles.unreadDot} /> : null}
+                      <Text style={[styles.itemTitle, !item.daDoc && styles.itemTitleUnread]}>
+                        {item.tieuDe}
+                      </Text>
+                    </View>
+                    <StatusBadge
+                      meta={
+                        item.daDoc
+                          ? { label: 'Đã đọc', bg: '#F1F5F9', border: '#CBD5E1', text: '#475569' }
+                          : { label: 'Mới', bg: '#EFF6FF', border: '#BFDBFE', text: '#1E40AF' }
+                      }
+                    />
                   </View>
-                  <StatusBadge
-                    meta={
-                      item.daDoc
-                        ? { label: 'Đã đọc', bg: '#F1F5F9', border: '#94A3B8', text: '#475569' }
-                        : { label: 'Mới', bg: '#EFF6FF', border: '#1D4ED8', text: '#1E40AF' }
-                    }
-                  />
-                </View>
 
-                <Text style={styles.metaText}>
-                  {LOAI_THONG_BAO_LABEL[item.loaiThongBao]} • {item.tenNhaTro}
-                </Text>
-                <Text numberOfLines={2} style={styles.previewText}>
-                  {item.noiDung}
-                </Text>
-                <Text style={styles.timeText}>{formatDateTimeVi(item.thoiDiemGui)}</Text>
-              </Card>
-            ))
-          )}
-        </>
+                  <Text style={styles.metaText}>
+                    {LOAI_THONG_BAO_LABEL[item.loaiThongBao]} · {item.tenNhaTro}
+                  </Text>
+                  <Text numberOfLines={2} style={styles.previewText}>
+                    {item.noiDung}
+                  </Text>
+                  <Text style={styles.timeText}>{formatDateTimeVi(item.thoiDiemGui)}</Text>
+                </Card>
+              ))
+            )}
+          </>
+        )
       ) : null}
 
-      {!loading && !loadError && isLandlord && tab === 'DA_GUI' ? (
+      {isLandlord && tab === 'DA_GUI' ? (
         <>
           <SectionHeader
             title="Thông báo chung đã gửi"
             subtitle={selectedHouse ? selectedHouse.tenNhaTro : undefined}
           />
-          {sentItems.length === 0 ? (
+          {houseLoading && selectedHouse === null ? (
+            <LoadingBox label="Đang tải danh sách nhà trọ…" />
+          ) : selectedHouse === null ? (
             <EmptyBox
+              icon={{ ios: 'bell', android: 'notifications' }}
+              title="Chưa có nhà trọ"
+              description="Tạo nhà trọ đầu tiên để gửi thông báo chung cho khách thuê."
+              actionTitle="Tạo nhà trọ"
+              onAction={() => router.push('/nha-tro/them')}
+            />
+          ) : effectiveSentLoading ? (
+            <LoadingBox />
+          ) : visibleSentError ? (
+            <ErrorRetryBox message={visibleSentError} onRetry={() => void reloadSent()} />
+          ) : visibleSentItems.length === 0 ? (
+            <EmptyBox
+              icon={{ ios: 'bell', android: 'notifications' }}
               title="Chưa gửi thông báo chung nào"
               description="Nhấn nút Gửi thông báo chung ở trên để nhắn tin tới khách thuê."
             />
           ) : (
-            sentItems.map((sent) => (
+            visibleSentItems.map((sent) => (
               <Card key={sent.maThongBao}>
                 <Text style={styles.itemTitle}>{sent.tieuDe}</Text>
                 <Text style={styles.previewText}>{sent.noiDung}</Text>
                 <Text style={styles.metaText}>
-                  Đã đọc {sent.soDaDoc}/{sent.soNguoiNhan} người • {formatDateTimeVi(sent.thoiDiemGui)}
+                  Đã đọc {sent.soDaDoc}/{sent.soNguoiNhan} người · {formatDateTimeVi(sent.thoiDiemGui)}
                 </Text>
               </Card>
             ))
@@ -304,13 +413,13 @@ export function NotificationsListView({ isLandlord }: { isLandlord: boolean }) {
         onRequestClose={() => setDetailModal(null)}
       >
         <SafeAreaView style={styles.overlay}>
-          <ScrollView contentContainerStyle={styles.center}>
+          <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
             <View accessibilityViewIsModal style={styles.dialog}>
               {detailModal ? (
                 <>
                   <Text style={styles.modalTitle}>{detailModal.tieuDe}</Text>
                   <Text style={styles.metaText}>
-                    {LOAI_THONG_BAO_LABEL[detailModal.loaiThongBao]} • {detailModal.tenNhaTro} •{' '}
+                    {LOAI_THONG_BAO_LABEL[detailModal.loaiThongBao]} · {detailModal.tenNhaTro} ·{' '}
                     {formatDateTimeVi(detailModal.thoiDiemGui)}
                   </Text>
                   <Body>{detailModal.noiDung}</Body>
@@ -371,7 +480,7 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 14, color: color.muted },
   previewText: { fontSize: 15, color: color.text, lineHeight: 22 },
   timeText: { fontSize: 13, color: color.muted },
-  overlay: { flex: 1, backgroundColor: 'rgba(25, 36, 55, 0.55)' },
+  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
   center: {
     flexGrow: 1,
     alignItems: 'center',
@@ -381,10 +490,11 @@ const styles = StyleSheet.create({
   dialog: {
     width: '100%',
     maxWidth: 460,
-    borderRadius: 12,
-    backgroundColor: color.background,
+    borderRadius: theme.radius.xl,
+    backgroundColor: color.surface,
     padding: space.large,
     gap: space.medium,
+    ...theme.shadow.modal,
   },
   modalTitle: { fontSize: 20, fontWeight: '700', color: color.text },
 });

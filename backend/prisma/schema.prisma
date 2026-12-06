@@ -174,7 +174,7 @@ model Phong {
   maPhong        Int            @id @default(autoincrement())
   maNhaTro       Int
   tenPhong       String         @db.VarChar(50)
-  khuDay         String?        @db.VarChar(50)
+  khuDay         String         @db.VarChar(50)
   dienTich       Decimal?       @db.Decimal(6, 2)
   soNguoiToiDa   Int
   giaThueNiemYet Decimal        @db.Decimal(15, 0)
@@ -281,8 +281,8 @@ model ChiSoDienNuoc {
   ngayGhi     DateTime         @db.Date
   chiSoDien   Int?
   chiSoNuoc   Int?
-  hinhAnhDien String?          @db.VarChar(255)
-  hinhAnhNuoc String?          @db.VarChar(255)
+  hinhAnhDien Json?
+  hinhAnhNuoc Json?
   ngayTao     DateTime         @default(now()) @db.DateTime(0)
 
   phong        Phong          @relation(fields: [maPhong], references: [maPhong], onDelete: Restrict)

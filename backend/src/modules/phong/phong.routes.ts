@@ -53,6 +53,19 @@ phongRouter.post('/:maPhong/giu-cho', async (req, res) => {
   res.json(result);
 });
 
+phongRouter.patch('/:maPhong/giu-cho', async (req, res) => {
+  const maPhong = parsePositiveIntParam(req.params.maPhong, 'Mã phòng');
+  const input = giuChoSchema.parse(req.body ?? {});
+  const result = await phongService.updateGhiChuGiuCho(maPhong, req.auth!.maTaiKhoan, input);
+  res.json(result);
+});
+
+phongRouter.delete('/:maPhong', async (req, res) => {
+  const maPhong = parsePositiveIntParam(req.params.maPhong, 'Mã phòng');
+  const result = await phongService.deletePhong(maPhong, req.auth!.maTaiKhoan);
+  res.json(result);
+});
+
 phongRouter.post('/:maPhong/bo-giu-cho', async (req, res) => {
   const maPhong = parsePositiveIntParam(req.params.maPhong, 'Mã phòng');
   const result = await phongService.boGiuChoPhong(maPhong, req.auth!.maTaiKhoan);

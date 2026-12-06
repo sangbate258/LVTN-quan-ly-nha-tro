@@ -79,3 +79,14 @@ accountRouter.post('/webhook/disconnect', requireLandlordAccount, async (req, re
   const result = await accountService.disconnectWebhook(req.auth!, input);
   res.json(result);
 });
+
+accountRouter.get('/delete-preview', requireLandlordAccount, async (req, res) => {
+  const result = await accountService.getDeleteAccountPreview(req.auth!.maTaiKhoan);
+  res.json(result);
+});
+
+accountRouter.post('/delete', requireLandlordAccount, async (req, res) => {
+  const input = reAuthTokenOnlySchema.parse(req.body);
+  const result = await accountService.deleteLandlordAccount(req.auth!, input);
+  res.json(result);
+});

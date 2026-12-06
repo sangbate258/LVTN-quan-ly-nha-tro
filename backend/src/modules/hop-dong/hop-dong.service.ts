@@ -4,14 +4,16 @@ import {
   LoaiDoiTuongNhatKy,
   LoaiGhiNhanChiSo,
   LoaiHinhAnhHopDong,
+  LoaiKhoan,
   LoaiPhieu,
   LoaiThongBao,
   TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhong,
   TrangThaiPhieuBaoPhi,
+  formatTenPhongDisplay,
 } from '@lvtn/shared';
-import type { DichVu, Prisma } from '../../../generated/prisma/client.js';
+import { Prisma, type DichVu } from '../../../generated/prisma/client.js';
 import {
   dateToIsoDateOnly,
   isoDateOnlyToDate,
@@ -21,7 +23,9 @@ import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import { hashPassword } from '../../lib/password.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
+import { normalizeMeterImages, toDbMeterImages } from '../../lib/upload.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
+import { inferLineLoaiDichVu } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 import type {
   CreateHopDongInput,
@@ -48,7 +52,7 @@ export interface HopDongSummaryDto {
   maHopDong: number;
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   tenNhaTro: string;
   ngayBatDau: string;
   ngayKetThuc: string;
@@ -99,26 +103,48 @@ async function resolveMemberAccountInTx(
 
   const matKhauBanDau = generateInitialPassword();
   const matKhauBam = await hashPassword(matKhauBanDau);
-  const created = await tx.taiKhoan.create({
-    data: {
-      soDienThoai: phone,
-      matKhau: matKhauBam,
-      hoTen: member.hoTen,
-      laChuTro: false,
-      daXacMinhSoDienThoai: false,
-    },
-    select: { maTaiKhoan: true },
-  });
+  try {
+    const created = await tx.taiKhoan.create({
+      data: {
+        soDienThoai: phone,
+        matKhau: matKhauBam,
+        hoTen: member.hoTen,
+        laChuTro: false,
+        daXacMinhSoDienThoai: false,
+      },
+      select: { maTaiKhoan: true },
+    });
 
-  return {
-    maTaiKhoan: created.maTaiKhoan,
-    ketQua: {
-      hoTen: member.hoTen,
-      soDienThoai: phone,
-      trangThai: 'TAO_MOI',
-      matKhauBanDau,
-    },
-  };
+    return {
+      maTaiKhoan: created.maTaiKhoan,
+      ketQua: {
+        hoTen: member.hoTen,
+        soDienThoai: phone,
+        trangThai: 'TAO_MOI',
+        matKhauBanDau,
+      },
+    };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const concurrent = await tx.taiKhoan.findUnique({
+        where: { soDienThoai: phone },
+        select: { maTaiKhoan: true, hoTen: true, laChuTro: true },
+      });
+      if (concurrent) {
+        return {
+          maTaiKhoan: concurrent.maTaiKhoan,
+          ketQua: {
+            hoTen: member.hoTen,
+            soDienThoai: phone,
+            trangThai: 'DA_LIEN_KET',
+            taiKhoanHoTen: concurrent.hoTen,
+            daCoVaiTroChuTro: concurrent.laChuTro,
+          },
+        };
+      }
+    }
+    throw error;
+  }
 }
 
 interface ValidatedContractServices {
@@ -311,8 +337,8 @@ function buildAuditSnapshot(contract: FullContractRow) {
       ? {
           chiSoDien: banDau.chiSoDien,
           chiSoNuoc: banDau.chiSoNuoc,
-          hinhAnhDien: banDau.hinhAnhDien,
-          hinhAnhNuoc: banDau.hinhAnhNuoc,
+          hinhAnhDien: normalizeMeterImages(banDau.hinhAnhDien),
+          hinhAnhNuoc: normalizeMeterImages(banDau.hinhAnhNuoc),
         }
       : null,
     thanhVien: [...contract.thanhVien]
@@ -336,6 +362,42 @@ function buildAuditSnapshot(contract: FullContractRow) {
   };
 }
 
+export async function getInitialMeterLockStatus(
+  db: DbClient,
+  maHopDong: number,
+): Promise<{ dienLocked: boolean; nuocLocked: boolean }> {
+  const lines = await db.chiTietPhieu.findMany({
+    where: {
+      loaiKhoan: LoaiKhoan.DICH_VU,
+      chiSoCu: { not: null },
+      phieuBaoPhi: {
+        maHopDong,
+        trangThai: {
+          in: [
+            TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+            TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
+          ],
+        },
+      },
+    },
+    select: {
+      noiDung: true,
+      chiSoMoi: true,
+      dichVu: { select: { loaiDichVu: true } },
+      chiSoDienNuoc: { select: { chiSoDien: true, chiSoNuoc: true } },
+    },
+  });
+
+  let dienLocked = false;
+  let nuocLocked = false;
+  for (const line of lines) {
+    const loai = inferLineLoaiDichVu(line);
+    if (loai === LoaiDichVu.DIEN) dienLocked = true;
+    if (loai === LoaiDichVu.NUOC) nuocLocked = true;
+  }
+  return { dienLocked, nuocLocked };
+}
+
 export function serializeContractDetail(
   contract: FullContractRow,
   viewerId: number,
@@ -349,6 +411,10 @@ export function serializeContractDetail(
     ngayTao: Date;
     taiKhoan: { hoTen: string };
   }>,
+  initMeterLock: { dienLocked: boolean; nuocLocked: boolean } = {
+    dienLocked: true,
+    nuocLocked: true,
+  },
 ) {
   const isLandlord = vaiTroXem === 'CHU_TRO';
   const visibleMembers = isLandlord
@@ -370,6 +436,8 @@ export function serializeContractDetail(
   const traPhong =
     contract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG) ?? null;
   const rawThanhLy = contract.phieuBaoPhi[0] ?? null;
+  const hideDraftCheckoutFields =
+    !isLandlord && rawThanhLy?.trangThai === TrangThaiPhieuBaoPhi.NHAP;
   const phieuThanhLy =
     rawThanhLy && (isLandlord || rawThanhLy.trangThai !== TrangThaiPhieuBaoPhi.NHAP)
       ? {
@@ -381,6 +449,11 @@ export function serializeContractDetail(
             : null,
         }
       : null;
+
+  const canMutateActive =
+    isLandlord &&
+    contract.trangThai === TrangThaiHopDong.DANG_HIEU_LUC &&
+    rawThanhLy === null;
 
   return {
     vaiTroXem,
@@ -405,8 +478,11 @@ export function serializeContractDetail(
     ghiChuBanGiaoNhan: contract.ghiChuBanGiaoNhan,
     ngayChamDut: contract.ngayChamDut ? dateToIsoDateOnly(contract.ngayChamDut) : null,
     ngayDuKienTra: contract.ngayDuKienTra ? dateToIsoDateOnly(contract.ngayDuKienTra) : null,
-    ngayBanGiaoTra: contract.ngayBanGiaoTra ? dateToIsoDateOnly(contract.ngayBanGiaoTra) : null,
-    ghiChuBanGiaoTra: contract.ghiChuBanGiaoTra,
+    ngayBanGiaoTra:
+      !hideDraftCheckoutFields && contract.ngayBanGiaoTra
+        ? dateToIsoDateOnly(contract.ngayBanGiaoTra)
+        : null,
+    ghiChuBanGiaoTra: hideDraftCheckoutFields ? null : contract.ghiChuBanGiaoTra,
     trangThai: contract.trangThai as TrangThaiHopDong,
     ngayTao: contract.ngayTao.toISOString(),
     ngayCapNhat: contract.ngayCapNhat.toISOString(),
@@ -426,21 +502,25 @@ export function serializeContractDetail(
           ngayGhi: dateToIsoDateOnly(banDau.ngayGhi),
           chiSoDien: banDau.chiSoDien,
           chiSoNuoc: banDau.chiSoNuoc,
-          hinhAnhDien: banDau.hinhAnhDien,
-          hinhAnhNuoc: banDau.hinhAnhNuoc,
+          hinhAnhDien: normalizeMeterImages(banDau.hinhAnhDien),
+          hinhAnhNuoc: normalizeMeterImages(banDau.hinhAnhNuoc),
         }
       : null,
-    chiSoTraPhong: traPhong
-      ? {
-          maChiSo: traPhong.maChiSo,
-          ngayGhi: dateToIsoDateOnly(traPhong.ngayGhi),
-          chiSoDien: traPhong.chiSoDien,
-          chiSoNuoc: traPhong.chiSoNuoc,
-          hinhAnhDien: traPhong.hinhAnhDien,
-          hinhAnhNuoc: traPhong.hinhAnhNuoc,
-        }
-      : null,
+    chiSoTraPhong:
+      !hideDraftCheckoutFields && traPhong
+        ? {
+            maChiSo: traPhong.maChiSo,
+            ngayGhi: dateToIsoDateOnly(traPhong.ngayGhi),
+            chiSoDien: traPhong.chiSoDien,
+            chiSoNuoc: traPhong.chiSoNuoc,
+            hinhAnhDien: normalizeMeterImages(traPhong.hinhAnhDien),
+            hinhAnhNuoc: normalizeMeterImages(traPhong.hinhAnhNuoc),
+          }
+        : null,
     phieuThanhLy,
+    coPhieuThanhLyNhap: rawThanhLy?.trangThai === TrangThaiPhieuBaoPhi.NHAP,
+    coTheSuaChiSoDienBanDau: canMutateActive && !initMeterLock.dienLocked,
+    coTheSuaChiSoNuocBanDau: canMutateActive && !initMeterLock.nuocLocked,
     thanhVien: sortedMembers.map((tv) => {
       const laBanThan = tv.maTaiKhoan !== null && tv.maTaiKhoan === viewerId;
       // Quy tắc 2.3.1.21 & 4.1.13: Khách thuê không xem ngày sinh, số giấy tờ, quê quán, SĐT của thành viên khác.
@@ -464,9 +544,11 @@ export function serializeContractDetail(
     hinhAnhBanGiaoNhan: contract.hinhAnh
       .filter((img) => img.loaiHinhAnh === LoaiHinhAnhHopDong.BAN_GIAO_NHAN)
       .map((img) => ({ maHinhAnh: img.maHinhAnh, duongDan: img.duongDan })),
-    hinhAnhBanGiaoTra: contract.hinhAnh
-      .filter((img) => img.loaiHinhAnh === LoaiHinhAnhHopDong.BAN_GIAO_TRA)
-      .map((img) => ({ maHinhAnh: img.maHinhAnh, duongDan: img.duongDan })),
+    hinhAnhBanGiaoTra: hideDraftCheckoutFields
+      ? []
+      : contract.hinhAnh
+          .filter((img) => img.loaiHinhAnh === LoaiHinhAnhHopDong.BAN_GIAO_TRA)
+          .map((img) => ({ maHinhAnh: img.maHinhAnh, duongDan: img.duongDan })),
     nhatKyThayDoi: isLandlord
       ? auditLogs.map((log) => ({
           maNhatKy: log.maNhatKy,
@@ -515,6 +597,14 @@ export async function createHopDong(
       400,
       'NGAY_KET_THUC_KHONG_HOP_LE',
       'Ngày kết thúc phải sau ngày bắt đầu hợp đồng.',
+    );
+  }
+
+  if (input.tienCoc > 0 && input.ngayNhanCoc && input.ngayNhanCoc > today) {
+    throw new AppError(
+      400,
+      'NGAY_NHAN_COC_KHONG_HOP_LE',
+      'Ngày nhận cọc không được sau ngày hiện tại.',
     );
   }
 
@@ -615,7 +705,10 @@ export async function createHopDong(
         ngayKetThuc: isoDateOnlyToDate(input.ngayKetThuc),
         giaThue: input.giaThue,
         tienCoc: input.tienCoc,
-        ngayNhanCoc: input.ngayNhanCoc ? isoDateOnlyToDate(input.ngayNhanCoc) : null,
+        ngayNhanCoc:
+          input.tienCoc > 0 && input.ngayNhanCoc
+            ? isoDateOnlyToDate(input.ngayNhanCoc)
+            : null,
         dieuKhoanKhac: input.dieuKhoanKhac ?? null,
         ghiChuBanGiaoNhan: input.ghiChuBanGiaoNhan ?? null,
         trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
@@ -651,16 +744,16 @@ export async function createHopDong(
 
     const chiSoDien = input.chiSoBanDau?.chiSoDien ?? null;
     const chiSoNuoc = input.chiSoBanDau?.chiSoNuoc ?? null;
-    const hinhAnhDien = input.chiSoBanDau?.hinhAnhDien ?? null;
-    const hinhAnhNuoc = input.chiSoBanDau?.hinhAnhNuoc ?? null;
+    const hinhAnhDien = input.chiSoBanDau?.hinhAnhDien ?? [];
+    const hinhAnhNuoc = input.chiSoBanDau?.hinhAnhNuoc ?? [];
 
     if (
       hasMeteredDien ||
       hasMeteredNuoc ||
       chiSoDien !== null ||
       chiSoNuoc !== null ||
-      hinhAnhDien !== null ||
-      hinhAnhNuoc !== null
+      hinhAnhDien.length > 0 ||
+      hinhAnhNuoc.length > 0
     ) {
       // Hợp đồng bắt đầu ở tháng trước tháng nhập: ngày đọc chỉ số ban đầu là ngày nhập (2.3.1.15).
       const isPastMonth = input.ngayBatDau.slice(0, 7) < today.slice(0, 7);
@@ -675,8 +768,8 @@ export async function createHopDong(
           ngayGhi: ngayGhiBanDau,
           chiSoDien,
           chiSoNuoc,
-          hinhAnhDien,
-          hinhAnhNuoc,
+          hinhAnhDien: toDbMeterImages(hinhAnhDien),
+          hinhAnhNuoc: toDbMeterImages(hinhAnhNuoc),
         },
       });
     }
@@ -716,7 +809,10 @@ export async function createHopDong(
 
     // Kịch bản 4.1.4 TC 1: Không gửi thông báo bàn giao riêng khi lập hợp đồng.
     return {
-      hopDong: serializeContractDetail(full, maTaiKhoan, 'CHU_TRO', []),
+      hopDong: serializeContractDetail(full, maTaiKhoan, 'CHU_TRO', [], {
+        dienLocked: false,
+        nuocLocked: false,
+      }),
       ketQuaTaiKhoan,
     };
   });
@@ -734,7 +830,7 @@ function serializeSummaryRow(row: {
   trangThai: string;
   phong: {
     tenPhong: string;
-    khuDay: string | null;
+    khuDay: string;
     nhaTro: { tenNhaTro: string };
   };
   thanhVien: Array<{ hoTen: string; laNguoiDungTen: boolean }>;
@@ -839,9 +935,14 @@ export async function getHopDongDetail(maHopDong: number, maTaiKhoan: number) {
   }
 
   const vaiTroXem = isLandlord ? 'CHU_TRO' : 'KHACH_THUE';
-  const auditLogs = isLandlord ? await fetchLandlordAuditLogs(prisma, maHopDong) : [];
+  const [auditLogs, initMeterLock] = isLandlord
+    ? await Promise.all([
+        fetchLandlordAuditLogs(prisma, maHopDong),
+        getInitialMeterLockStatus(prisma, maHopDong),
+      ])
+    : [[], { dienLocked: true, nuocLocked: true }];
 
-  return serializeContractDetail(contract, maTaiKhoan, vaiTroXem, auditLogs);
+  return serializeContractDetail(contract, maTaiKhoan, vaiTroXem, auditLogs, initMeterLock);
 }
 
 async function lockActiveContractForLandlord(
@@ -875,6 +976,13 @@ async function lockActiveContractForLandlord(
   const contract = await fetchFullContractInTx(tx, maHopDong);
   if (!contract) {
     throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
+  }
+  if (contract.phieuBaoPhi.length > 0) {
+    throw new AppError(
+      409,
+      'DA_CO_PHIEU_THANH_LY',
+      'Hợp đồng đã có phiếu thanh lý nên không thể chỉnh sửa. Nếu phiếu thanh lý còn ở trạng thái Nháp, hãy xóa phiếu nháp trước.',
+    );
   }
   return contract;
 }
@@ -944,7 +1052,9 @@ export async function updateHopDong(
     }
 
     // Xử lý chỉ số ban đầu nếu bổ sung dịch vụ công tơ hoặc cập nhật khi chưa dùng trên phiếu đã phát hành
-    const existingBanDau = beforeContract.chiSoDienNuoc[0] ?? null;
+    const existingBanDau =
+      beforeContract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) ??
+      null;
     const requestedDien = input.chiSoBanDau?.chiSoDien;
     const requestedNuoc = input.chiSoBanDau?.chiSoNuoc;
     const nextDien = requestedDien !== undefined ? requestedDien : (existingBanDau?.chiSoDien ?? null);
@@ -967,21 +1077,18 @@ export async function updateHopDong(
 
     if (input.chiSoBanDau !== undefined) {
       if (existingBanDau) {
-        const isReadingChanged =
-          (existingBanDau.chiSoDien !== null &&
-            requestedDien !== undefined &&
-            requestedDien !== existingBanDau.chiSoDien) ||
-          (existingBanDau.chiSoNuoc !== null &&
-            requestedNuoc !== undefined &&
-            requestedNuoc !== existingBanDau.chiSoNuoc);
-        if (isReadingChanged) {
-          const usedOnIssuedInvoice = await tx.chiTietPhieu.count({
-            where: {
-              maChiSo: existingBanDau.maChiSo,
-              phieuBaoPhi: { trangThai: 'DA_PHAT_HANH' },
-            },
-          });
-          if (usedOnIssuedInvoice > 0) {
+        const isDienChanged =
+          existingBanDau.chiSoDien !== null &&
+          requestedDien !== undefined &&
+          requestedDien !== existingBanDau.chiSoDien;
+        const isNuocChanged =
+          existingBanDau.chiSoNuoc !== null &&
+          requestedNuoc !== undefined &&
+          requestedNuoc !== existingBanDau.chiSoNuoc;
+
+        if (isDienChanged || isNuocChanged) {
+          const lock = await getInitialMeterLockStatus(tx, maHopDong);
+          if ((isDienChanged && lock.dienLocked) || (isNuocChanged && lock.nuocLocked)) {
             throw new AppError(
               409,
               'CHI_SO_DA_DUNG_TREN_PHIEU',
@@ -995,10 +1102,10 @@ export async function updateHopDong(
             chiSoDien: nextDien,
             chiSoNuoc: nextNuoc,
             ...(input.chiSoBanDau.hinhAnhDien !== undefined
-              ? { hinhAnhDien: input.chiSoBanDau.hinhAnhDien }
+              ? { hinhAnhDien: toDbMeterImages(input.chiSoBanDau.hinhAnhDien) }
               : {}),
             ...(input.chiSoBanDau.hinhAnhNuoc !== undefined
-              ? { hinhAnhNuoc: input.chiSoBanDau.hinhAnhNuoc }
+              ? { hinhAnhNuoc: toDbMeterImages(input.chiSoBanDau.hinhAnhNuoc) }
               : {}),
           },
         });
@@ -1012,8 +1119,8 @@ export async function updateHopDong(
             ngayGhi: isoDateOnlyToDate(today),
             chiSoDien: nextDien,
             chiSoNuoc: nextNuoc,
-            hinhAnhDien: input.chiSoBanDau.hinhAnhDien ?? null,
-            hinhAnhNuoc: input.chiSoBanDau.hinhAnhNuoc ?? null,
+            hinhAnhDien: toDbMeterImages(input.chiSoBanDau.hinhAnhDien),
+            hinhAnhNuoc: toDbMeterImages(input.chiSoBanDau.hinhAnhNuoc),
           },
         });
       }
@@ -1246,21 +1353,25 @@ export async function updateHopDong(
         .filter((tv) => tv.ngayRoi === null && tv.maTaiKhoan !== null)
         .map((tv) => tv.maTaiKhoan as number);
 
+      const phongLower = formatTenPhongDisplay(afterContract.phong.tenPhong, false);
       await createNotificationInTx(tx, {
         maNhaTro: afterContract.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.HOP_DONG,
-        tieuDe: `Cập nhật hợp đồng phòng ${afterContract.phong.tenPhong}`,
+        tieuDe: `Cập nhật hợp đồng ${phongLower}`,
         noiDung: input.lyDo
-          ? `Chủ trọ vừa cập nhật hợp đồng phòng ${afterContract.phong.tenPhong}. Lý do: ${input.lyDo}.`
-          : `Chủ trọ vừa cập nhật thông tin hợp đồng phòng ${afterContract.phong.tenPhong}. Thay đổi áp dụng từ các phiếu báo phí lập sau.`,
+          ? `Chủ trọ vừa cập nhật hợp đồng ${phongLower}. Lý do: ${input.lyDo}.`
+          : `Chủ trọ vừa cập nhật thông tin hợp đồng ${phongLower}. Thay đổi áp dụng từ các phiếu báo phí lập sau.`,
         maDoiTuong: maHopDong,
         recipientAccountIds: activeAccountIds,
       });
     }
 
-    const auditLogs = await fetchLandlordAuditLogs(tx, maHopDong);
+    const [auditLogs, initMeterLock] = await Promise.all([
+      fetchLandlordAuditLogs(tx, maHopDong),
+      getInitialMeterLockStatus(tx, maHopDong),
+    ]);
     return {
-      hopDong: serializeContractDetail(afterContract, maTaiKhoan, 'CHU_TRO', auditLogs),
+      hopDong: serializeContractDetail(afterContract, maTaiKhoan, 'CHU_TRO', auditLogs, initMeterLock),
       ketQuaTaiKhoan,
       daThayDoi,
     };
@@ -1320,19 +1431,23 @@ export async function updateBanGiaoNhan(
         .filter((tv) => tv.ngayRoi === null && tv.maTaiKhoan !== null)
         .map((tv) => tv.maTaiKhoan as number);
 
+      const phongLower = formatTenPhongDisplay(afterContract.phong.tenPhong, false);
       await createNotificationInTx(tx, {
         maNhaTro: afterContract.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.HOP_DONG,
-        tieuDe: `Cập nhật bàn giao nhận phòng ${afterContract.phong.tenPhong}`,
-        noiDung: `Chủ trọ đã cập nhật biên bản bàn giao nhận phòng ${afterContract.phong.tenPhong}.`,
+        tieuDe: `Cập nhật bàn giao nhận ${phongLower}`,
+        noiDung: `Chủ trọ đã cập nhật biên bản bàn giao nhận ${phongLower}.`,
         maDoiTuong: maHopDong,
         recipientAccountIds: activeAccountIds,
       });
     }
 
-    const auditLogs = await fetchLandlordAuditLogs(tx, maHopDong);
+    const [auditLogs, initMeterLock] = await Promise.all([
+      fetchLandlordAuditLogs(tx, maHopDong),
+      getInitialMeterLockStatus(tx, maHopDong),
+    ]);
     return {
-      hopDong: serializeContractDetail(afterContract, maTaiKhoan, 'CHU_TRO', auditLogs),
+      hopDong: serializeContractDetail(afterContract, maTaiKhoan, 'CHU_TRO', auditLogs, initMeterLock),
       daThayDoi,
     };
   });

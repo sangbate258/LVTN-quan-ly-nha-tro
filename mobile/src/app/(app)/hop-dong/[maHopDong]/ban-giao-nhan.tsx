@@ -1,9 +1,10 @@
 // SCR-29
-import { TrangThaiHopDong } from '@lvtn/shared';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { TrangThaiHopDong, VaiTro } from '@lvtn/shared';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
 import {
@@ -20,12 +21,13 @@ import {
   updateBanGiaoNhan,
   type HopDongDetailDto,
 } from '@/lib/contract-api';
+import { formatTenPhongDisplay } from '@/lib/property-api';
 
 export default function BanGiaoNhanScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ maHopDong: string }>();
   const maHopDong = Number(params.maHopDong);
-  const { request } = useAuth();
+  const { request, session } = useAuth();
 
   const [contract, setContract] = useState<HopDongDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,7 +40,7 @@ export default function BanGiaoNhanScreen() {
   }, [request, maHopDong]);
 
   useEffect(() => {
-    if (invalidId) return;
+    if (invalidId || session?.vaiTro !== VaiTro.CHU_TRO) return;
     let active = true;
     void fetchDetail()
       .then((res) => {
@@ -55,7 +57,7 @@ export default function BanGiaoNhanScreen() {
     return () => {
       active = false;
     };
-  }, [fetchDetail, invalidId]);
+  }, [fetchDetail, invalidId, session?.vaiTro]);
 
   function retry() {
     if (invalidId) return;
@@ -67,9 +69,20 @@ export default function BanGiaoNhanScreen() {
       .finally(() => setLoading(false));
   }
 
+  if (session?.vaiTro !== VaiTro.CHU_TRO) {
+    return (
+      <Screen title="Bàn giao nhận phòng" hideTitle>
+        <AccessUnavailableView
+          title="Chỉ dành cho chủ trọ"
+          message="Tài khoản khách thuê không có quyền chỉnh sửa biên bản bàn giao nhận phòng."
+        />
+      </Screen>
+    );
+  }
+
   if (invalidId) {
     return (
-      <Screen title="Bàn giao nhận phòng">
+      <Screen title="Bàn giao nhận phòng" hideTitle>
         <FormError message="Mã hợp đồng không hợp lệ." />
       </Screen>
     );
@@ -77,7 +90,7 @@ export default function BanGiaoNhanScreen() {
 
   if (loading) {
     return (
-      <Screen title="Bàn giao nhận phòng">
+      <Screen title="Bàn giao nhận phòng" hideTitle>
         <LoadingBox label="Đang tải biên bản bàn giao…" />
       </Screen>
     );
@@ -85,7 +98,7 @@ export default function BanGiaoNhanScreen() {
 
   if (loadError || !contract) {
     return (
-      <Screen title="Bàn giao nhận phòng">
+      <Screen title="Bàn giao nhận phòng" hideTitle>
         <ErrorRetryBox message={loadError || 'Không tìm thấy hợp đồng.'} onRetry={retry} />
       </Screen>
     );
@@ -93,7 +106,7 @@ export default function BanGiaoNhanScreen() {
 
   if (contract.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
     return (
-      <Screen title="Bàn giao nhận phòng">
+      <Screen title="Bàn giao nhận phòng" hideTitle>
         <InfoBanner
           tone="warning"
           message="Hợp đồng đã thanh lý nên không thể chỉnh sửa biên bản bàn giao nhận phòng."
@@ -103,8 +116,10 @@ export default function BanGiaoNhanScreen() {
     );
   }
 
+  const screenTitle = `Bàn giao · ${formatTenPhongDisplay(contract.phong.tenPhong)}`;
   return (
-    <Screen title={`Bàn giao · ${contract.phong.tenPhong}`}>
+    <Screen title={screenTitle} hideTitle>
+      <Stack.Screen options={{ title: screenTitle }} />
       <BanGiaoForm
         key={`${contract.maHopDong}-${contract.ngayCapNhat}`}
         contract={contract}

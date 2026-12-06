@@ -4,7 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
+import { Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
   Card,
@@ -23,47 +23,99 @@ import {
   CACH_TINH_LABEL,
   DICH_VU_STATUS_META,
   LOAI_DICH_VU_LABEL,
+  deleteDichVu,
+  formatTenPhongDisplay,
+  formatUnitDisplay,
   formatVnd,
   listDichVu,
+  moLaiDichVu,
   ngungDichVu,
+  type ActiveRoomOptionDto,
   type DichVuDto,
+  type DichVuRoomRefDto,
 } from '@/lib/property-api';
+
+function formatAppliedRoomsSummary(rooms: DichVuRoomRefDto[]): string {
+  if (rooms.length === 0) return 'Chưa áp dụng phòng đang thuê nào';
+  const preview = rooms.slice(0, 4).map((r) => formatTenPhongDisplay(r.tenPhong, true));
+  const extra = rooms.length > 4 ? ` +${rooms.length - 4}` : '';
+  return `Áp dụng: ${rooms.length} phòng (${preview.join(', ')}${extra})`;
+}
+
+function formatDeleteMessage(service: DichVuDto): string {
+  const rooms = service.danhSachPhongDangApDung ?? [];
+  const draftCount = service.soPhieuNhapLienQuan ?? 0;
+  const draftHint =
+    draftCount > 0
+      ? `\n\nLưu ý: đang có ${draftCount} phiếu Nháp chưa phát hành có dòng dịch vụ này; bạn nên rà lại các phiếu Nháp đó sau khi xóa.`
+      : '';
+
+  if (rooms.length === 0) {
+    return `Xóa vĩnh viễn dịch vụ "${service.tenDichVu}"? Các phiếu báo phí đã lập trước đây vẫn giữ nguyên nội dung và số tiền.${draftHint}`;
+  }
+
+  const preview = rooms.slice(0, 6).map((r) => formatTenPhongDisplay(r.tenPhong, true)).join(', ');
+  const tail = rooms.length > 6 ? ` và ${rooms.length - 6} phòng khác` : '';
+  return `Dịch vụ "${service.tenDichVu}" đang áp dụng cho ${rooms.length} phòng đang thuê (${preview}${tail}).\n\nNếu xóa, hệ thống sẽ tự gỡ dịch vụ này khỏi cả ${rooms.length} hợp đồng trên và không tính vào các phiếu lập sau (phiếu đã lập trước đây giữ nguyên). Nếu chỉ tạm ngưng không thu, hãy chọn Tạm ngừng để giữ cài đặt từng phòng.${draftHint}`;
+}
 
 export default function DichVuListScreen() {
   const router = useRouter();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId } = useNhaTro();
+  const { selectedHouse, selectedHouseId, refreshHouses } = useNhaTro();
   const { busy, error: actionError, run, setError: setActionError } = useAuthAction();
 
-  const [services, setServices] = useState<DichVuDto[]>([]);
-  const [loadedHouseId, setLoadedHouseId] = useState<number | null>(null);
+  const [dataState, setDataState] = useState<{
+    houseId: number | null;
+    danhSach: DichVuDto[];
+    phongDangThue: ActiveRoomOptionDto[];
+  }>({
+    houseId: null,
+    danhSach: [],
+    phongDangThue: [],
+  });
+  const [settledHouseId, setSettledHouseId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  const [editingPriceService, setEditingPriceService] = useState<DichVuDto | null>(null);
+  const [editingService, setEditingService] = useState<DichVuDto | null>(null);
   const [serviceToStop, setServiceToStop] = useState<DichVuDto | null>(null);
+  const [serviceToDelete, setServiceToDelete] = useState<DichVuDto | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
 
   const fetchServices = useCallback(async () => {
     if (selectedHouseId === null) {
-      return { houseId: null, danhSach: [] as DichVuDto[] };
+      return {
+        houseId: null,
+        danhSach: [] as DichVuDto[],
+        phongDangThue: [] as ActiveRoomOptionDto[],
+      };
     }
     const res = await listDichVu(request, selectedHouseId);
-    return { houseId: selectedHouseId, danhSach: res.danhSach };
+    return {
+      houseId: selectedHouseId,
+      danhSach: res.danhSach,
+      phongDangThue: res.phongDangThue ?? [],
+    };
   }, [request, selectedHouseId]);
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      setStatusMessage('');
+      setLoading(true);
+      setLoadError('');
       void fetchServices()
         .then((res) => {
           if (!active) return;
-          setServices(res.danhSach);
-          setLoadedHouseId(res.houseId);
+          setDataState(res);
+          setSettledHouseId(res.houseId);
           setLoadError('');
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active) return;
+          setSettledHouseId(selectedHouseId);
+          setLoadError(errorMessage(err));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -71,7 +123,7 @@ export default function DichVuListScreen() {
       return () => {
         active = false;
       };
-    }, [fetchServices]),
+    }, [fetchServices, selectedHouseId]),
   );
 
   function reloadServices() {
@@ -79,11 +131,26 @@ export default function DichVuListScreen() {
     setLoadError('');
     void fetchServices()
       .then((res) => {
-        setServices(res.danhSach);
-        setLoadedHouseId(res.houseId);
+        setDataState(res);
+        setSettledHouseId(res.houseId);
       })
-      .catch((err) => setLoadError(errorMessage(err)))
+      .catch((err) => {
+        setSettledHouseId(selectedHouseId);
+        setLoadError(errorMessage(err));
+      })
       .finally(() => setLoading(false));
+  }
+
+  async function reloadServicesPromise() {
+    try {
+      const res = await fetchServices();
+      setDataState(res);
+      setSettledHouseId(res.houseId);
+      setLoadError('');
+    } catch (err) {
+      setSettledHouseId(selectedHouseId);
+      setLoadError(errorMessage(err));
+    }
   }
 
   function confirmStopService() {
@@ -92,21 +159,42 @@ export default function DichVuListScreen() {
     setServiceToStop(null);
     void run(async () => {
       await ngungDichVu(request, target.maDichVu);
-      setStatusMessage(`Đã ngừng sử dụng dịch vụ "${target.tenDichVu}".`);
       await reloadServicesPromise();
+      setStatusMessage(`Đã tạm ngừng dịch vụ "${target.tenDichVu}".`);
     });
   }
 
-  async function reloadServicesPromise() {
-    const res = await fetchServices();
-    setServices(res.danhSach);
-    setLoadedHouseId(res.houseId);
+  function handleReopenService(target: DichVuDto) {
+    setActionError('');
+    setStatusMessage('');
+    void run(async () => {
+      await moLaiDichVu(request, target.maDichVu);
+      await reloadServicesPromise();
+      setStatusMessage(`Đã mở lại dịch vụ "${target.tenDichVu}".`);
+    });
+  }
+
+  function confirmDeleteService() {
+    if (!serviceToDelete) return;
+    const target = serviceToDelete;
+    setServiceToDelete(null);
+    void run(async () => {
+      const res = await deleteDichVu(request, target.maDichVu);
+      if (selectedHouseId !== null) await refreshHouses(selectedHouseId);
+      await reloadServicesPromise();
+      setStatusMessage(
+        res.soHopDongDaGo > 0
+          ? `Đã xóa dịch vụ "${target.tenDichVu}" và gỡ khỏi ${res.soHopDongDaGo} hợp đồng đang thuê.`
+          : `Đã xóa dịch vụ "${target.tenDichVu}".`,
+      );
+    });
   }
 
   if (!selectedHouse) {
     return (
-      <Screen title="Dịch vụ & đơn giá">
+      <Screen title="Dịch vụ & đơn giá" hideTitle>
         <EmptyBox
+          icon={{ ios: 'wrench.and.screwdriver', android: 'build' }}
           title="Chưa có nhà trọ"
           description="Hãy tạo nhà trọ trước khi khai báo dịch vụ điện, nước và các khoản phí khác."
           actionTitle="Tạo nhà trọ"
@@ -116,26 +204,28 @@ export default function DichVuListScreen() {
     );
   }
 
-  const currentServices = loadedHouseId === selectedHouse.maNhaTro ? services : [];
+  const isPendingHouse = settledHouseId !== selectedHouse.maNhaTro;
+  const currentServices = dataState.houseId === selectedHouse.maNhaTro ? dataState.danhSach : [];
+  const currentRooms = dataState.houseId === selectedHouse.maNhaTro ? dataState.phongDangThue : [];
   const activeServices = currentServices.filter((s) => s.trangThai === TrangThaiDichVu.DANG_DUNG);
   const stoppedServices = currentServices.filter((s) => s.trangThai === TrangThaiDichVu.NGUNG);
 
   return (
-    <Screen title="Dịch vụ & đơn giá">
-      <Body>Nhà trọ đang làm việc: {selectedHouse.tenNhaTro}</Body>
+    <Screen title="Dịch vụ & đơn giá" hideTitle>
       <Button title="Thêm dịch vụ" onPress={() => router.push('/dich-vu/them')} />
       <FormStatus message={statusMessage} />
       <FormError message={actionError} />
 
-      {loading && currentServices.length === 0 ? (
+      {(loading || isPendingHouse) && currentServices.length === 0 ? (
         <LoadingBox label="Đang tải danh sách dịch vụ…" />
       ) : null}
-      {loadError && currentServices.length === 0 ? (
+      {loadError && !isPendingHouse && currentServices.length === 0 ? (
         <ErrorRetryBox message={loadError} onRetry={reloadServices} />
       ) : null}
 
-      {!loading && !loadError && currentServices.length === 0 ? (
+      {!loading && !isPendingHouse && !loadError && currentServices.length === 0 ? (
         <EmptyBox
+          icon={{ ios: 'wrench.and.screwdriver', android: 'build' }}
           title="Chưa khai báo dịch vụ nào"
           description="Khai báo dịch vụ điện, nước, wifi, rác... để chọn khi lập hợp đồng thuê phòng."
         />
@@ -146,37 +236,56 @@ export default function DichVuListScreen() {
           <SectionHeader title={`Đang sử dụng (${activeServices.length})`} />
           {activeServices.map((service) => (
             <Card key={service.maDichVu}>
-              <View style={styles.rowHeader}>
-                <Text style={styles.name}>{service.tenDichVu}</Text>
-                <StatusBadge meta={DICH_VU_STATUS_META[service.trangThai]} />
-              </View>
+              <Text style={styles.name}>{service.tenDichVu}</Text>
               <Text style={styles.meta}>
                 {LOAI_DICH_VU_LABEL[service.loaiDichVu]} · {CACH_TINH_LABEL[service.cachTinh]}
               </Text>
               <Text style={styles.price}>
-                {formatVnd(service.donGia)} / {service.donViTinh}
+                {formatVnd(service.donGia)} / {formatUnitDisplay(service.donViTinh)}
               </Text>
-              <View style={styles.actions}>
-                <Button
-                  title="Cập nhật đơn giá"
-                  secondary
-                  disabled={busy}
-                  onPress={() => {
-                    setActionError('');
-                    setStatusMessage('');
-                    setEditingPriceService(service);
-                  }}
-                />
-                <Button
-                  title="Ngừng sử dụng"
-                  secondary
-                  disabled={busy}
-                  onPress={() => {
-                    setActionError('');
-                    setStatusMessage('');
-                    setServiceToStop(service);
-                  }}
-                />
+              <Text style={styles.meta}>
+                {formatAppliedRoomsSummary(service.danhSachPhongDangApDung ?? [])}
+              </Text>
+              <View style={styles.actionsRow}>
+                <View style={styles.actionEditWrap}>
+                  <Button
+                    title="Sửa"
+                    variant="soft"
+                    compact
+                    disabled={busy}
+                    onPress={() => {
+                      setActionError('');
+                      setStatusMessage('');
+                      setEditingService(service);
+                    }}
+                  />
+                </View>
+                <View style={styles.actionStopWrap}>
+                  <Button
+                    title="Tạm ngừng"
+                    secondary
+                    compact
+                    disabled={busy}
+                    onPress={() => {
+                      setActionError('');
+                      setStatusMessage('');
+                      setServiceToStop(service);
+                    }}
+                  />
+                </View>
+                <View style={styles.actionDeleteWrap}>
+                  <Button
+                    title="Xóa"
+                    variant="danger"
+                    compact
+                    disabled={busy}
+                    onPress={() => {
+                      setActionError('');
+                      setStatusMessage('');
+                      setServiceToDelete(service);
+                    }}
+                  />
+                </View>
               </View>
             </Card>
           ))}
@@ -187,7 +296,7 @@ export default function DichVuListScreen() {
         <>
           <SectionHeader
             title={`Ngừng sử dụng (${stoppedServices.length})`}
-            subtitle="Giữ lại để tra cứu các phiếu báo phí cũ, không chọn cho hợp đồng mới."
+            subtitle="Không tính vào phiếu báo phí mới; bạn có thể bật Dùng lại hoặc Xóa."
           />
           {stoppedServices.map((service) => (
             <Card key={service.maDichVu}>
@@ -199,32 +308,76 @@ export default function DichVuListScreen() {
                 {LOAI_DICH_VU_LABEL[service.loaiDichVu]} · {CACH_TINH_LABEL[service.cachTinh]}
               </Text>
               <Text style={styles.meta}>
-                Đơn giá lưu: {formatVnd(service.donGia)} / {service.donViTinh}
+                Đơn giá lưu: {formatVnd(service.donGia)} / {formatUnitDisplay(service.donViTinh)}
               </Text>
+              <View style={styles.actionsRow}>
+                <View style={styles.actionHalfWrap}>
+                  <Button
+                    title="Dùng lại"
+                    variant="soft"
+                    compact
+                    disabled={busy}
+                    onPress={() => handleReopenService(service)}
+                  />
+                </View>
+                <View style={styles.actionHalfWrap}>
+                  <Button
+                    title="Xóa"
+                    variant="danger"
+                    compact
+                    disabled={busy}
+                    onPress={() => {
+                      setActionError('');
+                      setStatusMessage('');
+                      setServiceToDelete(service);
+                    }}
+                  />
+                </View>
+              </View>
             </Card>
           ))}
         </>
       ) : null}
 
       <UpdatePriceModal
-        service={editingPriceService}
-        onCancel={() => setEditingPriceService(null)}
-        onSaved={() => {
-          const name = editingPriceService?.tenDichVu ?? '';
-          setEditingPriceService(null);
-          setStatusMessage(`Đã cập nhật đơn giá mới cho "${name}".`);
+        service={editingService}
+        activeRooms={currentRooms}
+        onCancel={() => setEditingService(null)}
+        onSaved={(updated) => {
+          setEditingService(null);
+          const missing = updated.phongThieuChiSoBanDau ?? [];
+          setStatusMessage(
+            missing.length > 0
+              ? `Đã cập nhật dịch vụ "${updated.tenDichVu}". Lưu ý: ${missing.join(', ')} chưa có chỉ số ban đầu, hãy bổ sung trong Cập nhật hợp đồng.`
+              : `Đã cập nhật dịch vụ "${updated.tenDichVu}".`,
+          );
           void reloadServicesPromise();
         }}
+      />
+
+      <ConfirmDialog
+        visible={serviceToDelete !== null}
+        destructive
+        message={serviceToDelete ? formatDeleteMessage(serviceToDelete) : ''}
+        confirmTitle={busy ? 'Đang xóa…' : 'Xóa dịch vụ'}
+        busy={busy}
+        onCancel={() => setServiceToDelete(null)}
+        onConfirm={confirmDeleteService}
       />
 
       <ConfirmDialog
         visible={serviceToStop !== null}
         message={
           serviceToStop
-            ? `Ngừng sử dụng dịch vụ "${serviceToStop.tenDichVu}"? Dịch vụ sẽ không còn được chọn cho hợp đồng mới và không tính vào phiếu lập sau, nhưng vẫn giữ lại để tra cứu phiếu cũ.`
+            ? `${
+                serviceToStop.soHopDongDangApDung > 0
+                  ? `Hiện có ${serviceToStop.soHopDongDangApDung} hợp đồng đang áp dụng dịch vụ "${serviceToStop.tenDichVu}". `
+                  : ''
+              }Tạm ngừng dịch vụ này? Danh sách phòng và số suất cũ vẫn được giữ nguyên để bật Dùng lại sau này.`
             : ''
         }
-        confirmTitle="Ngừng sử dụng"
+        confirmTitle={busy ? 'Đang xử lý…' : 'Tạm ngừng'}
+        busy={busy}
         onCancel={() => setServiceToStop(null)}
         onConfirm={confirmStopService}
       />
@@ -254,8 +407,21 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.color.primary,
   },
-  actions: {
+  actionsRow: {
+    flexDirection: 'row',
     gap: theme.space.small,
     marginTop: 4,
+  },
+  actionEditWrap: {
+    flex: 1,
+  },
+  actionStopWrap: {
+    flex: 1.4,
+  },
+  actionDeleteWrap: {
+    flex: 1,
+  },
+  actionHalfWrap: {
+    flex: 1,
   },
 });

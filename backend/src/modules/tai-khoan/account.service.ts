@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { findVietQrBankByBin } from '@lvtn/shared';
+import { findVietQrBankByBin, TrangThaiHopDong, VaiTro } from '@lvtn/shared';
 import type { TaiKhoan } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import {
@@ -10,9 +10,14 @@ import {
   verifyReAuthToken,
 } from '../../lib/jwt.js';
 import { hashPassword, verifyPassword } from '../../lib/password.js';
-import { prisma } from '../../lib/prisma.js';
+import { prisma, registerPostCommitHook } from '../../lib/prisma.js';
+import { safeUnlinkUploadFiles } from '../../lib/upload.js';
 import type { AuthContext } from '../../middlewares/auth.js';
-import { hasKhachThueRole, toSafeTaiKhoan } from './auth.service.js';
+import {
+  cascadeDeleteNhaTrosInTx,
+  loadBlockingCountsByHouseIds,
+} from '../nha-tro/nha-tro.service.js';
+import { hasKhachThueRole, toSafeTaiKhoan, type SafeTaiKhoan } from './auth.service.js';
 
 async function findTaiKhoanOrThrow(maTaiKhoan: number): Promise<TaiKhoan> {
   const tk = await prisma.taiKhoan.findUnique({
@@ -126,9 +131,22 @@ export async function updateDeviceToken(
   maTaiKhoan: number,
   input: { maThietBiNhanThongBao: string | null },
 ) {
-  await prisma.taiKhoan.update({
-    where: { maTaiKhoan },
-    data: { maThietBiNhanThongBao: input.maThietBiNhanThongBao },
+  await prisma.$transaction(async (tx) => {
+    // Một mã thiết bị chỉ gắn cho một tài khoản đăng nhập sau cùng để tránh đẩy thông báo chéo tài khoản.
+    if (input.maThietBiNhanThongBao) {
+      await tx.taiKhoan.updateMany({
+        where: {
+          maThietBiNhanThongBao: input.maThietBiNhanThongBao,
+          maTaiKhoan: { not: maTaiKhoan },
+        },
+        data: { maThietBiNhanThongBao: null },
+      });
+    }
+
+    await tx.taiKhoan.update({
+      where: { maTaiKhoan },
+      data: { maThietBiNhanThongBao: input.maThietBiNhanThongBao },
+    });
   });
 
   return { ok: true };
@@ -208,4 +226,215 @@ export async function disconnectWebhook(auth: AuthContext, input: { reAuthToken:
   });
 
   return { daKetNoi: false };
+}
+
+export interface DeleteAccountPreviewDto {
+  cheDoXoa: 'XOA_TAI_KHOAN' | 'XOA_VAI_TRO_CHU_TRO';
+  giuTaiKhoanKhachThue: boolean;
+  coTheXoa: boolean;
+  lyDoChan: string | null;
+  thongKe: {
+    soNhaTro: number;
+    soPhong: number;
+    soPhongDangThue: number;
+    soPhongGiuCho: number;
+    soHopDongHieuLuc: number;
+    soHopDongCu: number;
+    soGiaoDichNganHang: number;
+  };
+}
+
+export interface DeleteAccountResultDto {
+  ok: true;
+  hanhDong: 'DA_XOA_TAI_KHOAN' | 'CHUYEN_KHACH_THUE';
+  session: {
+    accessToken: string;
+    refreshToken: string;
+    vaiTro: VaiTro;
+    taiKhoan: SafeTaiKhoan;
+  } | null;
+}
+
+function summarizeHouseBlocking(
+  blockingMap: Map<number, { phongDangThue: number; phongGiuCho: number; hopDongHieuLuc: number }>,
+) {
+  let soPhongDangThue = 0;
+  let soPhongGiuCho = 0;
+  let soHopDongHieuLuc = 0;
+  for (const counts of blockingMap.values()) {
+    soPhongDangThue += counts.phongDangThue;
+    soPhongGiuCho += counts.phongGiuCho;
+    soHopDongHieuLuc += counts.hopDongHieuLuc;
+  }
+
+  const reasons: string[] = [];
+  if (soPhongDangThue > 0) {
+    reasons.push(`${soPhongDangThue} phòng đang thuê`);
+  } else if (soHopDongHieuLuc > 0) {
+    reasons.push(`${soHopDongHieuLuc} hợp đồng hiệu lực`);
+  }
+  if (soPhongGiuCho > 0) {
+    reasons.push(`${soPhongGiuCho} phòng đang giữ chỗ`);
+  }
+
+  return { soPhongDangThue, soPhongGiuCho, soHopDongHieuLuc, reasons };
+}
+
+export async function getDeleteAccountPreview(maTaiKhoan: number): Promise<DeleteAccountPreviewDto> {
+  const houses = await prisma.nhaTro.findMany({
+    where: { maTaiKhoan },
+    select: { maNhaTro: true },
+  });
+  const houseIds = houses.map((h) => h.maNhaTro);
+
+  const [
+    blockingMap,
+    soPhong,
+    soHopDongCu,
+    soGiaoDichNganHang,
+    externalActiveTenantCount,
+    externalSuCoCount,
+  ] = await Promise.all([
+    loadBlockingCountsByHouseIds(houseIds),
+    houseIds.length > 0 ? prisma.phong.count({ where: { maNhaTro: { in: houseIds } } }) : 0,
+    houseIds.length > 0
+      ? prisma.hopDong.count({
+          where: {
+            phong: { maNhaTro: { in: houseIds } },
+            trangThai: TrangThaiHopDong.DA_THANH_LY,
+          },
+        })
+      : 0,
+    prisma.giaoDichNganHang.count({ where: { maTaiKhoan } }),
+    prisma.thanhVienHopDong.count({
+      where: {
+        maTaiKhoan,
+        ngayRoi: null,
+        ...(houseIds.length > 0 ? { hopDong: { phong: { maNhaTro: { notIn: houseIds } } } } : {}),
+      },
+    }),
+    prisma.suCo.count({
+      where: {
+        maTaiKhoan,
+        ...(houseIds.length > 0 ? { phong: { maNhaTro: { notIn: houseIds } } } : {}),
+      },
+    }),
+  ]);
+
+  const { soPhongDangThue, soPhongGiuCho, soHopDongHieuLuc, reasons } =
+    summarizeHouseBlocking(blockingMap);
+  const coTheXoa = reasons.length === 0;
+  const giuTaiKhoanKhachThue = externalActiveTenantCount > 0 || externalSuCoCount > 0;
+
+  return {
+    cheDoXoa: giuTaiKhoanKhachThue ? 'XOA_VAI_TRO_CHU_TRO' : 'XOA_TAI_KHOAN',
+    giuTaiKhoanKhachThue,
+    coTheXoa,
+    lyDoChan: coTheXoa
+      ? null
+      : `Không thể xóa vì bạn vẫn còn ${reasons.join(', ')}. Hãy thanh lý hợp đồng và bỏ giữ chỗ ở tất cả nhà trọ trước.`,
+    thongKe: {
+      soNhaTro: houseIds.length,
+      soPhong,
+      soPhongDangThue,
+      soPhongGiuCho,
+      soHopDongHieuLuc,
+      soHopDongCu,
+      soGiaoDichNganHang,
+    },
+  };
+}
+
+export async function deleteLandlordAccount(
+  auth: AuthContext,
+  input: { reAuthToken: string },
+): Promise<DeleteAccountResultDto> {
+  assertValidReAuthToken(auth, input.reAuthToken);
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT maTaiKhoan FROM TAIKHOAN WHERE maTaiKhoan = ${auth.maTaiKhoan} FOR UPDATE`;
+    const tk = await tx.taiKhoan.findUnique({ where: { maTaiKhoan: auth.maTaiKhoan } });
+    if (!tk) {
+      throw new AppError(404, 'KHONG_TIM_THAY_TAI_KHOAN', 'Không tìm thấy tài khoản.');
+    }
+    if (!tk.laChuTro) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Tài khoản này không có quyền Chủ trọ.');
+    }
+
+    const houses = await tx.nhaTro.findMany({
+      where: { maTaiKhoan: auth.maTaiKhoan },
+      select: { maNhaTro: true },
+    });
+    const houseIds = houses.map((h) => h.maNhaTro);
+    if (houseIds.length > 0) {
+      await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maTaiKhoan = ${auth.maTaiKhoan} FOR UPDATE`;
+    }
+
+    const blockingMap = await loadBlockingCountsByHouseIds(houseIds, tx);
+    const { soPhongDangThue, soPhongGiuCho, soHopDongHieuLuc, reasons } =
+      summarizeHouseBlocking(blockingMap);
+    if (reasons.length > 0) {
+      throw new AppError(
+        409,
+        'TAI_KHOAN_CON_PHONG_HOAT_DONG',
+        `Không thể xóa vì bạn vẫn còn ${reasons.join(', ')}. Hãy thanh lý hợp đồng và bỏ giữ chỗ ở tất cả nhà trọ trước.`,
+        { blocking: { soPhongDangThue, soPhongGiuCho, soHopDongHieuLuc } },
+      );
+    }
+
+    const uploadPaths = await cascadeDeleteNhaTrosInTx(tx, houseIds);
+    await tx.giaoDichNganHang.deleteMany({ where: { maTaiKhoan: auth.maTaiKhoan } });
+    await tx.nhatKyThayDoi.deleteMany({ where: { maTaiKhoan: auth.maTaiKhoan } });
+
+    const [remainingActiveTenantCount, remainingExternalSuCoCount] = await Promise.all([
+      tx.thanhVienHopDong.count({ where: { maTaiKhoan: auth.maTaiKhoan, ngayRoi: null } }),
+      tx.suCo.count({ where: { maTaiKhoan: auth.maTaiKhoan } }),
+    ]);
+
+    if (uploadPaths.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(uploadPaths));
+    }
+
+    // Nhánh 1: Giữ lại tài khoản Khách thuê khi còn hợp đồng đang thuê hoặc từng gửi sự cố ở nhà trọ khác (bảo toàn SUCO.maTaiKhoan NOT NULL).
+    if (remainingActiveTenantCount > 0 || remainingExternalSuCoCount > 0) {
+      const updated = await tx.taiKhoan.update({
+        where: { maTaiKhoan: auth.maTaiKhoan },
+        data: {
+          laChuTro: false,
+          maNganHang: null,
+          soTaiKhoan: null,
+          tenChuTaiKhoan: null,
+          khoaXacThucWebhook: null,
+        },
+      });
+      const laKhachThue = await hasKhachThueRole(updated, tx);
+      const accessToken = signAccessToken(updated.maTaiKhoan, VaiTro.KHACH_THUE);
+      const refreshToken = signRefreshToken(updated.maTaiKhoan, VaiTro.KHACH_THUE, updated.matKhau);
+      return {
+        ok: true,
+        hanhDong: 'CHUYEN_KHACH_THUE',
+        session: {
+          accessToken,
+          refreshToken,
+          vaiTro: VaiTro.KHACH_THUE,
+          taiKhoan: toSafeTaiKhoan(updated, laKhachThue, VaiTro.KHACH_THUE),
+        },
+      };
+    }
+
+    // Nhánh 2: Thuần Chủ trọ -> gỡ liên kết thành viên cũ (nếu có), dọn thông báo/OTP và xóa hẳn dòng TAIKHOAN.
+    await tx.thanhVienHopDong.updateMany({
+      where: { maTaiKhoan: auth.maTaiKhoan },
+      data: { maTaiKhoan: null },
+    });
+    await tx.thongBaoNguoiNhan.deleteMany({ where: { maTaiKhoan: auth.maTaiKhoan } });
+    await tx.maOtp.deleteMany({ where: { soDienThoai: tk.soDienThoai } });
+    await tx.taiKhoan.delete({ where: { maTaiKhoan: auth.maTaiKhoan } });
+
+    return {
+      ok: true,
+      hanhDong: 'DA_XOA_TAI_KHOAN',
+      session: null,
+    };
+  });
 }

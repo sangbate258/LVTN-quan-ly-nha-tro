@@ -1,8 +1,9 @@
 // SCR-42
 import { useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
-  Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,10 +15,10 @@ import {
   Body,
   Button,
   FormError,
-  TextField,
   theme,
 } from '@/components/auth-ui';
-import { DangerButton, InfoBanner } from '@/components/property-ui';
+import { DateInput } from '@/components/date-input';
+import { InfoBanner } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
@@ -29,6 +30,7 @@ import {
   todayIsoLocal,
   type HopDongDetailDto,
 } from '@/lib/contract-api';
+import { formatTenPhongDisplay } from '@/lib/property-api';
 
 function CheckoutDateContent({
   mode,
@@ -58,11 +60,12 @@ function CheckoutDateContent({
     ? (ngayDuKienTra ?? todayIso)
     : (ngayChamDut ?? ngayDuKienTra ?? todayIso);
 
-  const [dateInput, setDateInput] = useState(initialIso);
+  const [dateInput, setDateInput] = useState(formatDateVi(initialIso));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   async function handleSave() {
+    if (saving) return;
     setError('');
     const parsedIso = parseDateViToIso(dateInput);
     if (!parsedIso) {
@@ -94,93 +97,99 @@ function CheckoutDateContent({
     }
   }
 
+  const quickOptions = [
+    {
+      label: `Hôm nay (${formatDateVi(todayIso)})`,
+      onSelect: () => setDateInput(formatDateVi(todayIso)),
+    },
+    {
+      label: `Cuối tháng (${formatDateVi(monthEndIso)})`,
+      onSelect: () => setDateInput(formatDateVi(monthEndIso)),
+    },
+    ...(!isTenant && ngayDuKienTra && ngayDuKienTra !== todayIso
+      ? [
+          {
+            label: `Theo ngày khách báo (${formatDateVi(ngayDuKienTra)})`,
+            onSelect: () => setDateInput(formatDateVi(ngayDuKienTra)),
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <SafeAreaView style={styles.overlay}>
-      <View style={styles.center}>
-        <View accessibilityViewIsModal style={styles.dialog}>
-          <Text accessibilityRole="header" style={styles.title}>
-            {isTenant ? 'Báo dự kiến trả phòng' : 'Ghi nhận ngày trả phòng'}
-          </Text>
-          <Body>Phòng {tenPhong}</Body>
+    <Modal
+      visible
+      transparent
+      onRequestClose={() => {
+        if (!saving) onClose();
+      }}
+    >
+      <SafeAreaView style={styles.overlay}>
+        <KeyboardAvoidingView
+          style={styles.fill}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.center}>
+            <View accessibilityViewIsModal style={styles.dialog}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {isTenant ? 'Báo dự kiến trả phòng' : 'Ghi nhận ngày trả phòng'}
+              </Text>
+              <Body>{formatTenPhongDisplay(tenPhong)}</Body>
 
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-            <InfoBanner
-              message={
-                isTenant
-                  ? 'Hợp đồng vẫn còn hiệu lực bình thường cho tới khi Chủ trọ xác nhận và phát hành phiếu thanh lý.'
-                  : 'Ghi nhận ngày chấm dứt hợp đồng không làm chấm dứt hợp đồng ngay. Từ ngày này trở đi, bạn mới có thể lập phiếu thanh lý và tất toán phòng.'
-              }
-            />
-
-            {!isTenant && ngayDuKienTra ? (
-              <Body>
-                Ngày khách đã báo dự kiến: {formatDateVi(ngayDuKienTra)}
-              </Body>
-            ) : null}
-
-            <TextField
-              label={
-                isTenant
-                  ? 'Ngày dự kiến trả phòng (YYYY-MM-DD hoặc DD/MM/YYYY)'
-                  : 'Ngày chấm dứt hợp đồng (YYYY-MM-DD hoặc DD/MM/YYYY)'
-              }
-              value={dateInput}
-              onChangeText={setDateInput}
-              placeholder="Ví dụ: 30/11/2026"
-            />
-
-            <View style={styles.chipRow}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setDateInput(todayIso)}
-                style={styles.quickChip}
+              <ScrollView
+                style={styles.scroll}
+                contentContainerStyle={styles.scrollContent}
+                keyboardShouldPersistTaps="handled"
               >
-                <Text style={styles.quickChipText}>
-                  Hôm nay ({formatDateVi(todayIso)})
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setDateInput(monthEndIso)}
-                style={styles.quickChip}
-              >
-                <Text style={styles.quickChipText}>
-                  Cuối tháng ({formatDateVi(monthEndIso)})
-                </Text>
-              </Pressable>
-              {!isTenant && ngayDuKienTra && ngayDuKienTra !== todayIso ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setDateInput(ngayDuKienTra)}
-                  style={styles.quickChip}
-                >
-                  <Text style={styles.quickChipText}>
-                    Theo ngày khách báo ({formatDateVi(ngayDuKienTra)})
-                  </Text>
-                </Pressable>
-              ) : null}
+                <InfoBanner
+                  message={
+                    isTenant
+                      ? 'Hợp đồng vẫn còn hiệu lực bình thường cho tới khi Chủ trọ xác nhận và phát hành phiếu thanh lý.'
+                      : 'Ghi nhận ngày chấm dứt hợp đồng không làm chấm dứt hợp đồng ngay. Từ ngày này trở đi, bạn mới có thể lập phiếu thanh lý và tất toán phòng.'
+                  }
+                />
+
+                {!isTenant && ngayDuKienTra ? (
+                  <Body>
+                    Ngày khách đã báo dự kiến: {formatDateVi(ngayDuKienTra)}
+                  </Body>
+                ) : null}
+
+                <DateInput
+                  label={
+                    isTenant
+                      ? 'Ngày dự kiến trả phòng (DD/MM/YYYY)'
+                      : 'Ngày chấm dứt hợp đồng (DD/MM/YYYY)'
+                  }
+                  value={dateInput}
+                  onChangeText={setDateInput}
+                  editable={!saving}
+                  quickOptions={quickOptions}
+                  minDate={isTenant ? todayIso : ngayBatDau}
+                />
+              </ScrollView>
+
+              <FormError message={error} />
+
+              <View style={styles.actions}>
+                <Button
+                  title={
+                    saving
+                      ? 'Đang lưu…'
+                      : isTenant
+                        ? 'Gửi báo trả phòng'
+                        : 'Xác nhận ngày chấm dứt'
+                  }
+                  disabled={saving}
+                  onPress={handleSave}
+                />
+                <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
+              </View>
             </View>
-          </ScrollView>
-
-          <FormError message={error} />
-
-          <View style={styles.actions}>
-            <Button
-              title={
-                saving
-                  ? 'Đang lưu…'
-                  : isTenant
-                    ? 'Gửi báo trả phòng'
-                    : 'Xác nhận ngày chấm dứt'
-              }
-              disabled={saving}
-              onPress={handleSave}
-            />
-            <DangerButton title="Đóng" disabled={saving} onPress={onClose} />
           </View>
-        </View>
-      </View>
-    </SafeAreaView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -207,19 +216,17 @@ export function CheckoutDateModal({
 }) {
   if (!visible) return null;
   return (
-    <Modal visible transparent onRequestClose={onClose}>
-      <CheckoutDateContent
-        key={`${mode}-${maHopDong}-${ngayDuKienTra ?? ''}-${ngayChamDut ?? ''}`}
-        mode={mode}
-        maHopDong={maHopDong}
-        tenPhong={tenPhong}
-        ngayBatDau={ngayBatDau}
-        ngayDuKienTra={ngayDuKienTra}
-        ngayChamDut={ngayChamDut}
-        onClose={onClose}
-        onSaved={onSaved}
-      />
-    </Modal>
+    <CheckoutDateContent
+      key={`${mode}-${maHopDong}-${ngayDuKienTra ?? ''}-${ngayChamDut ?? ''}`}
+      mode={mode}
+      maHopDong={maHopDong}
+      tenPhong={tenPhong}
+      ngayBatDau={ngayBatDau}
+      ngayDuKienTra={ngayDuKienTra}
+      ngayChamDut={ngayChamDut}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
   );
 }
 
@@ -227,10 +234,11 @@ const { color, space } = theme;
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'center',
     padding: space.medium,
   },
+  fill: { flex: 1 },
   center: {
     flex: 1,
     justifyContent: 'center',
@@ -240,23 +248,14 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 460,
     maxHeight: '88%',
-    backgroundColor: color.white,
-    borderRadius: 14,
-    padding: space.medium,
+    backgroundColor: color.surface,
+    borderRadius: theme.radius.xl,
+    padding: space.large,
     gap: space.small,
+    ...theme.shadow.modal,
   },
   title: { fontSize: 19, fontWeight: '700', color: color.text },
   scroll: { maxHeight: 360 },
   scrollContent: { gap: space.small, paddingVertical: 4 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  quickChip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: color.primary,
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  quickChipText: { fontSize: 13, fontWeight: '600', color: color.primary },
   actions: { gap: space.small, marginTop: 4 },
 });

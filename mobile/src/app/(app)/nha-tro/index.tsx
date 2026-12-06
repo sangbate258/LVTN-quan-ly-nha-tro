@@ -24,7 +24,7 @@ export default function NhaTroListScreen() {
   );
 
   return (
-    <Screen title="Nhà trọ của tôi">
+    <Screen title="Nhà trọ của tôi" hideTitle>
       <Button title="Thêm nhà trọ" onPress={() => router.push('/nha-tro/them')} />
       {loading && houses.length === 0 ? <LoadingBox label="Đang tải danh sách nhà trọ…" /> : null}
       {error && houses.length === 0 ? (
@@ -46,8 +46,8 @@ export default function NhaTroListScreen() {
                 <StatusBadge
                   meta={{
                     label: 'Đang làm việc',
-                    bg: '#EFF6FF',
-                    border: theme.color.primary,
+                    bg: theme.color.primarySoft,
+                    border: theme.color.primaryBorder,
                     text: theme.color.primary,
                   }}
                 />

@@ -1,17 +1,18 @@
 // SCR-11, SCR-53
 import {
+  LoaiPhieu,
   TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhieuBaoPhi,
-  TrangThaiSuCo,
+  TrangThaiPhong,
   VaiTro,
 } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Body, Button, Screen, theme } from '@/components/auth-ui';
-import { HouseSwitcherDrawer } from '@/components/house-switcher-drawer';
 import {
   Card,
   Chip,
@@ -21,14 +22,19 @@ import {
   KeyValueRow,
   LoadingBox,
   SectionHeader,
+  SettingGroup,
   SettingRow,
   StatusBadge,
+  type IconPair,
 } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   formatKyThangVi,
+  getInvoiceRefundAmount,
   getPhieuStatusMeta,
+  isLiquidationRefundInvoice,
+  isLiquidationZeroSettlement,
   listPhieuKhachThue,
   type PhieuSummaryDto,
 } from '@/lib/billing-api';
@@ -39,8 +45,8 @@ import {
   type HopDongSummaryDto,
 } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
-import { listSuCoKhachThue, type SuCoDto } from '@/lib/operations-api';
 import {
+  formatTenPhongDisplay,
   formatVnd,
   getBankAccount,
   listDichVu,
@@ -53,6 +59,7 @@ interface HomeSummary {
   houseId: number;
   thongKeTrangThai: PhongListResponse['thongKeTrangThai'];
   activeServiceCount: number;
+  stoppedServiceCount: number;
   bank: BankAccountDto;
 }
 
@@ -70,7 +77,6 @@ export default function HomeScreen() {
 interface TenantHomeState {
   contracts: HopDongSummaryDto[];
   invoices: PhieuSummaryDto[];
-  incidents: SuCoDto[];
 }
 
 function TenantHomeScreen() {
@@ -83,15 +89,13 @@ function TenantHomeScreen() {
   const [loadError, setLoadError] = useState('');
 
   const fetchData = useCallback(async (): Promise<TenantHomeState> => {
-    const [contractsRes, invoicesRes, incidentsRes] = await Promise.all([
+    const [contractsRes, invoicesRes] = await Promise.all([
       listHopDongKhachThue(request),
       listPhieuKhachThue(request),
-      listSuCoKhachThue(request),
     ]);
     return {
       contracts: contractsRes.danhSach,
       invoices: invoicesRes.danhSach,
-      incidents: incidentsRes.danhSach,
     };
   }, [request]);
 
@@ -138,16 +142,20 @@ function TenantHomeScreen() {
     (inv) => inv.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH && inv.soConThieu > 0,
   );
   const totalUnpaid = unpaidInvoices.reduce((sum, inv) => sum + inv.soConThieu, 0);
+  const refundInvoices = contractInvoices.filter(
+    (inv) =>
+      inv.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH && getInvoiceRefundAmount(inv) > 0,
+  );
+  const totalRefund = refundInvoices.reduce((sum, inv) => sum + getInvoiceRefundAmount(inv), 0);
+  const hasLiquidationRefund = refundInvoices.some((inv) => isLiquidationRefundInvoice(inv));
   const latestInvoice = contractInvoices[0] ?? null;
   const targetPayInvoice = unpaidInvoices[0] ?? null;
 
   const hasActiveContract = contracts.some((c) => c.trangThai === TrangThaiHopDong.DANG_HIEU_LUC);
-  const openIncidentsCount = (state?.incidents ?? []).filter(
-    (sc) => sc.trangThai === TrangThaiSuCo.MOI || sc.trangThai === TrangThaiSuCo.DANG_XU_LY,
-  ).length;
+  const hasMultipleTenantHouses = new Set(contracts.map((c) => c.tenNhaTro)).size >= 2;
 
   return (
-    <Screen title="Trang chủ">
+    <Screen title="Trang chủ" inTab>
       {loading && !state ? <LoadingBox label="Đang tải thông tin thuê phòng…" /> : null}
       {loadError && !state ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
 
@@ -165,7 +173,7 @@ function TenantHomeScreen() {
               {contracts.map((hd) => (
                 <Chip
                   key={hd.maHopDong}
-                  label={`${hd.tenPhong} · ${hd.tenNhaTro}`}
+                  label={`${formatTenPhongDisplay(hd.tenPhong)}${hasMultipleTenantHouses ? ` · ${hd.tenNhaTro}` : ''}`}
                   selected={hd.maHopDong === selectedContract.maHopDong}
                   onPress={() => setSelectedContractId(hd.maHopDong)}
                 />
@@ -176,14 +184,17 @@ function TenantHomeScreen() {
           <Card onPress={() => router.push(`/hop-dong/${selectedContract.maHopDong}`)}>
             <View style={styles.houseHeader}>
               <View style={styles.houseInfo}>
-                <Text style={styles.houseName}>
-                  Phòng {selectedContract.tenPhong}
+                <Text style={styles.tenantRoomTitle}>
+                  {formatTenPhongDisplay(selectedContract.tenPhong)}
                   {selectedContract.khuDay ? ` · ${selectedContract.khuDay}` : ''}
                 </Text>
-                <Text style={styles.houseMeta}>{selectedContract.tenNhaTro}</Text>
+                {hasMultipleTenantHouses ? (
+                  <Text style={styles.tenantHouseSub}>{selectedContract.tenNhaTro}</Text>
+                ) : null}
               </View>
               <StatusBadge meta={HOP_DONG_STATUS_META[selectedContract.trangThai]} />
             </View>
+            <View style={styles.tenantDivider} />
             <KeyValueRow
               label="Thời hạn hợp đồng"
               value={`${formatDateVi(selectedContract.ngayBatDau)} → ${formatDateVi(selectedContract.ngayKetThuc)}`}
@@ -203,25 +214,81 @@ function TenantHomeScreen() {
 
           <Card>
             <SectionHeader title="Tình hình thanh toán" />
-            <KeyValueRow
-              label="Số tiền còn thiếu"
-              value={totalUnpaid > 0 ? formatVnd(totalUnpaid) : '0 đ (Đã thanh toán đủ)'}
-            />
+            <View
+              style={[
+                styles.balanceStrip,
+                totalUnpaid === 0 && totalRefund > 0 && styles.balanceStripRefund,
+              ]}
+            >
+              <Text style={styles.balanceLabel}>
+                {totalUnpaid > 0
+                  ? 'Số tiền còn thiếu'
+                  : totalRefund > 0
+                    ? hasLiquidationRefund
+                      ? 'Chủ trọ cần hoàn cọc'
+                      : 'Tiền dư chủ trọ cần hoàn'
+                    : 'Số tiền còn thiếu'}
+              </Text>
+              <Text
+                style={[
+                  styles.balanceAmount,
+                  {
+                    color:
+                      totalUnpaid > 0
+                        ? color.error
+                        : totalRefund > 0
+                          ? color.primary
+                          : color.success,
+                  },
+                ]}
+              >
+                {totalUnpaid > 0
+                  ? formatVnd(totalUnpaid)
+                  : totalRefund > 0
+                    ? formatVnd(totalRefund)
+                    : '0 đ · Đã đủ'}
+              </Text>
+              {totalUnpaid > 0 && totalRefund > 0 ? (
+                <Text style={styles.balanceNote}>Chủ trọ cần hoàn: {formatVnd(totalRefund)}</Text>
+              ) : totalUnpaid === 0 && totalRefund > 0 ? (
+                <Text style={styles.balanceNote}>
+                  {hasLiquidationRefund
+                    ? 'Khách không cần đóng thêm · đã khấu trừ tiền cọc khi thanh lý (hoàn trả ngoài ứng dụng)'
+                    : 'Khách không cần đóng thêm · nhận hoàn trả ngoài ứng dụng'}
+                </Text>
+              ) : null}
+            </View>
             {latestInvoice ? (
               <>
                 <View style={styles.tenantDivider} />
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => router.push(`/thu-phi/phieu/${latestInvoice.maPhieu}`)}
-                  style={styles.tenantInvoiceRow}
+                  style={({ pressed }) => [
+                    styles.tenantInvoiceRow,
+                    pressed && styles.tenantInvoicePressed,
+                  ]}
                 >
                   <View style={styles.houseInfo}>
                     <Text style={styles.tenantInvoiceTitle}>
-                      Phiếu mới nhất: {formatKyThangVi(latestInvoice.kyThang)}
+                      {latestInvoice.loaiPhieu === LoaiPhieu.THANH_LY
+                        ? `Phiếu thanh lý · ${formatKyThangVi(latestInvoice.kyThang)}`
+                        : `Phiếu mới nhất · ${formatKyThangVi(latestInvoice.kyThang)}`}
                     </Text>
-                    <Text style={styles.houseMeta}>
-                      Tổng {formatVnd(latestInvoice.tongTien)} · Còn thiếu{' '}
-                      {formatVnd(latestInvoice.soConThieu)}
+                    <Text style={styles.tenantHouseSub}>
+                      {isLiquidationRefundInvoice(latestInvoice)
+                        ? `Hoàn lại cho khách ${formatVnd(getInvoiceRefundAmount(latestInvoice))}`
+                        : isLiquidationZeroSettlement(latestInvoice)
+                          ? 'Đã bù trừ hết tiền cọc · 0 đ'
+                          : `${
+                              latestInvoice.hanThanhToan
+                                ? `Hạn thanh toán ${formatDateVi(latestInvoice.hanThanhToan)}`
+                                : `Tổng ${formatVnd(latestInvoice.tongTien)}`
+                            }${
+                              unpaidInvoices.length > 1 || latestInvoice.soConThieu !== totalUnpaid
+                                ? ` · Thiếu ${formatVnd(latestInvoice.soConThieu)}`
+                                : ''
+                            }`}
                     </Text>
                   </View>
                   <StatusBadge meta={getPhieuStatusMeta(latestInvoice)} />
@@ -232,39 +299,36 @@ function TenantHomeScreen() {
             )}
             {targetPayInvoice ? (
               <Button
-                title={`Thanh toán VietQR (${formatVnd(targetPayInvoice.soConThieu)})`}
+                title={`Thanh toán VietQR (${formatKyThangVi(targetPayInvoice.kyThang)})`}
                 onPress={() => router.push(`/thu-phi/vietqr/${targetPayInvoice.maPhieu}`)}
               />
             ) : null}
           </Card>
 
           <SectionHeader title="Thao tác nhanh" />
-          <SettingRow
-            label="Tất cả phiếu báo phí"
-            hint="Xem chi tiết khoản phí, chỉ số điện nước và lịch sử trả"
-            onPress={() => router.push('/phieu-phi')}
-          />
-          {hasActiveContract ? (
+          <SettingGroup>
+            {hasActiveContract ? (
+              <SettingRow
+                grouped
+                icon={{ ios: 'exclamationmark.circle', android: 'report_problem' }}
+                iconTint={color.warning}
+                iconBg={color.warningSoft}
+                label="Báo sự cố mới"
+                hint="Gửi yêu cầu sửa chữa kèm hình ảnh tới Chủ trọ"
+                onPress={() => router.push('/su-co/tao')}
+              />
+            ) : null}
             <SettingRow
-              label="Báo sự cố mới"
-              hint="Gửi yêu cầu sửa chữa kèm hình ảnh tới Chủ trọ"
-              onPress={() => router.push('/su-co/tao')}
+              grouped
+              isLast
+              icon={{ ios: 'building.2', android: 'apartment' }}
+              iconTint={color.success}
+              iconBg={color.successSoft}
+              label="Hợp đồng & thông tin phòng"
+              hint="Xem thành viên, dịch vụ, bàn giao và báo trả phòng"
+              onPress={() => router.push('/khach-thue/hop-dong')}
             />
-          ) : null}
-          <SettingRow
-            label="Theo dõi sự cố"
-            hint={
-              openIncidentsCount > 0
-                ? `${openIncidentsCount} yêu cầu đang mở`
-                : 'Xem trạng thái và kết quả xử lý sự cố'
-            }
-            onPress={() => router.push('/su-co')}
-          />
-          <SettingRow
-            label="Hợp đồng & thông tin phòng"
-            hint="Xem thành viên, dịch vụ, bàn giao và báo trả phòng"
-            onPress={() => router.push('/khach-thue/hop-dong')}
-          />
+          </SettingGroup>
         </>
       ) : null}
     </Screen>
@@ -273,19 +337,28 @@ function TenantHomeScreen() {
 
 function LandlordHomeScreen() {
   const router = useRouter();
-  const { request } = useAuth();
+  const { request, pendingFirstHouseOnboarding, clearFirstHouseOnboarding } = useAuth();
   const {
     houses,
     selectedHouse,
     loading: houseLoading,
     error: houseError,
+    openSwitcher,
     refreshHouses,
   } = useNhaTro();
 
   const [summary, setSummary] = useState<HomeSummary | null>(null);
-  const [loadingSummary, setLoadingSummary] = useState(false);
+  const [loadingSummary, setLoadingSummary] = useState(true);
   const [summaryError, setSummaryError] = useState('');
-  const [switcherVisible, setSwitcherVisible] = useState(false);
+  const summaryReqRef = useRef(0);
+
+  useEffect(() => {
+    if (!pendingFirstHouseOnboarding || houseLoading || houseError) return;
+    clearFirstHouseOnboarding();
+    if (houses.length === 0) {
+      router.replace('/nha-tro/them?firstHouse=1');
+    }
+  }, [clearFirstHouseOnboarding, houseError, houseLoading, houses.length, pendingFirstHouseOnboarding, router]);
 
   const selectedHouseId = selectedHouse?.maNhaTro ?? null;
 
@@ -293,13 +366,17 @@ function LandlordHomeScreen() {
     async (maNhaTro: number): Promise<HomeSummary> => {
       const [roomsRes, servicesRes, bankRes] = await Promise.all([
         listPhong(request, maNhaTro),
-        listDichVu(request, maNhaTro, TrangThaiDichVu.DANG_DUNG),
+        listDichVu(request, maNhaTro),
         getBankAccount(request),
       ]);
+      const activeServiceCount = servicesRes.danhSach.filter(
+        (d) => d.trangThai === TrangThaiDichVu.DANG_DUNG,
+      ).length;
       return {
         houseId: maNhaTro,
         thongKeTrangThai: roomsRes.thongKeTrangThai,
-        activeServiceCount: servicesRes.danhSach.length,
+        activeServiceCount,
+        stoppedServiceCount: servicesRes.danhSach.length - activeServiceCount,
         bank: bankRes,
       };
     },
@@ -308,39 +385,53 @@ function LandlordHomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (selectedHouseId === null) return;
+      if (selectedHouseId === null) {
+        setLoadingSummary(false);
+        return;
+      }
       let active = true;
+      const reqId = ++summaryReqRef.current;
+      setLoadingSummary(true);
+      setSummaryError('');
       void fetchSummary(selectedHouseId)
         .then((res) => {
-          if (!active) return;
+          if (!active || reqId !== summaryReqRef.current) return;
           setSummary(res);
           setSummaryError('');
         })
         .catch((err) => {
-          if (active) setSummaryError(errorMessage(err));
+          if (active && reqId === summaryReqRef.current) setSummaryError(errorMessage(err));
         })
         .finally(() => {
-          if (active) setLoadingSummary(false);
+          if (active && reqId === summaryReqRef.current) setLoadingSummary(false);
         });
       return () => {
         active = false;
+        summaryReqRef.current += 1;
       };
     }, [fetchSummary, selectedHouseId]),
   );
 
   function retrySummary() {
     if (selectedHouseId === null) return;
+    const reqId = ++summaryReqRef.current;
     setLoadingSummary(true);
     setSummaryError('');
     void fetchSummary(selectedHouseId)
-      .then(setSummary)
-      .catch((err) => setSummaryError(errorMessage(err)))
-      .finally(() => setLoadingSummary(false));
+      .then((res) => {
+        if (reqId === summaryReqRef.current) setSummary(res);
+      })
+      .catch((err) => {
+        if (reqId === summaryReqRef.current) setSummaryError(errorMessage(err));
+      })
+      .finally(() => {
+        if (reqId === summaryReqRef.current) setLoadingSummary(false);
+      });
   }
 
   if (houseLoading && houses.length === 0) {
     return (
-      <Screen title="Trang chủ">
+      <Screen title="Trang chủ" inTab>
         <LoadingBox label="Đang tải danh sách nhà trọ…" />
       </Screen>
     );
@@ -348,7 +439,7 @@ function LandlordHomeScreen() {
 
   if (houseError && houses.length === 0) {
     return (
-      <Screen title="Trang chủ">
+      <Screen title="Trang chủ" inTab>
         <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses()} />
       </Screen>
     );
@@ -356,7 +447,7 @@ function LandlordHomeScreen() {
 
   if (!selectedHouse) {
     return (
-      <Screen title="Trang chủ">
+      <Screen title="Trang chủ" inTab>
         <EmptyBox
           title="Bạn chưa có nhà trọ nào"
           description="Hãy tạo nhà trọ đầu tiên để bắt đầu khai báo phòng, dịch vụ và quản lý khách thuê."
@@ -370,39 +461,90 @@ function LandlordHomeScreen() {
   const currentSummary = summary?.houseId === selectedHouse.maNhaTro ? summary : null;
   const stats = currentSummary?.thongKeTrangThai;
 
+  const setupItems: {
+    key: string;
+    icon: IconPair;
+    label: string;
+    hint: string;
+    path: '/phong/them' | '/dich-vu' | '/dich-vu/them' | '/tai-khoan-ngan-hang';
+  }[] = [];
+  if (stats && stats.tongSo === 0) {
+    setupItems.push({
+      key: 'rooms',
+      icon: { ios: 'plus.circle', android: 'add_circle' },
+      label: 'Thêm phòng cho nhà trọ này',
+      hint: 'Chưa có phòng nào',
+      path: '/phong/them',
+    });
+  }
+  if (currentSummary && currentSummary.activeServiceCount === 0) {
+    setupItems.push(
+      currentSummary.stoppedServiceCount > 0
+        ? {
+            key: 'services',
+            icon: { ios: 'bolt', android: 'bolt' },
+            label: 'Bật lại hoặc quản lý dịch vụ điện, nước',
+            hint: `Đang có ${currentSummary.stoppedServiceCount} dịch vụ tạm ngừng`,
+            path: '/dich-vu',
+          }
+        : {
+            key: 'services',
+            icon: { ios: 'bolt', android: 'bolt' },
+            label: 'Khai báo dịch vụ điện, nước',
+            hint: 'Chưa có dịch vụ đang dùng',
+            path: '/dich-vu/them',
+          },
+    );
+  }
+  if (currentSummary && !currentSummary.bank.daThietLap) {
+    setupItems.push({
+      key: 'bank',
+      icon: { ios: 'banknote', android: 'account_balance' },
+      label: 'Thiết lập tài khoản nhận tiền',
+      hint: 'Cần thiết để tạo mã VietQR cho khách thuê',
+      path: '/tai-khoan-ngan-hang',
+    });
+  }
+
   return (
-    <Screen title="Trang chủ">
-      <Card>
+    <Screen title="Trang chủ" inTab>
+      <Card tone="accent">
         <View style={styles.houseHeader}>
           <View style={styles.houseInfo}>
-            <Text style={styles.houseName}>{selectedHouse.tenNhaTro}</Text>
-            <Body>{selectedHouse.diaChi}</Body>
+            <Text style={styles.heroHouseName}>{selectedHouse.tenNhaTro}</Text>
+            <Text style={styles.heroAddress}>{selectedHouse.diaChi}</Text>
           </View>
         </View>
-        <Text style={styles.houseMeta}>
-          Lập phiếu ngày {selectedHouse.ngayLapPhieu} hằng tháng · Hạn thanh toán{' '}
-          {selectedHouse.soNgayHanThanhToan} ngày
-        </Text>
-        <View style={styles.houseActions}>
+        <View style={styles.heroSchedulePill}>
+          <Text style={styles.heroScheduleText}>
+            Lập phiếu ngày {selectedHouse.ngayLapPhieu} hằng tháng · Hạn thanh toán{' '}
+            {selectedHouse.soNgayHanThanhToan} ngày
+          </Text>
+        </View>
+        <View style={styles.heroActions}>
           {houses.length >= 2 ? (
-            <Button
-              title="Đổi nhà trọ"
-              secondary
-              onPress={() => setSwitcherVisible(true)}
-            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={openSwitcher}
+              style={({ pressed }) => [styles.heroBtn, pressed && styles.heroBtnPressed]}
+            >
+              <Text style={styles.heroBtnText}>Đổi nhà trọ</Text>
+            </Pressable>
           ) : null}
-          <Button
-            title="Cài đặt nhà trọ"
-            secondary
+          <Pressable
+            accessibilityRole="button"
             onPress={() => router.push(`/nha-tro/${selectedHouse.maNhaTro}`)}
-          />
+            style={({ pressed }) => [styles.heroBtn, pressed && styles.heroBtnPressed]}
+          >
+            <Text style={styles.heroBtnText}>Cài đặt nhà trọ</Text>
+          </Pressable>
         </View>
       </Card>
 
-      {summaryError && !currentSummary ? (
+      {loadingSummary && !currentSummary ? <LoadingBox /> : null}
+      {summaryError && !currentSummary && !loadingSummary ? (
         <ErrorRetryBox message={summaryError} onRetry={retrySummary} />
       ) : null}
-      {loadingSummary && !currentSummary ? <LoadingBox /> : null}
 
       {currentSummary && stats ? (
         <>
@@ -414,154 +556,160 @@ function LandlordHomeScreen() {
             <StatTile
               label="Trống"
               value={stats.TRONG}
-              tint="#ECFDF5"
-              border="#047857"
-              textColor="#065F46"
-              onPress={() => router.push('/phong')}
+              dotColor={color.success}
+              numberColor={color.success}
+              onPress={() =>
+                router.push({ pathname: '/phong', params: { trangThai: TrangThaiPhong.TRONG } })
+              }
             />
             <StatTile
               label="Đã giữ chỗ"
               value={stats.DA_GIU_CHO}
-              tint="#FFFBEB"
-              border="#B45309"
-              textColor="#92400E"
-              onPress={() => router.push('/phong')}
+              dotColor={color.warning}
+              numberColor={color.warning}
+              onPress={() =>
+                router.push({ pathname: '/phong', params: { trangThai: TrangThaiPhong.DA_GIU_CHO } })
+              }
             />
             <StatTile
               label="Đang thuê"
               value={stats.DANG_THUE}
-              tint="#EFF6FF"
-              border="#1746A2"
-              textColor="#1746A2"
-              onPress={() => router.push('/phong')}
+              dotColor={color.primary}
+              numberColor={color.primary}
+              onPress={() =>
+                router.push({ pathname: '/phong', params: { trangThai: TrangThaiPhong.DANG_THUE } })
+              }
             />
             <StatTile
               label="Tạm ngừng"
               value={stats.TAM_NGUNG}
-              tint="#F1F5F9"
-              border="#475569"
-              textColor="#334155"
-              onPress={() => router.push('/phong')}
+              dotColor={color.subtle}
+              numberColor={color.secondaryText}
+              onPress={() =>
+                router.push({ pathname: '/phong', params: { trangThai: TrangThaiPhong.TAM_NGUNG } })
+              }
             />
           </View>
 
-          {(!currentSummary.bank.daThietLap ||
-            stats.tongSo === 0 ||
-            currentSummary.activeServiceCount === 0) ? (
+          {setupItems.length > 0 ? (
             <>
               <SectionHeader title="Việc cần thiết lập" />
-              {!currentSummary.bank.daThietLap ? (
-                <InfoBanner
-                  tone="warning"
-                  message="Bạn chưa thiết lập tài khoản ngân hàng nhận tiền. Khách thuê sẽ chưa tạo được mã VietQR khi thanh toán."
-                />
-              ) : null}
-              {stats.tongSo === 0 ? (
-                <SettingRow
-                  label="Thêm phòng cho nhà trọ này"
-                  hint="Chưa có phòng nào"
-                  onPress={() => router.push('/phong/them')}
-                />
-              ) : null}
-              {currentSummary.activeServiceCount === 0 ? (
-                <SettingRow
-                  label="Khai báo dịch vụ điện, nước"
-                  hint="Chưa có dịch vụ đang dùng"
-                  onPress={() => router.push('/dich-vu/them')}
-                />
-              ) : null}
-              {!currentSummary.bank.daThietLap ? (
-                <SettingRow
-                  label="Thiết lập tài khoản nhận tiền"
-                  hint="Dùng chung cho mọi nhà trọ của bạn"
-                  onPress={() => router.push('/tai-khoan-ngan-hang')}
-                />
-              ) : null}
+              <SettingGroup>
+                {setupItems.map((item, idx) => (
+                  <SettingRow
+                    key={item.key}
+                    grouped
+                    isLast={idx === setupItems.length - 1}
+                    icon={item.icon}
+                    iconTint={color.warning}
+                    iconBg={color.warningSoft}
+                    label={item.label}
+                    hint={item.hint}
+                    onPress={() => router.push(item.path)}
+                  />
+                ))}
+              </SettingGroup>
             </>
           ) : null}
         </>
       ) : null}
 
-      <SectionHeader title="Lối tắt quản lý" />
-      <SettingRow
-        label="Thêm phòng mới"
-        hint="Tạo một phòng hoặc nhiều phòng liên tiếp"
-        onPress={() => router.push('/phong/them')}
-      />
-      <SettingRow
-        label="Danh sách phòng"
-        hint="Tìm kiếm, giữ chỗ, tạm ngừng phòng"
-        onPress={() => router.push('/phong')}
-      />
-      <SettingRow
-        label="Dịch vụ & đơn giá"
-        hint={
-          currentSummary
-            ? `${currentSummary.activeServiceCount} dịch vụ đang dùng`
-            : 'Điện, nước, wifi, rác...'
-        }
-        onPress={() => router.push('/dich-vu')}
-      />
-      <SettingRow
-        label="Nhà trọ của tôi"
-        hint={`${houses.length} nhà trọ`}
-        onPress={() => router.push('/nha-tro')}
-      />
-      <SettingRow
-        label="Tài khoản nhận tiền"
-        hint={
-          currentSummary?.bank.daThietLap
-            ? `${currentSummary.bank.nganHang?.shortName ?? currentSummary.bank.maNganHang} · ${currentSummary.bank.soTaiKhoan}`
-            : 'Chưa thiết lập'
-        }
-        onPress={() => router.push('/tai-khoan-ngan-hang')}
-      />
-      <SettingRow
-        label="Kết nối thông báo biến động số dư"
-        hint="Nhận giao dịch ngân hàng tự động qua Webhook"
-        onPress={() => router.push('/webhook')}
-      />
-      <SettingRow
-        label="Chốt chỉ số điện nước"
-        hint="Ghi chỉ số công tơ cuối tháng cho các phòng"
-        onPress={() => router.push('/thu-phi?tab=chi-so')}
-      />
-      <SettingRow
-        label="Phiếu báo phí & thu tiền"
-        hint="Kiểm tra nháp, phát hành phiếu và thu tiền mặt"
-        onPress={() => router.push('/thu-phi?tab=phieu-phi')}
-      />
-      <SettingRow
-        label="Theo dõi công nợ"
-        hint="Danh sách phòng còn thiếu và nhắc thanh toán"
-        onPress={() => router.push('/thu-phi?tab=cong-no')}
-      />
-      <SettingRow
-        label="Đối soát giao dịch ngân hàng"
-        hint="Duyệt báo chuyển khoản và giao dịch SePay"
-        onPress={() => router.push('/thu-phi?tab=doi-soat')}
-      />
-      <SettingRow
-        label="Thống kê thu chi"
-        hint="Doanh thu, công nợ, tiền cọc và tình trạng phòng"
-        onPress={() => router.push('/thong-ke')}
-      />
-      <SettingRow
-        label="Quản lý thu chi khác"
-        hint="Ghi nhận khoản thu, chi ngoài tiền phòng"
-        onPress={() => router.push('/thu-chi')}
-      />
-      <SettingRow
-        label="Gửi thông báo chung"
-        hint="Nhắn tin tới toàn bộ khách thuê hoặc từng phòng"
-        onPress={() => router.push('/thong-bao/tao')}
-      />
+      <SectionHeader title="Thao tác nhanh" />
+      <View style={styles.quickGrid}>
+        <QuickTile
+          icon={{ ios: 'speedometer', android: 'speed' }}
+          iconTint={color.primary}
+          iconBg={color.primarySoft}
+          title="Chốt chỉ số"
+          hint="Ghi điện nước cuối tháng"
+          onPress={() => router.push('/thu-phi?tab=chi-so')}
+        />
+        <QuickTile
+          icon={{ ios: 'doc.text', android: 'receipt_long' }}
+          iconTint={color.primary}
+          iconBg={color.primarySoft}
+          title="Phiếu báo phí"
+          hint="Phát hành & thu tiền mặt"
+          onPress={() => router.push('/thu-phi?tab=phieu-phi')}
+        />
+        <QuickTile
+          icon={{ ios: 'plus.circle', android: 'add_circle' }}
+          iconTint={color.primary}
+          iconBg={color.primarySoft}
+          title="Thêm phòng mới"
+          hint="Đơn lẻ hoặc theo dãy"
+          onPress={() => router.push('/phong/them')}
+        />
+        <QuickTile
+          icon={{ ios: 'megaphone', android: 'campaign' }}
+          iconTint={color.primary}
+          iconBg={color.primarySoft}
+          title="Gửi thông báo"
+          hint="Nhắn tin toàn trọ / phòng"
+          onPress={() => router.push('/thong-bao/tao')}
+        />
+      </View>
 
-      <HouseSwitcherDrawer
-        visible={switcherVisible}
-        onClose={() => setSwitcherVisible(false)}
-        onManageHouses={() => router.push('/nha-tro')}
-      />
+      <SectionHeader title="Quản lý & báo cáo" />
+      <SettingGroup>
+        <SettingRow
+          grouped
+          icon={{ ios: 'chart.bar', android: 'bar_chart' }}
+          label="Thống kê thu chi"
+          hint="Doanh thu, công nợ, tiền cọc và tỷ lệ lấp đầy"
+          onPress={() => router.push('/thong-ke')}
+        />
+        <SettingRow
+          grouped
+          icon={{ ios: 'creditcard', android: 'payments' }}
+          iconTint={color.warning}
+          iconBg={color.warningSoft}
+          label="Quản lý thu chi khác"
+          hint="Ghi nhận khoản thu, chi ngoài tiền phòng"
+          onPress={() => router.push('/thu-chi')}
+        />
+        <SettingRow
+          grouped
+          icon={{ ios: 'wrench.and.screwdriver', android: 'build' }}
+          iconTint={color.warning}
+          iconBg={color.warningSoft}
+          label="Dịch vụ & đơn giá"
+          hint={
+            currentSummary
+              ? `${currentSummary.activeServiceCount} dịch vụ đang dùng`
+              : 'Điện, nước, wifi, rác...'
+          }
+          onPress={() => router.push('/dich-vu')}
+        />
+        <SettingRow
+          grouped
+          icon={{ ios: 'house', android: 'home' }}
+          label="Nhà trọ của tôi"
+          hint={`${houses.length} nhà trọ`}
+          onPress={() => router.push('/nha-tro')}
+        />
+        <SettingRow
+          grouped
+          icon={{ ios: 'banknote', android: 'account_balance' }}
+          iconTint={color.success}
+          iconBg={color.successSoft}
+          label="Tài khoản nhận tiền"
+          hint={
+            currentSummary?.bank.daThietLap
+              ? `${currentSummary.bank.nganHang?.shortName ?? currentSummary.bank.maNganHang} · ${currentSummary.bank.soTaiKhoan}`
+              : 'Chưa thiết lập'
+          }
+          onPress={() => router.push('/tai-khoan-ngan-hang')}
+        />
+        <SettingRow
+          grouped
+          isLast
+          icon={{ ios: 'arrow.left.arrow.right', android: 'swap_horiz' }}
+          label="Kết nối thông báo biến động số dư"
+          hint="Nhận giao dịch ngân hàng tự động qua Webhook"
+          onPress={() => router.push('/webhook')}
+        />
+      </SettingGroup>
     </Screen>
   );
 }
@@ -569,35 +717,70 @@ function LandlordHomeScreen() {
 function StatTile({
   label,
   value,
-  tint,
-  border,
-  textColor,
+  dotColor,
+  numberColor,
   onPress,
 }: {
   label: string;
   value: number;
-  tint: string;
-  border: string;
-  textColor: string;
+  dotColor: string;
+  numberColor: string;
   onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.statTile,
-        { backgroundColor: tint, borderColor: border },
-        pressed && styles.statPressed,
-      ]}
+      style={({ pressed }) => [styles.statTile, pressed && styles.tilePressed]}
     >
-      <Text style={[styles.statNumber, { color: textColor }]}>{value}</Text>
-      <Text style={[styles.statLabel, { color: textColor }]}>{label}</Text>
+      <View style={styles.statTop}>
+        <View style={[styles.statDot, { backgroundColor: dotColor }]} />
+        <Text style={styles.statLabel}>{label}</Text>
+      </View>
+      <Text style={[styles.statNumber, { color: numberColor }]}>{value}</Text>
     </Pressable>
   );
 }
 
-const { color, space } = theme;
+function QuickTile({
+  icon,
+  iconTint,
+  iconBg,
+  title,
+  hint,
+  onPress,
+}: {
+  icon: IconPair;
+  iconTint: string;
+  iconBg: string;
+  title: string;
+  hint: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.quickTile, pressed && styles.tilePressed]}
+    >
+      <View style={[styles.quickIconBox, { backgroundColor: iconBg }]}>
+        <SymbolView
+          name={{ ios: icon.ios, android: icon.android, web: icon.android }}
+          size={19}
+          tintColor={iconTint}
+        />
+      </View>
+      <Text numberOfLines={1} style={styles.quickTitle}>
+        {title}
+      </Text>
+      <Text numberOfLines={1} style={styles.quickHint}>
+        {hint}
+      </Text>
+    </Pressable>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
   houseHeader: {
     flexDirection: 'row',
@@ -606,20 +789,54 @@ const styles = StyleSheet.create({
   },
   houseInfo: {
     flex: 1,
-    gap: 4,
+    gap: 3,
   },
-  houseName: {
-    fontSize: 20,
+  heroHouseName: {
+    fontSize: 21,
     fontWeight: '700',
-    color: color.text,
+    color: color.white,
   },
-  houseMeta: {
+  heroAddress: {
     fontSize: 14,
-    color: color.muted,
+    lineHeight: 20,
+    color: '#DBEAFE',
   },
-  houseActions: {
+  heroSchedulePill: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  heroScheduleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: color.white,
+  },
+  heroActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: space.small,
-    marginTop: 4,
+    marginTop: 2,
+  },
+  heroBtn: {
+    flexGrow: 1,
+    minHeight: 42,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  heroBtnPressed: {
+    backgroundColor: 'rgba(255, 255, 255, 0.24)',
+  },
+  heroBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: color.white,
   },
   statGrid: {
     flexDirection: 'row',
@@ -629,42 +846,129 @@ const styles = StyleSheet.create({
   statTile: {
     flexBasis: '48%',
     flexGrow: 1,
-    minHeight: 78,
+    minHeight: 80,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    justifyContent: 'center',
-    gap: 4,
+    borderColor: color.border,
+    borderRadius: 14,
+    backgroundColor: color.surface,
+    padding: 14,
+    justifyContent: 'space-between',
+    gap: 6,
   },
-  statPressed: {
-    opacity: 0.8,
+  tilePressed: {
+    backgroundColor: color.surfaceMuted,
+  },
+  statTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  statDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   statNumber: {
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   statLabel: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
+    color: color.muted,
+  },
+  quickGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  quickTile: {
+    flexBasis: '48%',
+    flexGrow: 1,
+    minHeight: 96,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 14,
+    backgroundColor: color.surface,
+    padding: 14,
+    gap: 6,
+  },
+  quickIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  quickTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: color.text,
+  },
+  quickHint: {
+    fontSize: 12,
+    color: color.subtle,
   },
   tenantChipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: space.small,
   },
+  tenantRoomTitle: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: color.text,
+  },
+  tenantHouseSub: {
+    fontSize: 14,
+    color: color.subtle,
+  },
   tenantDivider: {
     height: 1,
-    backgroundColor: color.disabled,
-    marginVertical: 4,
+    backgroundColor: color.divider,
+  },
+  balanceStrip: {
+    backgroundColor: color.surfaceMuted,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 3,
+  },
+  balanceStripRefund: {
+    backgroundColor: '#EEF4FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  balanceLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: color.subtle,
+  },
+  balanceAmount: {
+    fontSize: 23,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  balanceNote: {
+    fontSize: 12,
+    color: color.subtle,
+    marginTop: 2,
   },
   tenantInvoiceRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: space.small,
+    borderRadius: radius.sm,
+    paddingVertical: 4,
+  },
+  tenantInvoicePressed: {
+    opacity: 0.7,
   },
   tenantInvoiceTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     color: color.text,
   },

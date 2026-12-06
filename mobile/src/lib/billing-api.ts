@@ -22,15 +22,15 @@ export interface ChiSoRowDto {
   ngayGhi: string;
   chiSoDien: number | null;
   chiSoNuoc: number | null;
-  hinhAnhDien: string | null;
-  hinhAnhNuoc: string | null;
+  hinhAnhDien: string[];
+  hinhAnhNuoc: string[];
   coTheSua: boolean;
 }
 
 export interface ChiSoListItemDto {
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   maHopDong: number | null;
   nguoiDungTen: string | null;
   canDien: boolean;
@@ -59,10 +59,11 @@ export interface PhieuSummaryDto {
   maHopDong: number;
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   maNhaTro: number;
   tenNhaTro: string;
   nguoiDungTen: string | null;
+  coTaiKhoanNhanNhacNo: boolean;
   loaiPhieu: LoaiPhieu;
   kyThang: string;
   trangThai: TrangThaiPhieuBaoPhi;
@@ -85,7 +86,7 @@ export interface HopDongChuaCoPhieuDto {
   maHopDong: number;
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   nguoiDungTen: string | null;
 }
 
@@ -93,6 +94,13 @@ export interface PhieuListResponse {
   kyThang: string;
   danhSach: PhieuSummaryDto[];
   hopDongChuaCoPhieu: HopDongChuaCoPhieuDto[];
+}
+
+export interface HopDongPhieuListResponse {
+  kyThangHienTai: string;
+  coTheLapPhieuKyHienTai: boolean;
+  canChotChiSo: boolean;
+  danhSach: PhieuSummaryDto[];
 }
 
 export interface ChiTietPhieuDto {
@@ -112,7 +120,7 @@ export interface ChiTietPhieuDto {
   soTien: number;
   lyDoDieuChinh: string | null;
   thieuChiSo: boolean;
-  hinhAnhCongTo: string | null;
+  hinhAnhCongTo: string[];
 }
 
 export interface ThanhToanDto {
@@ -132,6 +140,8 @@ export interface ThanhToanDto {
 export interface PhieuDetailDto extends PhieuSummaryDto {
   vaiTroXem: 'CHU_TRO' | 'KHACH_THUE';
   ngayBatDauHopDong: string;
+  dichVuCongToKySau?: string[];
+  lanNhacNoGanNhat?: string | null;
   chiTietPhieu: ChiTietPhieuDto[];
   thanhToan: ThanhToanDto[];
   nhatKyThayDoi: NhatKyThayDoiDto[];
@@ -143,7 +153,7 @@ export interface PendingTransferReportDto extends ThanhToanDto {
   kyThang: string;
   trangThaiPhieu: TrangThaiPhieuBaoPhi;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   nguoiDungTen: string | null;
   tongTienPhieu: number;
   soDaTraPhieu: number;
@@ -220,7 +230,7 @@ export interface CongNoItemDto {
   maHopDong: number;
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   nguoiDungTen: string | null;
   coTaiKhoanNhanNhacNo: boolean;
   kyThang: string;
@@ -232,6 +242,7 @@ export interface CongNoItemDto {
   soDaTra: number;
   soConThieu: number;
   daQuaHan: boolean;
+  lanNhacNoGanNhat?: string | null;
 }
 
 export interface CongNoResponse {
@@ -240,20 +251,6 @@ export interface CongNoResponse {
   soPhieuQuaHan: number;
   tongQuaHan: number;
   danhSach: CongNoItemDto[];
-}
-
-export interface VietQrInfoDto {
-  maPhieu: number;
-  maThamChieu: string;
-  noiDungChuyenKhoan: string;
-  tongTien: number;
-  soDaTra: number;
-  soConThieu: number;
-  maNganHang: string;
-  nganHang: VietQrBank | null;
-  soTaiKhoan: string;
-  tenChuTaiKhoan: string;
-  qrUrl: string;
 }
 
 export { BILLING_CONFIG, formatVnd };
@@ -283,10 +280,11 @@ export function formatKyThangVi(kyThang: string): string {
 }
 
 export function parseSignedInt(raw: string): number | null {
-  const cleaned = raw.trim().replace(/[.,\s]/g, '');
+  const cleaned = raw.trim().replace(/[.,\sđ₫]/gi, '');
   if (!/^-?\d+$/.test(cleaned)) return null;
   const num = Number(cleaned);
-  return Number.isSafeInteger(num) ? num : null;
+  if (!Number.isSafeInteger(num)) return null;
+  return num === 0 ? 0 : num;
 }
 
 export function getPhieuStatusMeta(invoice: {
@@ -295,20 +293,22 @@ export function getPhieuStatusMeta(invoice: {
   soTienDu: number;
   daQuaHan: boolean;
   thieuChiSo: boolean;
+  loaiPhieu?: LoaiPhieu;
+  tongTien?: number;
 }): StatusMeta {
   if (invoice.trangThai === TrangThaiPhieuBaoPhi.NHAP) {
     if (invoice.thieuChiSo) {
       return {
         label: 'Nháp (thiếu chỉ số)',
         bg: '#FFFBEB',
-        border: '#B45309',
-        text: '#92400E',
+        border: '#FDE68A',
+        text: '#B45309',
       };
     }
     return {
       label: 'Nháp',
       bg: '#F1F5F9',
-      border: '#475569',
+      border: '#CBD5E1',
       text: '#334155',
     };
   }
@@ -316,7 +316,7 @@ export function getPhieuStatusMeta(invoice: {
     return {
       label: 'Đã chuyển thanh lý',
       bg: '#F1F5F9',
-      border: '#475569',
+      border: '#CBD5E1',
       text: '#334155',
     };
   }
@@ -324,15 +324,35 @@ export function getPhieuStatusMeta(invoice: {
     return {
       label: 'Đã bỏ',
       bg: '#F1F5F9',
-      border: '#475569',
+      border: '#CBD5E1',
       text: '#334155',
+    };
+  }
+  if (
+    invoice.loaiPhieu === LoaiPhieu.THANH_LY &&
+    typeof invoice.tongTien === 'number' &&
+    invoice.tongTien <= 0
+  ) {
+    if (invoice.tongTien < 0) {
+      return {
+        label: 'Đã tất toán · Cần hoàn cọc',
+        bg: '#EEF4FF',
+        border: '#BFDBFE',
+        text: '#1746A2',
+      };
+    }
+    return {
+      label: 'Đã tất toán',
+      bg: '#ECFDF5',
+      border: '#A7F3D0',
+      text: '#047857',
     };
   }
   if (invoice.soTienDu > 0) {
     return {
       label: 'Dư – cần hoàn',
-      bg: '#EFF6FF',
-      border: '#1746A2',
+      bg: '#EEF4FF',
+      border: '#BFDBFE',
       text: '#1746A2',
     };
   }
@@ -340,24 +360,49 @@ export function getPhieuStatusMeta(invoice: {
     return {
       label: 'Đã thanh toán đủ',
       bg: '#ECFDF5',
-      border: '#047857',
-      text: '#065F46',
+      border: '#A7F3D0',
+      text: '#047857',
     };
   }
   if (invoice.daQuaHan) {
     return {
       label: 'Quá hạn thanh toán',
       bg: '#FEF2F2',
-      border: '#B91C1C',
-      text: '#991B1B',
+      border: '#FECACA',
+      text: '#B91C1C',
     };
   }
   return {
     label: 'Chờ thanh toán',
     bg: '#FFFBEB',
-    border: '#B45309',
-    text: '#92400E',
+    border: '#FDE68A',
+    text: '#B45309',
   };
+}
+
+export function isLiquidationRefundInvoice(inv: {
+  loaiPhieu: LoaiPhieu;
+  tongTien: number;
+}): boolean {
+  return inv.loaiPhieu === LoaiPhieu.THANH_LY && inv.tongTien < 0;
+}
+
+export function isLiquidationZeroSettlement(inv: {
+  loaiPhieu: LoaiPhieu;
+  tongTien: number;
+}): boolean {
+  return inv.loaiPhieu === LoaiPhieu.THANH_LY && inv.tongTien <= 0;
+}
+
+export function getInvoiceRefundAmount(inv: {
+  loaiPhieu: LoaiPhieu;
+  tongTien: number;
+  soTienDu: number;
+}): number {
+  if (isLiquidationRefundInvoice(inv)) {
+    return inv.soTienDu > 0 ? inv.soTienDu : Math.abs(inv.tongTien);
+  }
+  return Math.max(0, inv.soTienDu);
 }
 
 export function getPaymentStatusMeta(trangThai: TrangThaiThanhToan): StatusMeta {
@@ -365,47 +410,47 @@ export function getPaymentStatusMeta(trangThai: TrangThaiThanhToan): StatusMeta 
     return {
       label: 'Đã xác nhận',
       bg: '#ECFDF5',
-      border: '#047857',
-      text: '#065F46',
+      border: '#A7F3D0',
+      text: '#047857',
     };
   }
   if (trangThai === TrangThaiThanhToan.TU_CHOI) {
     return {
       label: 'Từ chối',
       bg: '#FEF2F2',
-      border: '#B91C1C',
-      text: '#991B1B',
+      border: '#FECACA',
+      text: '#B91C1C',
     };
   }
   return {
     label: 'Chờ xác nhận',
     bg: '#FFFBEB',
-    border: '#B45309',
-    text: '#92400E',
+    border: '#FDE68A',
+    text: '#B45309',
   };
 }
 
 export function getDoiChieuStatusMeta(trangThai: TrangThaiDoiChieu): StatusMeta {
   if (trangThai === TrangThaiDoiChieu.DA_KHOP) {
     return {
-      label: 'Đã khớp',
+      label: 'Đã thanh toán',
       bg: '#ECFDF5',
-      border: '#047857',
-      text: '#065F46',
+      border: '#A7F3D0',
+      text: '#047857',
     };
   }
   if (trangThai === TrangThaiDoiChieu.CAN_DOI_CHIEU) {
     return {
       label: 'Cần đối chiếu',
       bg: '#FEF2F2',
-      border: '#B91C1C',
-      text: '#991B1B',
+      border: '#FECACA',
+      text: '#B91C1C',
     };
   }
   return {
     label: 'Không ghi nhận',
     bg: '#F1F5F9',
-    border: '#475569',
+    border: '#CBD5E1',
     text: '#334155',
   };
 }
@@ -433,8 +478,8 @@ export function createChiSo(
     ngayGhi?: string;
     chiSoDien?: number | null;
     chiSoNuoc?: number | null;
-    hinhAnhDien?: string | null;
-    hinhAnhNuoc?: string | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
   },
 ) {
   return request<ChiSoRowDto>(`/api/phong/${maPhong}/chi-so`, body);
@@ -450,8 +495,8 @@ export function updateChiSo(
   body: {
     chiSoDien?: number | null;
     chiSoNuoc?: number | null;
-    hinhAnhDien?: string | null;
-    hinhAnhNuoc?: string | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
     lyDo?: string | null;
   },
 ) {
@@ -475,6 +520,10 @@ export function listPhieuByNhaTro(
   return request<PhieuListResponse>(
     `/api/nha-tro/${maNhaTro}/phieu-bao-phi${str ? `?${str}` : ''}`,
   );
+}
+
+export function listPhieuByHopDong(request: RequestFn, maHopDong: number) {
+  return request<HopDongPhieuListResponse>(`/api/hop-dong/${maHopDong}/phieu-bao-phi`);
 }
 
 export function createManualPhieu(request: RequestFn, maHopDong: number, kyThang: string) {
@@ -543,10 +592,12 @@ export function recordCashPayment(
 }
 
 export function sendDebtReminder(request: RequestFn, maPhieu: number) {
-  return request<{ ok: boolean; maThongBao: number | null; soNguoiNhan: number }>(
-    `/api/phieu-bao-phi/${maPhieu}/nhac-thanh-toan`,
-    {},
-  );
+  return request<{
+    ok: boolean;
+    maThongBao: number | null;
+    soNguoiNhan: number;
+    thoiDiemGui?: string;
+  }>(`/api/phieu-bao-phi/${maPhieu}/nhac-thanh-toan`, {});
 }
 
 export function confirmTransferReport(

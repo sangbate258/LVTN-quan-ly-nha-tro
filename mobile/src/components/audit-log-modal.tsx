@@ -33,10 +33,10 @@ function summarizeMeterChanges(before: Record<string, unknown>, after: Record<st
   if (oldNuoc !== newNuoc) {
     lines.push(`Chỉ số nước: ${oldNuoc ?? '—'} -> ${newNuoc ?? '—'}`);
   }
-  if (readString(before, 'hinhAnhDien') !== readString(after, 'hinhAnhDien')) {
+  if (JSON.stringify(before.hinhAnhDien ?? []) !== JSON.stringify(after.hinhAnhDien ?? [])) {
     lines.push('Cập nhật ảnh công tơ điện');
   }
-  if (readString(before, 'hinhAnhNuoc') !== readString(after, 'hinhAnhNuoc')) {
+  if (JSON.stringify(before.hinhAnhNuoc ?? []) !== JSON.stringify(after.hinhAnhNuoc ?? [])) {
     lines.push('Cập nhật ảnh công tơ nước');
   }
   return lines.length > 0 ? lines : ['Đã cập nhật chỉ số điện nước'];
@@ -196,8 +196,8 @@ export function AuditLogModal({
                         <Text style={styles.reason}>Lý do: {log.lyDo}</Text>
                       ) : null}
                       <View style={styles.bullets}>
-                        {changes.map((line) => (
-                          <Text key={line} style={styles.changeLine}>
+                        {changes.map((line, index) => (
+                          <Text key={`${index}-${line}`} style={styles.changeLine}>
                             • {line}
                           </Text>
                         ))}
@@ -217,16 +217,17 @@ export function AuditLogModal({
 
 const { color, font, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(25, 36, 55, 0.55)' },
+  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
   dialog: {
     width: '100%',
     maxWidth: 460,
     maxHeight: '86%',
-    borderRadius: 12,
-    backgroundColor: color.background,
+    borderRadius: theme.radius.xl,
+    backgroundColor: color.surface,
     padding: space.large,
     gap: space.medium,
+    ...theme.shadow.modal,
   },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
   list: { flexGrow: 0, maxHeight: 420 },

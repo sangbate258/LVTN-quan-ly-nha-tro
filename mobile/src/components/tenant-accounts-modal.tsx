@@ -4,23 +4,45 @@ import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Body, Button, FormStatus, theme } from '@/components/auth-ui';
-import { Card, InfoBanner, copyText } from '@/components/property-ui';
+import { Card, copyText } from '@/components/property-ui';
 import type { KetQuaTaiKhoanKhachThue } from '@/lib/contract-api';
 
 export function TenantAccountsModal({
   visible,
   items,
   roomName,
+  doneLabel = 'Hoàn tất & Mở hợp đồng',
   onClose,
 }: {
   visible: boolean;
   items: KetQuaTaiKhoanKhachThue[];
   roomName: string;
+  doneLabel?: string;
+  onClose: () => void;
+}) {
+  if (!visible || items.length === 0) return null;
+  return (
+    <TenantAccountsContent
+      items={items}
+      roomName={roomName}
+      doneLabel={doneLabel}
+      onClose={onClose}
+    />
+  );
+}
+
+function TenantAccountsContent({
+  items,
+  roomName,
+  doneLabel,
+  onClose,
+}: {
+  items: KetQuaTaiKhoanKhachThue[];
+  roomName: string;
+  doneLabel: string;
   onClose: () => void;
 }) {
   const [copyFeedback, setCopyFeedback] = useState('');
-
-  if (!visible || items.length === 0) return null;
 
   async function handleCopyAccount(item: Extract<KetQuaTaiKhoanKhachThue, { trangThai: 'TAO_MOI' }>) {
     const shareText =
@@ -40,7 +62,7 @@ export function TenantAccountsModal({
     }
   }
 
-  const hasNewAccount = items.some((i) => i.trangThai === 'TAO_MOI');
+
 
   return (
     <Modal visible transparent onRequestClose={onClose}>
@@ -54,12 +76,7 @@ export function TenantAccountsModal({
               Hệ thống đã tự động tạo hoặc liên kết tài khoản cho các thành viên có số điện thoại của phòng {roomName}.
             </Body>
 
-            {hasNewAccount ? (
-              <InfoBanner
-                tone="warning"
-                message="Mật khẩu ban đầu cố định là 123456. Hãy gửi cho khách; lần đầu đăng nhập khách sẽ xác minh OTP qua SMS và nên đổi mật khẩu."
-              />
-            ) : null}
+
 
             <View style={styles.list}>
               {items.map((item) => (
@@ -73,7 +90,7 @@ export function TenantAccountsModal({
                         Mật khẩu ban đầu: {item.matKhauBanDau}
                       </Text>
                       <Button
-                        title="Sao chép / Chia sẻ cho khách"
+                        title="Sao chép để chia sẻ"
                         secondary
                         onPress={() => void handleCopyAccount(item)}
                       />
@@ -92,7 +109,7 @@ export function TenantAccountsModal({
             </View>
 
             <FormStatus message={copyFeedback} />
-            <Button title="Hoàn tất & Mở hợp đồng" onPress={onClose} />
+            <Button title={doneLabel} onPress={onClose} />
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -102,27 +119,28 @@ export function TenantAccountsModal({
 
 const { color, font, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(25, 36, 55, 0.55)' },
-  center: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
+  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  center: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: space.large },
   dialog: {
     width: '100%',
     maxWidth: 460,
-    borderRadius: 12,
-    backgroundColor: color.background,
+    borderRadius: theme.radius.xl,
+    backgroundColor: color.surface,
     padding: space.large,
     gap: space.medium,
+    ...theme.shadow.modal,
   },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
   list: { gap: space.small },
   memberName: { fontSize: font.body, fontWeight: '700', color: color.text },
   phone: { fontSize: 15, color: color.text },
   newBox: { gap: space.small, marginTop: 4 },
-  statusNew: { fontSize: 14, fontWeight: '700', color: '#047857' },
+  statusNew: { fontSize: 14, fontWeight: '700', color: color.success },
   passwordText: {
     fontSize: 16,
     fontWeight: '700',
     color: color.primary,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: color.primarySoft,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 6,

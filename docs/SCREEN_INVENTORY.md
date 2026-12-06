@@ -10,10 +10,10 @@
 | SCR-04 | Đăng ký / Bổ sung vai trò Chủ trọ | Trang độc lập | Đăng ký tài khoản Chủ trọ mới hoặc bổ sung vai trò Chủ trọ cho tài khoản Khách thuê hiện có. | Chưa đăng nhập / Khách thuê | Nút "Đăng ký tài khoản Chủ trọ" tại SCR-02/SCR-03 |
 | SCR-05 | Xác minh SMS OTP | Trang độc lập | Nhập và kiểm tra mã OTP qua SMS để xác minh số điện thoại hoặc khôi phục mật khẩu. | Tất cả (trong luồng xác thực) | Từ SCR-03 (SĐT chưa xác minh), SCR-04 (đăng ký) hoặc SCR-06 (quên mật khẩu) |
 | SCR-06 | Quên mật khẩu & Đặt lại mật khẩu | Trang độc lập | Nhập số điện thoại đăng nhập và thiết lập mật khẩu mới sau khi xác minh OTP. | Chưa đăng nhập | Liên kết "Quên mật khẩu" tại SCR-03 |
-| SCR-07 | Mục "Tôi" (Hồ sơ & Cài đặt) | Trang độc lập | Hiển thị họ tên và số điện thoại (nút bút chì để sửa họ tên qua SCR-08), mục Đổi mật khẩu, các mục quản trị nhà trọ (Chủ trọ) hoặc thông tin thuê (Khách thuê) theo từng nhóm, nút "Chuyển sang giao diện …" (khi có cả hai vai trò) và Đăng xuất ở cuối. | Chủ trọ, Khách thuê | Tab "Tôi" trên Bottom Bar |
+| SCR-07 | Mục "Tôi" (Hồ sơ & Cài đặt) | Trang độc lập | Hiển thị họ tên và số điện thoại (nút bút chì để sửa họ tên qua SCR-08), mục Đổi mật khẩu, mục "Xóa tài khoản" / "Xóa vai trò & dữ liệu Chủ trọ" (chỉ hiện ở giao diện Chủ trọ), các mục quản trị nhà trọ (Chủ trọ) hoặc thông tin thuê (Khách thuê) theo từng nhóm, nút "Chuyển sang giao diện …" (khi có cả hai vai trò) và Đăng xuất ở cuối. | Chủ trọ, Khách thuê | Tab "Tôi" trên Bottom Bar |
 | SCR-08 | Sửa họ tên | Popup | Sửa họ tên người dùng; số điện thoại định danh không sửa được. (Thay cho màn "Thông tin tài khoản" riêng, quyết định chủ dự án 29/11/2026.) | Chủ trọ, Khách thuê | Nút bút chì cạnh họ tên tại SCR-07 |
 | SCR-09 | Đổi mật khẩu | Trang độc lập | Thay đổi mật khẩu tài khoản bằng mật khẩu hiện tại và mật khẩu mới. | Chủ trọ, Khách thuê | Mục "Đổi mật khẩu" tại SCR-07 |
-| SCR-10 | Xác thực mật khẩu hiện tại (Re-Auth) | Popup | Xác thực lại mật khẩu trước khi thao tác thông tin nhạy cảm (tài khoản ngân hàng, kết nối/ngắt kết nối biến động số dư). | Chủ trọ | Trước khi mở/lưu SCR-15 hoặc kết nối/ngắt kết nối tại SCR-16 |
+| SCR-10 | Xác thực mật khẩu hiện tại (Re-Auth) | Popup | Xác thực lại mật khẩu trước khi thao tác thông tin nhạy cảm (tài khoản ngân hàng, kết nối/ngắt kết nối biến động số dư, xóa tài khoản / xóa vai trò Chủ trọ). | Chủ trọ | Trước khi mở/lưu SCR-15, kết nối/ngắt kết nối tại SCR-16 hoặc xóa tài khoản / vai trò Chủ trọ tại SCR-07 |
 
 ### Nhóm B: Quản lý Nhà trọ, Ngân hàng & Dịch vụ (Chủ trọ)
 

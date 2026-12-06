@@ -2,17 +2,20 @@
 import { TrangThaiPhong } from '@lvtn/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { Button, FormError, Screen, TextField } from '@/components/auth-ui';
-import { ErrorRetryBox, InfoBanner, LoadingBox } from '@/components/property-ui';
+import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
+import { Chip, ErrorRetryBox, InfoBanner, LoadingBox } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
+  DEFAULT_KHU_DAY_SUGGESTIONS,
   getPhongDetail,
+  listPhong,
   parseNonNegativeInt,
   parsePositiveDecimal,
+  parseStrictNonNegativeInt,
   updatePhong,
   type PhongDetailDto,
 } from '@/lib/property-api';
@@ -24,13 +27,16 @@ export default function EditPhongScreen() {
   const { request } = useAuth();
 
   const [room, setRoom] = useState<PhongDetailDto | null>(null);
+  const [existingKhuDays, setExistingKhuDays] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
   const invalidId = !Number.isInteger(maPhong) || maPhong <= 0;
 
   const fetchDetail = useCallback(async () => {
-    return getPhongDetail(request, maPhong);
+    const detail = await getPhongDetail(request, maPhong);
+    const roomsRes = await listPhong(request, detail.maNhaTro).catch(() => null);
+    return { detail, khuDayList: roomsRes?.khuDayList ?? [] };
   }, [request, maPhong]);
 
   useEffect(() => {
@@ -39,7 +45,8 @@ export default function EditPhongScreen() {
     void fetchDetail()
       .then((res) => {
         if (!active) return;
-        setRoom(res);
+        setRoom(res.detail);
+        setExistingKhuDays(res.khuDayList);
         setLoadError('');
       })
       .catch((err) => {
@@ -58,14 +65,17 @@ export default function EditPhongScreen() {
     setLoading(true);
     setLoadError('');
     void fetchDetail()
-      .then(setRoom)
+      .then((res) => {
+        setRoom(res.detail);
+        setExistingKhuDays(res.khuDayList);
+      })
       .catch((err) => setLoadError(errorMessage(err)))
       .finally(() => setLoading(false));
   }
 
   if (invalidId) {
     return (
-      <Screen title="Chỉnh sửa phòng">
+      <Screen title="Chỉnh sửa phòng" hideTitle>
         <FormError message="Mã phòng không hợp lệ." />
       </Screen>
     );
@@ -73,7 +83,7 @@ export default function EditPhongScreen() {
 
   if (loading) {
     return (
-      <Screen title="Chỉnh sửa phòng">
+      <Screen title="Chỉnh sửa phòng" hideTitle>
         <LoadingBox label="Đang tải thông tin phòng…" />
       </Screen>
     );
@@ -81,7 +91,7 @@ export default function EditPhongScreen() {
 
   if (loadError || !room) {
     return (
-      <Screen title="Chỉnh sửa phòng">
+      <Screen title="Chỉnh sửa phòng" hideTitle>
         <ErrorRetryBox
           message={loadError || 'Không tìm thấy phòng.'}
           onRetry={retry}
@@ -91,10 +101,11 @@ export default function EditPhongScreen() {
   }
 
   return (
-    <Screen title="Chỉnh sửa phòng">
+    <Screen title="Chỉnh sửa phòng" hideTitle>
       <EditPhongForm
         key={room.maPhong}
         room={room}
+        existingKhuDays={existingKhuDays}
         onCancel={() => router.back()}
         onSaved={() => router.back()}
       />
@@ -104,10 +115,12 @@ export default function EditPhongScreen() {
 
 function EditPhongForm({
   room,
+  existingKhuDays,
   onCancel,
   onSaved,
 }: {
   room: PhongDetailDto;
+  existingKhuDays: string[];
   onCancel: () => void;
   onSaved: () => void;
 }) {
@@ -131,14 +144,20 @@ function EditPhongForm({
       return;
     }
 
-    const soNguoiToiDa = parseNonNegativeInt(soNguoiText);
+    const trimmedKhuDay = khuDay.trim();
+    if (!trimmedKhuDay) {
+      setLocalError('Vui lòng nhập khu hoặc dãy.');
+      return;
+    }
+
+    const soNguoiToiDa = parseStrictNonNegativeInt(soNguoiText);
     if (soNguoiToiDa === null || soNguoiToiDa < 1) {
       setLocalError('Số người ở tối đa phải là số nguyên từ 1 trở lên.');
       return;
     }
 
     const giaThueNiemYet = parseNonNegativeInt(giaThueText);
-    if (giaThueNiemYet === null || giaThueNiemYet < 0) {
+    if (giaThueNiemYet === null) {
       setLocalError('Giá thuê niêm yết phải là số nguyên không âm (đồng).');
       return;
     }
@@ -146,8 +165,8 @@ function EditPhongForm({
     let dienTich: number | null = null;
     if (dienTichText.trim().length > 0) {
       dienTich = parsePositiveDecimal(dienTichText);
-      if (dienTich === null) {
-        setLocalError('Diện tích phải là số dương (tối đa 2 chữ số thập phân).');
+      if (dienTich === null || dienTich > 9999.99) {
+        setLocalError('Diện tích phải là số dương tối đa 9999.99 m² (tối đa 2 chữ số thập phân).');
         return;
       }
     }
@@ -156,7 +175,7 @@ function EditPhongForm({
     void run(async () => {
       await updatePhong(request, room.maPhong, {
         tenPhong: trimmedName,
-        khuDay: khuDay.trim() || null,
+        khuDay: trimmedKhuDay,
         dienTich,
         soNguoiToiDa,
         giaThueNiemYet,
@@ -180,13 +199,38 @@ function EditPhongForm({
         editable={!busy}
       />
       <TextField
-        label="Khu hoặc dãy (tùy chọn)"
+        label="Khu hoặc dãy *"
         autoCapitalize="words"
         maxLength={50}
+        placeholder="Ví dụ: Dãy 1, Tầng 1, Khu A"
         value={khuDay}
-        onChangeText={setKhuDay}
+        onChangeText={(val) => {
+          setKhuDay(val);
+          if (localError) setLocalError('');
+        }}
         editable={!busy}
       />
+      <View style={styles.chipSection}>
+        <Text style={styles.chipCaption}>
+          {existingKhuDays.length > 0 ? 'Chọn nhanh khu / dãy đã có:' : 'Gợi ý nhanh:'}
+        </Text>
+        <View style={styles.chipRow}>
+          {(existingKhuDays.length > 0 ? existingKhuDays : DEFAULT_KHU_DAY_SUGGESTIONS).map(
+            (item) => (
+              <Chip
+                key={item}
+                label={item}
+                selected={khuDay.trim() === item}
+                disabled={busy}
+                onPress={() => {
+                  setKhuDay(item);
+                  if (localError) setLocalError('');
+                }}
+              />
+            ),
+          )}
+        </View>
+      </View>
       <TextField
         label="Diện tích m² (tùy chọn)"
         keyboardType="decimal-pad"
@@ -204,7 +248,7 @@ function EditPhongForm({
       />
       <TextField
         label="Giá thuê niêm yết (đồng / tháng)"
-        keyboardType="number-pad"
+        money
         value={giaThueText}
         onChangeText={setGiaThueText}
         editable={!busy}
@@ -229,3 +273,19 @@ function EditPhongForm({
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  chipSection: {
+    gap: theme.space.small,
+  },
+  chipCaption: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.color.muted,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.space.small,
+  },
+});

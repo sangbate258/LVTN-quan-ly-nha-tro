@@ -1,14 +1,17 @@
 // SCR-25
 import {
+  BILLING_CONFIG,
   CachTinhDichVu,
   LoaiDichVu,
   TrangThaiDichVu,
   TrangThaiPhong,
+  VaiTro,
 } from '@lvtn/shared';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { DateInput } from '@/components/date-input';
@@ -26,6 +29,7 @@ import { useAuthAction } from '@/hooks/use-auth-action';
 import { ApiError, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
+  addDaysIso,
   addMonthsIso,
   createHopDong,
   formatDateVi,
@@ -38,10 +42,13 @@ import {
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   CACH_TINH_LABEL,
+  formatTenPhongDisplay,
+  formatUnitDisplay,
   formatVnd,
   getPhongDetail,
   listDichVu,
   parseNonNegativeInt,
+  parseStrictNonNegativeInt,
   type DichVuDto,
   type PhongDetailDto,
 } from '@/lib/property-api';
@@ -61,7 +68,7 @@ export default function LapHopDongScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ maPhong: string }>();
   const maPhong = Number(params.maPhong);
-  const { request } = useAuth();
+  const { request, session } = useAuth();
 
   const [room, setRoom] = useState<PhongDetailDto | null>(null);
   const [services, setServices] = useState<DichVuDto[]>([]);
@@ -69,6 +76,7 @@ export default function LapHopDongScreen() {
   const [loadError, setLoadError] = useState('');
 
   const invalidId = !Number.isInteger(maPhong) || maPhong <= 0;
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
 
   const fetchInitial = useCallback(async () => {
     const roomDetail = await getPhongDetail(request, maPhong);
@@ -77,7 +85,7 @@ export default function LapHopDongScreen() {
   }, [request, maPhong]);
 
   useEffect(() => {
-    if (invalidId) return;
+    if (invalidId || !isLandlord) return;
     let active = true;
     void fetchInitial()
       .then((res) => {
@@ -95,10 +103,10 @@ export default function LapHopDongScreen() {
     return () => {
       active = false;
     };
-  }, [fetchInitial, invalidId]);
+  }, [fetchInitial, invalidId, isLandlord]);
 
   function retry() {
-    if (invalidId) return;
+    if (invalidId || !isLandlord) return;
     setLoading(true);
     setLoadError('');
     void fetchInitial()
@@ -110,9 +118,20 @@ export default function LapHopDongScreen() {
       .finally(() => setLoading(false));
   }
 
+  if (!isLandlord) {
+    return (
+      <Screen title="Lập hợp đồng mới" hideTitle>
+        <AccessUnavailableView
+          title="Chỉ dành cho chủ trọ"
+          message="Tài khoản khách thuê không có quyền lập hợp đồng."
+        />
+      </Screen>
+    );
+  }
+
   if (invalidId) {
     return (
-      <Screen title="Lập hợp đồng mới">
+      <Screen title="Lập hợp đồng mới" hideTitle>
         <FormError message="Mã phòng không hợp lệ." />
       </Screen>
     );
@@ -120,7 +139,7 @@ export default function LapHopDongScreen() {
 
   if (loading) {
     return (
-      <Screen title="Lập hợp đồng mới">
+      <Screen title="Lập hợp đồng mới" hideTitle>
         <LoadingBox label="Đang tải thông tin phòng và dịch vụ…" />
       </Screen>
     );
@@ -128,7 +147,7 @@ export default function LapHopDongScreen() {
 
   if (loadError || !room) {
     return (
-      <Screen title="Lập hợp đồng mới">
+      <Screen title="Lập hợp đồng mới" hideTitle>
         <ErrorRetryBox
           message={loadError || 'Không tìm thấy phòng.'}
           onRetry={retry}
@@ -139,7 +158,7 @@ export default function LapHopDongScreen() {
 
   if (room.trangThai !== TrangThaiPhong.TRONG && room.trangThai !== TrangThaiPhong.DA_GIU_CHO) {
     return (
-      <Screen title="Lập hợp đồng mới">
+      <Screen title="Lập hợp đồng mới" hideTitle>
         <InfoBanner
           tone="warning"
           message="Chỉ có thể lập hợp đồng cho phòng đang ở trạng thái Trống hoặc Đã giữ chỗ."
@@ -149,8 +168,10 @@ export default function LapHopDongScreen() {
     );
   }
 
+  const screenTitle = `Lập hợp đồng · ${formatTenPhongDisplay(room.tenPhong)}`;
   return (
-    <Screen title={`Lập hợp đồng · ${room.tenPhong}`}>
+    <Screen title={screenTitle} hideTitle>
+      <Stack.Screen options={{ title: screenTitle }} />
       <LapHopDongForm
         key={room.maPhong}
         room={room}
@@ -232,6 +253,7 @@ function LapHopDongForm({
   const [hinhAnhBanGiaoNhan, setHinhAnhBanGiaoNhan] = useState<string[]>([]);
 
   const [formError, setFormError] = useState('');
+  const [uploadingMap, setUploadingMap] = useState<Record<string, boolean>>({});
   const [overCapDialog, setOverCapDialog] = useState<{
     message: string;
     payload: CreateHopDongPayload;
@@ -240,6 +262,9 @@ function LapHopDongForm({
     maHopDong: number;
     ketQuaTaiKhoan: KetQuaTaiKhoanKhachThue[];
   } | null>(null);
+
+  const setUploadingKey = (key: string, val: boolean) =>
+    setUploadingMap((prev) => (prev[key] === val ? prev : { ...prev, [key]: val }));
 
   const selectedServiceObjs = useMemo(
     () => services.filter((dv) => Object.prototype.hasOwnProperty.call(selectedServices, dv.maDichVu)),
@@ -257,13 +282,33 @@ function LapHopDongForm({
   const isPastMonthStart =
     parsedStartIso !== null && parsedStartIso.slice(0, 7) < todayIso.slice(0, 7);
 
+  function syncWaterDefaultSlots(prevCount: number, nextCount: number) {
+    setSelectedServices((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const dv of services) {
+        if (
+          dv.loaiDichVu === LoaiDichVu.NUOC &&
+          dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT &&
+          Object.prototype.hasOwnProperty.call(prev, dv.maDichVu) &&
+          prev[dv.maDichVu] === String(prevCount)
+        ) {
+          next[dv.maDichVu] = String(Math.max(1, nextCount));
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
   function toggleService(dv: DichVuDto) {
-    const res = toggleContractService(selectedServices, dv, services);
+    const res = toggleContractService(selectedServices, dv, services, members.length);
     setSelectedServices(res.next);
     setServiceNotice(res.notice);
   }
 
   function addMember() {
+    const prevCount = members.length;
     setMembers((prev) => [
       ...prev,
       {
@@ -277,6 +322,7 @@ function LapHopDongForm({
         showExtended: false,
       },
     ]);
+    syncWaterDefaultSlots(prevCount, prevCount + 1);
   }
 
   function updateMember(localKey: string, patch: Partial<MemberDraft>) {
@@ -292,6 +338,8 @@ function LapHopDongForm({
   }
 
   function removeMember(localKey: string) {
+    if (members.length <= 1) return;
+    const prevCount = members.length;
     setMembers((prev) => {
       if (prev.length <= 1) return prev;
       const filtered = prev.filter((m) => m.localKey !== localKey);
@@ -300,6 +348,7 @@ function LapHopDongForm({
       }
       return filtered;
     });
+    syncWaterDefaultSlots(prevCount, prevCount - 1);
   }
 
   function buildValidatedPayload(): CreateHopDongPayload | null {
@@ -338,10 +387,14 @@ function LapHopDongForm({
     }
 
     let ngayNhanCoc: string | null = null;
-    if (ngayNhanCocVi.trim()) {
+    if (tienCoc > 0 && ngayNhanCocVi.trim()) {
       ngayNhanCoc = parseDateViToIso(ngayNhanCocVi);
       if (!ngayNhanCoc) {
         setFormError('Ngày nhận cọc không hợp lệ (nhập DD/MM/YYYY hoặc để trống).');
+        return null;
+      }
+      if (ngayNhanCoc > todayIsoLocal()) {
+        setFormError('Ngày nhận cọc không được sau ngày hôm nay.');
         return null;
       }
     }
@@ -349,7 +402,7 @@ function LapHopDongForm({
     const dichVuPayload: { maDichVu: number; soSuat?: number }[] = [];
     for (const dv of selectedServiceObjs) {
       if (dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT) {
-        const soSuat = parseNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
+        const soSuat = parseStrictNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
         if (soSuat === null || soSuat < 1 || soSuat > 999) {
           setFormError(`Số suất của dịch vụ "${dv.tenDichVu}" phải từ 1 đến 999.`);
           return null;
@@ -361,19 +414,19 @@ function LapHopDongForm({
     }
 
     let chiSoDien: number | null = null;
-    if (hasMeteredDien || chiSoDienText.trim()) {
-      chiSoDien = parseNonNegativeInt(chiSoDienText);
-      if (chiSoDien === null) {
-        setFormError('Vui lòng nhập chỉ số điện ban đầu hợp lệ (số nguyên không âm).');
+    if (hasMeteredDien) {
+      chiSoDien = parseStrictNonNegativeInt(chiSoDienText);
+      if (chiSoDien === null || chiSoDien > 99_999_999) {
+        setFormError('Chỉ số điện ban đầu phải là số nguyên từ 0 đến 99.999.999.');
         return null;
       }
     }
 
     let chiSoNuoc: number | null = null;
-    if (hasMeteredNuoc || chiSoNuocText.trim()) {
-      chiSoNuoc = parseNonNegativeInt(chiSoNuocText);
-      if (chiSoNuoc === null) {
-        setFormError('Vui lòng nhập chỉ số nước ban đầu hợp lệ (số nguyên không âm).');
+    if (hasMeteredNuoc) {
+      chiSoNuoc = parseStrictNonNegativeInt(chiSoNuocText);
+      if (chiSoNuoc === null || chiSoNuoc > 99_999_999) {
+        setFormError('Chỉ số nước ban đầu phải là số nguyên từ 0 đến 99.999.999.');
         return null;
       }
     }
@@ -421,8 +474,8 @@ function LapHopDongForm({
       chiSoBanDau: {
         chiSoDien,
         chiSoNuoc,
-        hinhAnhDien: hinhAnhDienList[0] ?? null,
-        hinhAnhNuoc: hinhAnhNuocList[0] ?? null,
+        hinhAnhDien: hasMeteredDien ? hinhAnhDienList : [],
+        hinhAnhNuoc: hasMeteredNuoc ? hinhAnhNuocList : [],
       },
       thanhVien: cleanMembers,
       hinhAnhChungTu,
@@ -475,6 +528,7 @@ function LapHopDongForm({
           value={ngayBatDauVi}
           onChangeText={setNgayBatDauVi}
           editable={!busy}
+          maxDate={todayIso}
           quickOptions={[
             { label: 'Hôm nay', onSelect: () => setNgayBatDauVi(formatDateVi(todayIso)) },
           ]}
@@ -491,6 +545,7 @@ function LapHopDongForm({
           value={ngayKetThucVi}
           onChangeText={setNgayKetThucVi}
           editable={!busy}
+          minDate={parsedStartIso ? addDaysIso(parsedStartIso, 1) : undefined}
           quickOptions={[
             {
               label: '+6 tháng',
@@ -511,25 +566,28 @@ function LapHopDongForm({
 
         <TextField
           label="Giá thuê theo thỏa thuận (đồng / tháng)"
-          keyboardType="number-pad"
+          money
           value={giaThueText}
           onChangeText={setGiaThueText}
           editable={!busy}
         />
         <TextField
           label="Tiền cọc đang giữ (đồng)"
-          keyboardType="number-pad"
+          money
           value={tienCocText}
           onChangeText={setTienCocText}
           editable={!busy}
         />
-        <DateInput
-          label="Ngày nhận cọc (tùy chọn)"
-          value={ngayNhanCocVi}
-          onChangeText={setNgayNhanCocVi}
-          editable={!busy}
-          helperText="Tiền cọc đang giữ được theo dõi riêng, không cộng vào doanh thu khi lập hợp đồng."
-        />
+        {(parseNonNegativeInt(tienCocText) ?? 0) > 0 ? (
+          <DateInput
+            label="Ngày nhận cọc (tùy chọn)"
+            value={ngayNhanCocVi}
+            onChangeText={setNgayNhanCocVi}
+            editable={!busy}
+            clearable
+            helperText="Tiền cọc đang giữ được theo dõi riêng, không cộng vào doanh thu khi lập hợp đồng."
+          />
+        ) : null}
       </Card>
 
       <SectionHeader
@@ -560,22 +618,38 @@ function LapHopDongForm({
                   <View style={styles.serviceTextWrap}>
                     <Text style={styles.serviceName}>{dv.tenDichVu}</Text>
                     <Text style={styles.serviceMeta}>
-                      {formatVnd(dv.donGia)} / {dv.donViTinh} · {CACH_TINH_LABEL[dv.cachTinh]}
+                      {formatVnd(dv.donGia)} / {formatUnitDisplay(dv.donViTinh)} · {CACH_TINH_LABEL[dv.cachTinh]}
                     </Text>
                   </View>
                 </Pressable>
-                {checked && dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT ? (
-                  <TextField
-                    label={`Số suất (${dv.donViTinh})`}
-                    keyboardType="number-pad"
-                    maxLength={3}
-                    value={selectedServices[dv.maDichVu] ?? '1'}
-                    onChangeText={(txt) =>
-                      setSelectedServices((prev) => ({ ...prev, [dv.maDichVu]: txt }))
-                    }
-                    editable={!busy}
-                  />
-                ) : null}
+                {checked && dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT ? (() => {
+                  const slotCount = parseStrictNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
+                  const showWaterMismatch =
+                    dv.loaiDichVu === LoaiDichVu.NUOC &&
+                    slotCount !== null &&
+                    slotCount >= 1 &&
+                    slotCount !== members.length;
+                  return (
+                    <>
+                      <TextField
+                        label={`Số suất (${formatUnitDisplay(dv.donViTinh)})`}
+                        keyboardType="number-pad"
+                        maxLength={3}
+                        value={selectedServices[dv.maDichVu] ?? '1'}
+                        onChangeText={(txt) =>
+                          setSelectedServices((prev) => ({ ...prev, [dv.maDichVu]: txt }))
+                        }
+                        editable={!busy}
+                      />
+                      {showWaterMismatch ? (
+                        <InfoBanner
+                          tone="warning"
+                          message={`Phòng đang có ${members.length} thành viên, nhưng bạn đang tính ${slotCount} suất nước. Vẫn có thể lưu nếu hai bên thỏa thuận khác.`}
+                        />
+                      ) : null}
+                    </>
+                  );
+                })() : null}
               </View>
             );
           })
@@ -607,8 +681,9 @@ function LapHopDongForm({
                 <ImageAttachmentList
                   label="Ảnh công tơ điện ban đầu (tùy chọn)"
                   folder="chi-so"
-                  maxImages={1}
+                  maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
                   paths={hinhAnhDienList}
+                  onUploadingChange={(val) => setUploadingKey('dien', val)}
                   onChange={setHinhAnhDienList}
                   disabled={busy}
                   emptyText="Chưa đính kèm ảnh công tơ điện."
@@ -628,8 +703,9 @@ function LapHopDongForm({
                 <ImageAttachmentList
                   label="Ảnh công tơ nước ban đầu (tùy chọn)"
                   folder="chi-so"
-                  maxImages={1}
+                  maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
                   paths={hinhAnhNuocList}
+                  onUploadingChange={(val) => setUploadingKey('nuoc', val)}
                   onChange={setHinhAnhNuocList}
                   disabled={busy}
                   emptyText="Chưa đính kèm ảnh công tơ nước."
@@ -698,6 +774,8 @@ function LapHopDongForm({
                   value={m.ngaySinhVi}
                   onChangeText={(txt) => updateMember(m.localKey, { ngaySinhVi: txt })}
                   editable={!busy}
+                  clearable
+                  maxDate={todayIso}
                 />
                 <TextField
                   label="Số CCCD / Hộ chiếu"
@@ -750,6 +828,7 @@ function LapHopDongForm({
           label="Hình ảnh chứng từ hợp đồng đã ký"
           folder="hop-dong"
           paths={hinhAnhChungTu}
+          onUploadingChange={(val) => setUploadingKey('chungTu', val)}
           onChange={setHinhAnhChungTu}
           disabled={busy}
         />
@@ -767,6 +846,7 @@ function LapHopDongForm({
           label="Hình ảnh bàn giao nhận phòng"
           folder="hop-dong"
           paths={hinhAnhBanGiaoNhan}
+          onUploadingChange={(val) => setUploadingKey('banGiao', val)}
           onChange={setHinhAnhBanGiaoNhan}
           disabled={busy}
         />
@@ -774,8 +854,25 @@ function LapHopDongForm({
 
       <FormError message={formError} />
       <Button
-        title={busy ? 'Đang lưu hợp đồng…' : 'Lưu hợp đồng'}
-        disabled={busy}
+        title={
+          busy
+            ? 'Đang lưu hợp đồng…'
+            : uploadingMap.chungTu ||
+                uploadingMap.banGiao ||
+                (hasMeteredDien && uploadingMap.dien) ||
+                (hasMeteredNuoc && uploadingMap.nuoc)
+              ? 'Đang tải ảnh lên…'
+              : 'Lưu hợp đồng'
+        }
+        disabled={
+          busy ||
+          Boolean(
+            uploadingMap.chungTu ||
+              uploadingMap.banGiao ||
+              (hasMeteredDien && uploadingMap.dien) ||
+              (hasMeteredNuoc && uploadingMap.nuoc),
+          )
+        }
         onPress={handleSave}
       />
       <Button title="Hủy" secondary disabled={busy} onPress={onCancel} />
@@ -783,7 +880,8 @@ function LapHopDongForm({
       <ConfirmDialog
         visible={overCapDialog !== null}
         message={overCapDialog?.message ?? ''}
-        confirmTitle="Vẫn lưu hợp đồng"
+        confirmTitle={busy ? 'Đang lưu…' : 'Vẫn lưu hợp đồng'}
+        busy={busy}
         onCancel={() => setOverCapDialog(null)}
         onConfirm={() => {
           const payload = overCapDialog?.payload;

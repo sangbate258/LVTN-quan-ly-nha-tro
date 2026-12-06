@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import multer from 'multer';
 import { HOP_DONG_CONFIG } from '@lvtn/shared';
+import { Prisma } from '../../generated/prisma/client.js';
 import { AppError } from './errors.js';
 
 export const UPLOADS_DIR = path.resolve(import.meta.dirname, '../../uploads');
@@ -54,4 +55,32 @@ export async function saveUploadedImage(
   await fs.writeFile(absolutePath, file.buffer);
 
   return `/uploads/${folder}/${filename}`;
+}
+
+export function normalizeMeterImages(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is string => typeof item === 'string' && item.length > 0);
+  }
+  if (typeof raw === 'string' && raw.length > 0) {
+    return [raw];
+  }
+  return [];
+}
+
+export function toDbMeterImages(
+  paths: string[] | null | undefined,
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  return paths && paths.length > 0 ? paths : Prisma.DbNull;
+}
+
+export async function safeUnlinkUploadFiles(
+  paths: Array<string | null | undefined>,
+): Promise<void> {
+  for (const raw of paths) {
+    if (!raw || !isValidUploadPath(raw)) continue;
+    const rel = raw.replace(/^\/uploads\//, '');
+    const abs = path.resolve(UPLOADS_DIR, rel);
+    if (!abs.startsWith(`${UPLOADS_DIR}${path.sep}`)) continue;
+    await fs.rm(abs, { force: true }).catch(() => undefined);
+  }
 }

@@ -3,13 +3,21 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type http from 'node:http';
-import { VaiTro } from '@lvtn/shared';
+import {
+  LoaiDoiTuongNhatKy,
+  LoaiThongBao,
+  TrangThaiDoiChieu,
+  TrangThaiPhong,
+  TrangThaiSuCo,
+  VaiTro,
+} from '@lvtn/shared';
 import { createApp } from '../src/app.js';
 import { env } from '../src/lib/env.js';
 import { hashPassword, verifyPassword } from '../src/lib/password.js';
 import { prisma } from '../src/lib/prisma.js';
 import { resetSmsSender, setSmsSenderForTest } from '../src/lib/sms.js';
 import { clearPendingRegistrationsForTest } from '../src/modules/tai-khoan/pending-register.store.js';
+import { cascadeDeleteNhaTrosInTx } from '../src/modules/nha-tro/nha-tro.service.js';
 import { requireAuth, requireRole } from '../src/middlewares/auth.js';
 import { verifyReAuthToken } from '../src/lib/jwt.js';
 
@@ -31,6 +39,7 @@ async function createTestContractForTenant(
     data: {
       maNhaTro: nhaTro.maNhaTro,
       tenPhong: options?.roomName ?? 'P101',
+      khuDay: 'Dãy 1',
       soNguoiToiDa: 2,
       giaThueNiemYet: 3000000,
       trangThai: 'DANG_THUE',
@@ -78,30 +87,39 @@ async function cleanupTestData(): Promise<void> {
   const accountIds = accounts.map((a) => a.maTaiKhoan);
 
   if (accountIds.length > 0) {
-    await prisma.thanhVienHopDong.deleteMany({
-      where: { maTaiKhoan: { in: accountIds } },
-    });
-    const contracts = await prisma.hopDong.findMany({
-      where: { phong: { nhaTro: { maTaiKhoan: { in: accountIds } } } },
-      select: { maHopDong: true },
-    });
-    const contractIds = contracts.map((c) => c.maHopDong);
-    if (contractIds.length > 0) {
-      await prisma.thanhVienHopDong.deleteMany({
-        where: { maHopDong: { in: contractIds } },
+    await prisma.$transaction(async (tx) => {
+      const houses = await tx.nhaTro.findMany({
+        where: { maTaiKhoan: { in: accountIds } },
+        select: { maNhaTro: true },
       });
-      await prisma.hopDong.deleteMany({
-        where: { maHopDong: { in: contractIds } },
+      await cascadeDeleteNhaTrosInTx(
+        tx,
+        houses.map((h) => h.maNhaTro),
+      );
+      await tx.hinhAnhSuCo.deleteMany({
+        where: { suCo: { maTaiKhoan: { in: accountIds } } },
       });
-    }
-    await prisma.phong.deleteMany({
-      where: { nhaTro: { maTaiKhoan: { in: accountIds } } },
-    });
-    await prisma.nhaTro.deleteMany({
-      where: { maTaiKhoan: { in: accountIds } },
-    });
-    await prisma.taiKhoan.deleteMany({
-      where: { maTaiKhoan: { in: accountIds } },
+      await tx.chiTietPhieu.deleteMany({
+        where: { suCo: { maTaiKhoan: { in: accountIds } } },
+      });
+      await tx.suCo.deleteMany({
+        where: { maTaiKhoan: { in: accountIds } },
+      });
+      await tx.thongBaoNguoiNhan.deleteMany({
+        where: { maTaiKhoan: { in: accountIds } },
+      });
+      await tx.giaoDichNganHang.deleteMany({
+        where: { maTaiKhoan: { in: accountIds } },
+      });
+      await tx.nhatKyThayDoi.deleteMany({
+        where: { maTaiKhoan: { in: accountIds } },
+      });
+      await tx.thanhVienHopDong.deleteMany({
+        where: { maTaiKhoan: { in: accountIds } },
+      });
+      await tx.taiKhoan.deleteMany({
+        where: { maTaiKhoan: { in: accountIds } },
+      });
     });
   }
 
@@ -842,5 +860,581 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.notEqual(dbRow.matKhau, 'PassMoi123');
     assert.ok(dbRow.matKhau.startsWith('$2'));
     assert.equal(dbRow.maThietBiNhanThongBao, 'ExponentPushToken[xyz]');
+  });
+
+  it('Hai vai trò mất hợp đồng hiệu lực cuối: /api/auth/refresh tự fallback về CHU_TRO khi bỏ trống vaiTro, từ chối 403 khi giữ KHACH_THUE', async () => {
+    const landlordOnly = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220001',
+        hoTen: 'Chủ Trọ Tạo HĐ',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    const dual = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220002',
+        hoTen: 'Hai Vai Trò Mất HĐ',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    await createTestContractForTenant(landlordOnly.maTaiKhoan, dual.maTaiKhoan, {
+      roomName: 'P201',
+    });
+
+    const loginRes = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220002',
+      matKhau: 'MatKhau123',
+      vaiTroGanNhat: VaiTro.KHACH_THUE,
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.data.vaiTro, VaiTro.KHACH_THUE);
+    const refreshToken = String(loginRes.data.refreshToken);
+
+    // Cho thành viên rời hợp đồng duy nhất
+    await prisma.thanhVienHopDong.updateMany({
+      where: { maTaiKhoan: dual.maTaiKhoan, ngayRoi: null },
+      data: { ngayRoi: new Date('2026-12-01') },
+    });
+
+    // Yêu cầu tường minh vai trò KHACH_THUE -> 403
+    const explicitDenied = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/auth/switch-role',
+      {
+        refreshToken,
+        vaiTro: VaiTro.KHACH_THUE,
+      },
+      String(loginRes.data.accessToken),
+    );
+    assert.equal(explicitDenied.status, 403);
+
+    // Làm mới phiên ngầm định (không truyền vaiTro) -> rơi về CHU_TRO thay vì 403
+    const fallbackRefresh = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken,
+    });
+    assert.equal(fallbackRefresh.status, 200);
+    assert.equal(fallbackRefresh.data.vaiTro, VaiTro.CHU_TRO);
+    assert.equal((fallbackRefresh.data.taiKhoan as { laKhachThue: boolean }).laKhachThue, false);
+  });
+
+  it('Xóa tài khoản / vai trò Chủ trọ: chặn Khách thuê, chặn khi còn phòng hoạt động, giữ Khách thuê khi 2 vai trò, xóa hẳn khi thuần Chủ trọ', async () => {
+    const pw = await hashPassword('MatKhau123');
+
+    // 1. Tài khoản chỉ có vai trò Khách thuê -> bị từ chối 403
+    const extLandlord = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220005',
+        hoTen: 'Chủ Trọ Ngoài',
+        matKhau: pw,
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    const tenantOnly = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220004',
+        hoTen: 'Khách Thuần',
+        matKhau: pw,
+        laChuTro: false,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    await createTestContractForTenant(extLandlord.maTaiKhoan, tenantOnly.maTaiKhoan, {
+      roomName: 'T101',
+    });
+
+    const tenantLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220004',
+      matKhau: 'MatKhau123',
+    });
+    assert.equal(tenantLogin.status, 200);
+    const tenantAccess = String(tenantLogin.data.accessToken);
+    const tenantReAuth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'MatKhau123' },
+      tenantAccess,
+    );
+    assert.equal(tenantReAuth.status, 200);
+
+    const tenantPreview = await apiJson(
+      baseUrl,
+      'GET',
+      '/api/account/delete-preview',
+      undefined,
+      tenantAccess,
+    );
+    assert.equal(tenantPreview.status, 403);
+    const tenantDelete = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/delete',
+      { reAuthToken: tenantReAuth.data.reAuthToken },
+      tenantAccess,
+    );
+    assert.equal(tenantDelete.status, 403);
+
+    // 2. Chủ trọ đang có phòng DANG_THUE & DA_GIU_CHO -> preview báo chặn, delete trả 409; sai/thiếu reAuth -> 400/401
+    const extHouse = await prisma.nhaTro.findFirstOrThrow({
+      where: { maTaiKhoan: extLandlord.maTaiKhoan },
+    });
+    await prisma.phong.create({
+      data: {
+        maNhaTro: extHouse.maNhaTro,
+        tenPhong: 'T102',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_500_000,
+        trangThai: TrangThaiPhong.DA_GIU_CHO,
+        ghiChuGiuCho: 'Giữ test',
+      },
+    });
+    const extLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220005',
+      matKhau: 'MatKhau123',
+    });
+    assert.equal(extLogin.status, 200);
+    const extAccess = String(extLogin.data.accessToken);
+
+    const blockedPreview = await apiJson(
+      baseUrl,
+      'GET',
+      '/api/account/delete-preview',
+      undefined,
+      extAccess,
+    );
+    assert.equal(blockedPreview.status, 200);
+    assert.equal(blockedPreview.data.coTheXoa, false);
+    assert.match(String(blockedPreview.data.lyDoChan), /1 phòng đang thuê.*1 phòng đang giữ chỗ/);
+
+    const missingReAuth = await apiJson(baseUrl, 'POST', '/api/account/delete', {}, extAccess);
+    assert.equal(missingReAuth.status, 400);
+
+    const badReAuth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/delete',
+      { reAuthToken: 'invalid-token' },
+      extAccess,
+    );
+    assert.equal(badReAuth.status, 401);
+
+    const extReAuth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'MatKhau123' },
+      extAccess,
+    );
+    assert.equal(extReAuth.status, 200);
+    const blockedDelete = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/delete',
+      { reAuthToken: extReAuth.data.reAuthToken },
+      extAccess,
+    );
+    assert.equal(blockedDelete.status, 409);
+    assert.equal((blockedDelete.data.error as { code: string }).code, 'TAI_KHOAN_CON_PHONG_HOAT_DONG');
+
+    // 3. Tài khoản 2 vai trò: xóa vai trò & dữ liệu Chủ trọ, giữ nguyên tài khoản & dữ liệu Khách thuê
+    const dualUser = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220006',
+        hoTen: 'Chủ Và Khách',
+        matKhau: pw,
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+        maNganHang: '970422',
+        soTaiKhoan: '0123456789',
+        tenChuTaiKhoan: 'CHU VA KHACH',
+        khoaXacThucWebhook: 'secret-hook-dual',
+      },
+    });
+    const dualOwnHouse = await prisma.nhaTro.create({
+      data: {
+        maTaiKhoan: dualUser.maTaiKhoan,
+        tenNhaTro: 'Nhà Của Dual',
+        diaChi: '45 Lê Lợi',
+        ngayLapPhieu: 1,
+        soNgayHanThanhToan: 5,
+      },
+    });
+    const dualOwnRoom = await prisma.phong.create({
+      data: {
+        maNhaTro: dualOwnHouse.maNhaTro,
+        tenPhong: 'D101',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_000_000,
+        trangThai: TrangThaiPhong.TRONG,
+      },
+    });
+    const dualOldContract = await prisma.hopDong.create({
+      data: {
+        maPhong: dualOwnRoom.maPhong,
+        ngayBatDau: new Date('2026-08-01'),
+        ngayKetThuc: new Date('2026-10-01'),
+        ngayChamDut: new Date('2026-10-01'),
+        giaThue: 2_000_000,
+        tienCoc: 2_000_000,
+        trangThai: 'DA_THANH_LY',
+      },
+    });
+    await prisma.giaoDichNganHang.create({
+      data: {
+        maTaiKhoan: dualUser.maTaiKhoan,
+        maGiaoDichNganHang: 'TX-DUAL-1',
+        soTien: 2_000_000,
+        thoiDiemGiaoDich: new Date(),
+        noiDungChuyenKhoan: 'PBP000001',
+        trangThaiDoiChieu: TrangThaiDoiChieu.KHONG_GHI_NHAN,
+        lyDo: 'Test dual delete',
+      },
+    });
+    await prisma.nhatKyThayDoi.create({
+      data: {
+        maTaiKhoan: dualUser.maTaiKhoan,
+        loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
+        maDoiTuong: dualOldContract.maHopDong,
+        duLieuTruoc: { ghiChu: 'cu' },
+        duLieuSau: { ghiChu: 'moi' },
+      },
+    });
+
+    // Đồng thời dualUser đang thuê phòng ở extHouse và có sự cố + thông báo tại extHouse
+    const extRentedRoom = await prisma.phong.create({
+      data: {
+        maNhaTro: extHouse.maNhaTro,
+        tenPhong: 'T103',
+        khuDay: 'Dãy 2',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 3_000_000,
+        trangThai: TrangThaiPhong.DANG_THUE,
+      },
+    });
+    const extDualHd = await prisma.hopDong.create({
+      data: {
+        maPhong: extRentedRoom.maPhong,
+        ngayBatDau: new Date('2026-10-01'),
+        ngayKetThuc: new Date('2027-10-01'),
+        giaThue: 3_000_000,
+        tienCoc: 3_000_000,
+        trangThai: 'DANG_HIEU_LUC',
+        thanhVien: {
+          create: {
+            maTaiKhoan: dualUser.maTaiKhoan,
+            hoTen: dualUser.hoTen,
+            laNguoiDungTen: true,
+          },
+        },
+      },
+    });
+    const extSuCo = await prisma.suCo.create({
+      data: {
+        maPhong: extRentedRoom.maPhong,
+        maHopDong: extDualHd.maHopDong,
+        maTaiKhoan: dualUser.maTaiKhoan,
+        moTa: 'Hỏng khóa cửa',
+        trangThai: TrangThaiSuCo.MOI,
+      },
+    });
+    const extTb = await prisma.thongBao.create({
+      data: {
+        maNhaTro: extHouse.maNhaTro,
+        loaiThongBao: LoaiThongBao.CHUNG,
+        tieuDe: 'Thông báo từ Chủ Trọ Ngoài',
+        noiDung: 'Nhắc giữ vệ sinh chung',
+      },
+    });
+    await prisma.thongBaoNguoiNhan.create({
+      data: {
+        maThongBao: extTb.maThongBao,
+        maTaiKhoan: dualUser.maTaiKhoan,
+      },
+    });
+
+    const dualLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220006',
+      matKhau: 'MatKhau123',
+    });
+    assert.equal(dualLogin.status, 200);
+    const dualAccess = String(dualLogin.data.accessToken);
+
+    const dualPreview = await apiJson(
+      baseUrl,
+      'GET',
+      '/api/account/delete-preview',
+      undefined,
+      dualAccess,
+    );
+    assert.equal(dualPreview.status, 200);
+    assert.equal(dualPreview.data.cheDoXoa, 'XOA_VAI_TRO_CHU_TRO');
+    assert.equal(dualPreview.data.giuTaiKhoanKhachThue, true);
+    assert.equal(dualPreview.data.coTheXoa, true);
+    assert.deepEqual(dualPreview.data.thongKe, {
+      soNhaTro: 1,
+      soPhong: 1,
+      soPhongDangThue: 0,
+      soPhongGiuCho: 0,
+      soHopDongHieuLuc: 0,
+      soHopDongCu: 1,
+      soGiaoDichNganHang: 1,
+    });
+
+    const dualReAuth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'MatKhau123' },
+      dualAccess,
+    );
+    assert.equal(dualReAuth.status, 200);
+
+    const dualDeleteRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/delete',
+      { reAuthToken: dualReAuth.data.reAuthToken },
+      dualAccess,
+    );
+    assert.equal(dualDeleteRes.status, 200);
+    assert.equal(dualDeleteRes.data.hanhDong, 'CHUYEN_KHACH_THUE');
+    const dualNewSession = dualDeleteRes.data.session as {
+      accessToken: string;
+      vaiTro: VaiTro;
+      taiKhoan: { laChuTro: boolean; laKhachThue: boolean };
+    };
+    assert.equal(dualNewSession.vaiTro, VaiTro.KHACH_THUE);
+    assert.equal(dualNewSession.taiKhoan.laChuTro, false);
+    assert.equal(dualNewSession.taiKhoan.laKhachThue, true);
+
+    assert.equal(await prisma.nhaTro.count({ where: { maTaiKhoan: dualUser.maTaiKhoan } }), 0);
+    assert.equal(
+      await prisma.giaoDichNganHang.count({ where: { maTaiKhoan: dualUser.maTaiKhoan } }),
+      0,
+    );
+    assert.equal(
+      await prisma.nhatKyThayDoi.count({ where: { maTaiKhoan: dualUser.maTaiKhoan } }),
+      0,
+    );
+    const dualAccountAfter = await prisma.taiKhoan.findUniqueOrThrow({
+      where: { maTaiKhoan: dualUser.maTaiKhoan },
+    });
+    assert.equal(dualAccountAfter.laChuTro, false);
+    assert.equal(dualAccountAfter.maNganHang, null);
+    assert.equal(dualAccountAfter.khoaXacThucWebhook, null);
+    assert.ok(await prisma.suCo.findUnique({ where: { maSuCo: extSuCo.maSuCo } }));
+
+    const tenantContractsAfter = await apiJson(
+      baseUrl,
+      'GET',
+      '/api/khach-thue/hop-dong',
+      undefined,
+      dualNewSession.accessToken,
+    );
+    assert.equal(tenantContractsAfter.status, 200);
+    assert.equal((tenantContractsAfter.data.danhSach as unknown[]).length, 1);
+
+    const landlordDeniedAfter = await apiJson(
+      baseUrl,
+      'GET',
+      '/api/nha-tro',
+      undefined,
+      dualAccess,
+    );
+    assert.equal(landlordDeniedAfter.status, 403);
+
+    // 4. Chủ trọ thuần (không thuê ngoài) -> xóa hẳn dòng TAIKHOAN, có thể đăng ký lại cùng SĐT
+    const pureLandlord = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220007',
+        hoTen: 'Chủ Thuần Xóa',
+        matKhau: pw,
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+      },
+    });
+    const pureHouse = await prisma.nhaTro.create({
+      data: {
+        maTaiKhoan: pureLandlord.maTaiKhoan,
+        tenNhaTro: 'Nhà Sắp Xóa',
+        diaChi: '99 Nguyễn Trãi',
+        ngayLapPhieu: 1,
+        soNgayHanThanhToan: 5,
+      },
+    });
+    await prisma.phong.create({
+      data: {
+        maNhaTro: pureHouse.maNhaTro,
+        tenPhong: 'P1',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 1,
+        giaThueNiemYet: 1_500_000,
+        trangThai: TrangThaiPhong.TRONG,
+      },
+    });
+    await prisma.giaoDichNganHang.create({
+      data: {
+        maTaiKhoan: pureLandlord.maTaiKhoan,
+        maGiaoDichNganHang: 'TX-PURE-1',
+        soTien: 1_500_000,
+        thoiDiemGiaoDich: new Date(),
+        noiDungChuyenKhoan: 'KHONGMA',
+        trangThaiDoiChieu: TrangThaiDoiChieu.KHONG_GHI_NHAN,
+      },
+    });
+
+    const pureLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220007',
+      matKhau: 'MatKhau123',
+    });
+    assert.equal(pureLogin.status, 200);
+    const pureAccess = String(pureLogin.data.accessToken);
+    const pureRefresh = String(pureLogin.data.refreshToken);
+
+    const purePreview = await apiJson(
+      baseUrl,
+      'GET',
+      '/api/account/delete-preview',
+      undefined,
+      pureAccess,
+    );
+    assert.equal(purePreview.status, 200);
+    assert.equal(purePreview.data.cheDoXoa, 'XOA_TAI_KHOAN');
+    assert.equal(purePreview.data.giuTaiKhoanKhachThue, false);
+    assert.equal(purePreview.data.coTheXoa, true);
+
+    const pureReAuth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'MatKhau123' },
+      pureAccess,
+    );
+    assert.equal(pureReAuth.status, 200);
+
+    const pureDeleteRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/delete',
+      { reAuthToken: pureReAuth.data.reAuthToken },
+      pureAccess,
+    );
+    assert.equal(pureDeleteRes.status, 200);
+    assert.equal(pureDeleteRes.data.hanhDong, 'DA_XOA_TAI_KHOAN');
+    assert.equal(pureDeleteRes.data.session, null);
+    assert.equal(
+      await prisma.taiKhoan.findUnique({ where: { maTaiKhoan: pureLandlord.maTaiKhoan } }),
+      null,
+    );
+    assert.equal(await prisma.nhaTro.count({ where: { maTaiKhoan: pureLandlord.maTaiKhoan } }), 0);
+
+    const oldRefreshDenied = await apiJson(baseUrl, 'POST', '/api/auth/refresh', {
+      refreshToken: pureRefresh,
+    });
+    assert.equal(oldRefreshDenied.status, 401);
+
+    const reRegister = await apiJson(baseUrl, 'POST', '/api/auth/register/request-otp', {
+      hoTen: 'Chủ Đăng Ký Lại',
+      soDienThoai: '0922220007',
+      matKhau: 'MatKhau123',
+      xacNhanMatKhau: 'MatKhau123',
+    });
+    assert.equal(reRegister.status, 200);
+
+    // 5. Đã rời hợp đồng ngoài (ngayRoi != null) nhưng từng báo SUCO ở nhà ngoài -> gộp vào nhánh CHUYEN_KHACH_THUE để bảo toàn SUCO.maTaiKhoan NOT NULL
+    const edgeLandlord = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220008',
+        hoTen: 'Chủ Có Sự Cố Ngoài',
+        matKhau: pw,
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+        maThietBiNhanThongBao: 'ExponentPushToken[edge]',
+      },
+    });
+    const leftRoom = await prisma.phong.create({
+      data: {
+        maNhaTro: extHouse.maNhaTro,
+        tenPhong: 'T104',
+        khuDay: 'Dãy 2',
+        soNguoiToiDa: 1,
+        giaThueNiemYet: 2_000_000,
+        trangThai: TrangThaiPhong.TRONG,
+      },
+    });
+    const leftHd = await prisma.hopDong.create({
+      data: {
+        maPhong: leftRoom.maPhong,
+        ngayBatDau: new Date('2026-08-01'),
+        ngayKetThuc: new Date('2026-10-01'),
+        ngayChamDut: new Date('2026-10-01'),
+        giaThue: 2_000_000,
+        tienCoc: 2_000_000,
+        trangThai: 'DA_THANH_LY',
+        thanhVien: {
+          create: {
+            maTaiKhoan: edgeLandlord.maTaiKhoan,
+            hoTen: edgeLandlord.hoTen,
+            laNguoiDungTen: true,
+            ngayRoi: new Date('2026-09-15'),
+          },
+        },
+      },
+    });
+    const edgeSuCo = await prisma.suCo.create({
+      data: {
+        maPhong: leftRoom.maPhong,
+        maHopDong: leftHd.maHopDong,
+        maTaiKhoan: edgeLandlord.maTaiKhoan,
+        moTa: 'Sự cố lưu lịch sử bên ngoài',
+        trangThai: TrangThaiSuCo.HOAN_TAT,
+      },
+    });
+
+    const edgeLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220008',
+      matKhau: 'MatKhau123',
+    });
+    assert.equal(edgeLogin.status, 200);
+    const edgeAccess = String(edgeLogin.data.accessToken);
+    const edgeReAuth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'MatKhau123' },
+      edgeAccess,
+    );
+    assert.equal(edgeReAuth.status, 200);
+
+    const edgeDeleteRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/delete',
+      { reAuthToken: edgeReAuth.data.reAuthToken },
+      edgeAccess,
+    );
+    assert.equal(edgeDeleteRes.status, 200);
+    assert.equal(edgeDeleteRes.data.hanhDong, 'CHUYEN_KHACH_THUE');
+    const edgeSession = edgeDeleteRes.data.session as {
+      vaiTro: VaiTro;
+      taiKhoan: { laChuTro: boolean; laKhachThue: boolean };
+    };
+    assert.equal(edgeSession.vaiTro, VaiTro.KHACH_THUE);
+    assert.equal(edgeSession.taiKhoan.laChuTro, false);
+    assert.equal(edgeSession.taiKhoan.laKhachThue, true);
+
+    const edgeAfter = await prisma.taiKhoan.findUniqueOrThrow({
+      where: { maTaiKhoan: edgeLandlord.maTaiKhoan },
+    });
+    assert.equal(edgeAfter.laChuTro, false);
+    assert.ok(await prisma.suCo.findUnique({ where: { maSuCo: edgeSuCo.maSuCo } }));
   });
 });

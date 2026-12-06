@@ -1,8 +1,8 @@
 // SCR-44, SCR-58
 import { TrangThaiHopDong, TrangThaiSuCo, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Screen, theme } from '@/components/auth-ui';
 import {
@@ -24,19 +24,31 @@ import {
   listSuCoKhachThue,
   type SuCoDto,
 } from '@/lib/operations-api';
-import { formatVnd } from '@/lib/property-api';
+import { formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 
 type StatusFilter = 'ALL' | TrangThaiSuCo;
 
 function LandlordSuCoTabScreen() {
   const router = useRouter();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId } = useNhaTro();
+  const { selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [items, setItems] = useState<SuCoDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [settledKey, setSettledKey] = useState('');
+  const reqIdRef = useRef(0);
+
+  const scopeKey = `${selectedHouseId ?? 'none'}:${statusFilter}`;
+  const isStale = selectedHouseId !== null && settledKey !== scopeKey;
+  const effectiveLoading = houseLoading
+    ? true
+    : selectedHouseId === null
+      ? false
+      : loading || isStale;
+  const visibleError = isStale ? '' : loadError;
+  const visibleItems = isStale ? [] : items;
 
   const fetchItems = useCallback(async () => {
     if (selectedHouseId === null) return [] as SuCoDto[];
@@ -47,102 +59,140 @@ function LandlordSuCoTabScreen() {
   }, [request, selectedHouseId, statusFilter]);
 
   const reload = useCallback(() => {
+    const reqId = ++reqIdRef.current;
+    const targetKey = scopeKey;
     setLoadError('');
+    setLoading(true);
     void fetchItems()
-      .then((list) => setItems(list))
-      .catch((err) => setLoadError(errorMessage(err)))
-      .finally(() => setLoading(false));
-  }, [fetchItems]);
+      .then((list) => {
+        if (reqId !== reqIdRef.current) return;
+        setItems(list);
+        setSettledKey(targetKey);
+      })
+      .catch((err) => {
+        if (reqId !== reqIdRef.current) return;
+        setLoadError(errorMessage(err));
+        setSettledKey(targetKey);
+      })
+      .finally(() => {
+        if (reqId === reqIdRef.current) setLoading(false);
+      });
+  }, [fetchItems, scopeKey]);
 
   useFocusEffect(
     useCallback(() => {
+      if (houseLoading || selectedHouseId === null) return;
       let active = true;
+      const reqId = ++reqIdRef.current;
+      const targetKey = scopeKey;
       void fetchItems()
         .then((list) => {
-          if (!active) return;
+          if (!active || reqId !== reqIdRef.current) return;
           setItems(list);
           setLoadError('');
+          setSettledKey(targetKey);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active || reqId !== reqIdRef.current) return;
+          setLoadError(errorMessage(err));
+          setSettledKey(targetKey);
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && reqId === reqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
       };
-    }, [fetchItems]),
+    }, [fetchItems, houseLoading, scopeKey, selectedHouseId]),
   );
 
   return (
-    <Screen title="Sự cố nhà trọ">
+    <Screen title="Sự cố nhà trọ" inTab>
       {selectedHouse ? (
         <Button
-          title={`+ Ghi nhận sự cố (${selectedHouse.tenNhaTro})`}
+          title="+ Ghi nhận sự cố"
           onPress={() => router.push('/su-co/tao')}
         />
       ) : null}
 
-      {selectedHouse === null && !loading ? (
-        <EmptyBox title="Chưa có nhà trọ" description="Vui lòng tạo nhà trọ trước." />
+      {selectedHouse === null && !houseLoading ? (
+        <EmptyBox
+          icon={{ ios: 'exclamationmark.circle', android: 'report_problem' }}
+          title="Chưa có nhà trọ"
+          description="Vui lòng tạo nhà trọ trước."
+          actionTitle="Tạo nhà trọ"
+          onAction={() => router.push('/nha-tro/them')}
+        />
+      ) : null}
+
+      {selectedHouse === null && houseLoading ? (
+        <LoadingBox label="Đang tải danh sách nhà trọ…" />
       ) : null}
 
       {selectedHouse !== null ? (
         <>
-          <View style={styles.chipRow}>
-            <Chip
-              label="Tất cả"
-              selected={statusFilter === 'ALL'}
-              onPress={() => setStatusFilter('ALL')}
-            />
-            <Chip
-              label="Mới"
-              selected={statusFilter === TrangThaiSuCo.MOI}
-              onPress={() => setStatusFilter(TrangThaiSuCo.MOI)}
-            />
-            <Chip
-              label="Đang xử lý"
-              selected={statusFilter === TrangThaiSuCo.DANG_XU_LY}
-              onPress={() => setStatusFilter(TrangThaiSuCo.DANG_XU_LY)}
-            />
-            <Chip
-              label="Hoàn tất"
-              selected={statusFilter === TrangThaiSuCo.HOAN_TAT}
-              onPress={() => setStatusFilter(TrangThaiSuCo.HOAN_TAT)}
-            />
-            <Chip
-              label="Đã hủy"
-              selected={statusFilter === TrangThaiSuCo.DA_HUY}
-              onPress={() => setStatusFilter(TrangThaiSuCo.DA_HUY)}
-            />
-          </View>
+          {statusFilter !== 'ALL' || visibleItems.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterScrollRow}
+            >
+              <Chip
+                label="Tất cả"
+                selected={statusFilter === 'ALL'}
+                onPress={() => setStatusFilter('ALL')}
+              />
+              <Chip
+                label="Mới"
+                selected={statusFilter === TrangThaiSuCo.MOI}
+                onPress={() => setStatusFilter(TrangThaiSuCo.MOI)}
+              />
+              <Chip
+                label="Đang xử lý"
+                selected={statusFilter === TrangThaiSuCo.DANG_XU_LY}
+                onPress={() => setStatusFilter(TrangThaiSuCo.DANG_XU_LY)}
+              />
+              <Chip
+                label="Hoàn tất"
+                selected={statusFilter === TrangThaiSuCo.HOAN_TAT}
+                onPress={() => setStatusFilter(TrangThaiSuCo.HOAN_TAT)}
+              />
+              <Chip
+                label="Đã hủy"
+                selected={statusFilter === TrangThaiSuCo.DA_HUY}
+                onPress={() => setStatusFilter(TrangThaiSuCo.DA_HUY)}
+              />
+            </ScrollView>
+          ) : null}
 
-          {loading ? <LoadingBox /> : null}
-          {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
+          {effectiveLoading ? <LoadingBox /> : null}
+          {!effectiveLoading && visibleError ? (
+            <ErrorRetryBox message={visibleError} onRetry={reload} />
+          ) : null}
 
-          {!loading && !loadError && items.length === 0 ? (
+          {!effectiveLoading && !visibleError && visibleItems.length === 0 ? (
             <EmptyBox
+              icon={{ ios: 'exclamationmark.circle', android: 'report_problem' }}
               title="Chưa có sự cố nào"
               description="Yêu cầu sự cố từ khách thuê hoặc do bạn ghi nhận sẽ hiển thị tại đây."
             />
           ) : null}
 
-          {!loading && !loadError
-            ? items.map((item) => (
+          {!effectiveLoading && !visibleError
+            ? visibleItems.map((item) => (
                 <Card
                   key={item.maSuCo}
                   onPress={() => router.push(`/su-co/${item.maSuCo}`)}
                 >
                   <View style={styles.cardHeader}>
-                    <Text style={styles.roomTitle}>Phòng {item.tenPhong}</Text>
+                    <Text style={styles.roomTitle}>{formatTenPhongDisplay(item.tenPhong)}</Text>
                     <StatusBadge meta={getSuCoStatusMeta(item.trangThai)} />
                   </View>
                   <Text numberOfLines={2} style={styles.descText}>
                     {item.moTa}
                   </Text>
                   <Text style={styles.metaText}>
-                    Người báo: {item.nguoiBaoHoTen} • {formatDateTimeVi(item.ngayTao)}
+                    Người báo: {item.nguoiBaoHoTen} · {formatDateTimeVi(item.ngayTao)}
                   </Text>
                   {item.chiPhi !== null && item.benChiuChiPhi ? (
                     <Text style={styles.costText}>
@@ -165,8 +215,15 @@ function TenantSuCoTabScreen() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [items, setItems] = useState<SuCoDto[]>([]);
   const [hasActiveContract, setHasActiveContract] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [settledKey, setSettledKey] = useState('');
+  const reqIdRef = useRef(0);
+
+  const isStale = settledKey !== statusFilter;
+  const effectiveLoading = loading || isStale;
+  const visibleError = isStale ? '' : loadError;
+  const visibleItems = isStale ? [] : items;
 
   const fetchItems = useCallback(async () => {
     const [scRes, hdRes] = await Promise.all([
@@ -182,78 +239,102 @@ function TenantSuCoTabScreen() {
   }, [request, statusFilter]);
 
   const reload = useCallback(() => {
+    const reqId = ++reqIdRef.current;
+    const targetKey = statusFilter;
     setLoading(true);
     setLoadError('');
     void fetchItems()
       .then((res) => {
+        if (reqId !== reqIdRef.current) return;
         setItems(res.list);
         setHasActiveContract(res.hasActive);
+        setSettledKey(targetKey);
       })
-      .catch((err) => setLoadError(errorMessage(err)))
-      .finally(() => setLoading(false));
-  }, [fetchItems]);
+      .catch((err) => {
+        if (reqId !== reqIdRef.current) return;
+        setLoadError(errorMessage(err));
+        setSettledKey(targetKey);
+      })
+      .finally(() => {
+        if (reqId === reqIdRef.current) setLoading(false);
+      });
+  }, [fetchItems, statusFilter]);
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      const reqId = ++reqIdRef.current;
+      const targetKey = statusFilter;
       void fetchItems()
         .then((res) => {
-          if (!active) return;
+          if (!active || reqId !== reqIdRef.current) return;
           setItems(res.list);
           setHasActiveContract(res.hasActive);
           setLoadError('');
+          setSettledKey(targetKey);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active || reqId !== reqIdRef.current) return;
+          setLoadError(errorMessage(err));
+          setSettledKey(targetKey);
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && reqId === reqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
       };
-    }, [fetchItems]),
+    }, [fetchItems, statusFilter]),
   );
 
   return (
-    <Screen title="Sự cố">
+    <Screen title="Sự cố" inTab>
       {hasActiveContract ? (
         <Button title="+ Báo sự cố mới" onPress={() => router.push('/su-co/tao')} />
       ) : null}
 
-      <View style={styles.chipRow}>
-        <Chip
-          label="Tất cả"
-          selected={statusFilter === 'ALL'}
-          onPress={() => setStatusFilter('ALL')}
-        />
-        <Chip
-          label="Mới"
-          selected={statusFilter === TrangThaiSuCo.MOI}
-          onPress={() => setStatusFilter(TrangThaiSuCo.MOI)}
-        />
-        <Chip
-          label="Đang xử lý"
-          selected={statusFilter === TrangThaiSuCo.DANG_XU_LY}
-          onPress={() => setStatusFilter(TrangThaiSuCo.DANG_XU_LY)}
-        />
-        <Chip
-          label="Hoàn tất"
-          selected={statusFilter === TrangThaiSuCo.HOAN_TAT}
-          onPress={() => setStatusFilter(TrangThaiSuCo.HOAN_TAT)}
-        />
-        <Chip
-          label="Đã hủy"
-          selected={statusFilter === TrangThaiSuCo.DA_HUY}
-          onPress={() => setStatusFilter(TrangThaiSuCo.DA_HUY)}
-        />
-      </View>
+      {statusFilter !== 'ALL' || visibleItems.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterScrollRow}
+        >
+          <Chip
+            label="Tất cả"
+            selected={statusFilter === 'ALL'}
+            onPress={() => setStatusFilter('ALL')}
+          />
+          <Chip
+            label="Mới"
+            selected={statusFilter === TrangThaiSuCo.MOI}
+            onPress={() => setStatusFilter(TrangThaiSuCo.MOI)}
+          />
+          <Chip
+            label="Đang xử lý"
+            selected={statusFilter === TrangThaiSuCo.DANG_XU_LY}
+            onPress={() => setStatusFilter(TrangThaiSuCo.DANG_XU_LY)}
+          />
+          <Chip
+            label="Hoàn tất"
+            selected={statusFilter === TrangThaiSuCo.HOAN_TAT}
+            onPress={() => setStatusFilter(TrangThaiSuCo.HOAN_TAT)}
+          />
+          <Chip
+            label="Đã hủy"
+            selected={statusFilter === TrangThaiSuCo.DA_HUY}
+            onPress={() => setStatusFilter(TrangThaiSuCo.DA_HUY)}
+          />
+        </ScrollView>
+      ) : null}
 
-      {loading && items.length === 0 ? <LoadingBox /> : null}
-      {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
+      {effectiveLoading ? <LoadingBox /> : null}
+      {!effectiveLoading && visibleError ? (
+        <ErrorRetryBox message={visibleError} onRetry={reload} />
+      ) : null}
 
-      {!loading && !loadError && items.length === 0 ? (
+      {!effectiveLoading && !visibleError && visibleItems.length === 0 ? (
         <EmptyBox
+          icon={{ ios: 'exclamationmark.circle', android: 'report_problem' }}
           title="Chưa có sự cố nào"
           description={
             hasActiveContract
@@ -263,28 +344,33 @@ function TenantSuCoTabScreen() {
         />
       ) : null}
 
-      {!loadError
-        ? items.map((item) => (
-            <Card key={item.maSuCo} onPress={() => router.push(`/su-co/${item.maSuCo}`)}>
-              <View style={styles.cardHeader}>
-                <Text style={styles.roomTitle}>
-                  Phòng {item.tenPhong} · {item.tenNhaTro}
+      {!effectiveLoading && !visibleError
+        ? (() => {
+            const hasMultipleTenantHouses =
+              new Set(visibleItems.map((item) => item.tenNhaTro)).size >= 2;
+            return visibleItems.map((item) => (
+              <Card key={item.maSuCo} onPress={() => router.push(`/su-co/${item.maSuCo}`)}>
+                <View style={styles.cardHeader}>
+                  <Text style={styles.roomTitle}>
+                    {formatTenPhongDisplay(item.tenPhong)}
+                    {hasMultipleTenantHouses ? ` · ${item.tenNhaTro}` : ''}
+                  </Text>
+                  <StatusBadge meta={getSuCoStatusMeta(item.trangThai)} />
+                </View>
+                <Text numberOfLines={2} style={styles.descText}>
+                  {item.moTa}
                 </Text>
-                <StatusBadge meta={getSuCoStatusMeta(item.trangThai)} />
-              </View>
-              <Text numberOfLines={2} style={styles.descText}>
-                {item.moTa}
-              </Text>
-              <Text style={styles.metaText}>
-                Người báo: {item.nguoiBaoHoTen} • {formatDateTimeVi(item.ngayTao)}
-              </Text>
-              {item.chiPhi !== null && item.benChiuChiPhi ? (
-                <Text style={styles.costText}>
-                  Chi phí: {formatVnd(item.chiPhi)} ({BEN_CHIU_LABEL[item.benChiuChiPhi]})
+                <Text style={styles.metaText}>
+                  Người báo: {item.nguoiBaoHoTen} · {formatDateTimeVi(item.ngayTao)}
                 </Text>
-              ) : null}
-            </Card>
-          ))
+                {item.chiPhi !== null && item.benChiuChiPhi ? (
+                  <Text style={styles.costText}>
+                    Chi phí: {formatVnd(item.chiPhi)} ({BEN_CHIU_LABEL[item.benChiuChiPhi]})
+                  </Text>
+                ) : null}
+              </Card>
+            ));
+          })()
         : null}
     </Screen>
   );
@@ -300,7 +386,12 @@ export default function SuCoTabScreen() {
 
 const { color, font, space } = theme;
 const styles = StyleSheet.create({
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
+  filterScrollRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.small,
+    paddingVertical: 2,
+  },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

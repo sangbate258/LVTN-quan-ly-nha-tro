@@ -86,13 +86,17 @@ export default function EditNhaTroScreen() {
     void deleteAction.run(async () => {
       await deleteNhaTro(request, maNhaTro);
       await refreshHouses();
-      router.replace('/nha-tro');
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/nha-tro');
+      }
     });
   }
 
   if (invalidId) {
     return (
-      <Screen title="Cập nhật nhà trọ">
+      <Screen title="Cập nhật nhà trọ" hideTitle>
         <FormError message="Mã nhà trọ không hợp lệ." />
       </Screen>
     );
@@ -100,7 +104,7 @@ export default function EditNhaTroScreen() {
 
   if (loading) {
     return (
-      <Screen title="Cập nhật nhà trọ">
+      <Screen title="Cập nhật nhà trọ" hideTitle>
         <LoadingBox label="Đang tải thông tin nhà trọ…" />
       </Screen>
     );
@@ -108,7 +112,7 @@ export default function EditNhaTroScreen() {
 
   if (loadError || !house) {
     return (
-      <Screen title="Cập nhật nhà trọ">
+      <Screen title="Cập nhật nhà trọ" hideTitle>
         <ErrorRetryBox
           message={loadError || 'Không tìm thấy nhà trọ.'}
           onRetry={retryLoad}
@@ -117,9 +121,22 @@ export default function EditNhaTroScreen() {
     );
   }
 
+  const blockingReasons = [
+    house.soPhongDangThue > 0 ? `${house.soPhongDangThue} phòng đang thuê` : '',
+    house.soPhongGiuCho > 0 ? `${house.soPhongGiuCho} phòng đang giữ chỗ` : '',
+  ].filter(Boolean);
+
+  const dataToWipe = [
+    house.soPhong > 0 ? `${house.soPhong} phòng` : '',
+    house.soDichVu > 0 ? `${house.soDichVu} dịch vụ` : '',
+    house.soKhoanThuChi > 0 ? `${house.soKhoanThuChi} khoản thu chi` : '',
+    house.soThongBao > 0 ? `${house.soThongBao} thông báo` : '',
+  ].filter(Boolean);
+
   return (
-    <Screen title="Cập nhật nhà trọ">
+    <Screen title="Cập nhật nhà trọ" hideTitle>
       <NhaTroForm
+        key={house.maNhaTro}
         initialValues={{
           tenNhaTro: house.tenNhaTro,
           diaChi: house.diaChi,
@@ -137,15 +154,17 @@ export default function EditNhaTroScreen() {
         <InfoBanner
           tone="warning"
           message={
-            house.soPhong > 0
-              ? `Nhà trọ này đang có ${house.soPhong} phòng. Chỉ có thể xóa khi nhà trọ hoàn toàn trống (không có phòng, dịch vụ, thu chi hay thông báo).`
-              : 'Chỉ có thể xóa nhà trọ khi hoàn toàn trống (chưa có phòng, dịch vụ, khoản thu chi hay thông báo nào).'
+            !house.coTheXoa
+              ? `Nhà trọ này còn ${blockingReasons.join(' và ')}. Hãy thanh lý hợp đồng và bỏ giữ chỗ các phòng đó trước khi xóa nhà trọ.`
+              : dataToWipe.length > 0
+                ? `Nhà trọ không còn phòng đang thuê hay giữ chỗ. Xóa nhà trọ sẽ xóa vĩnh viễn toàn bộ ${dataToWipe.join(', ')} và lịch sử hợp đồng, phiếu báo phí liên quan.`
+                : 'Nhà trọ đang trống, có thể xóa vĩnh viễn.'
           }
         />
         <FormError message={deleteAction.error} />
         <DangerButton
           title="Xóa nhà trọ"
-          disabled={busy}
+          disabled={busy || !house.coTheXoa}
           onPress={() => {
             deleteAction.setError('');
             setConfirmDelete(true);
@@ -155,8 +174,13 @@ export default function EditNhaTroScreen() {
 
       <ConfirmDialog
         visible={confirmDelete}
-        message={`Bạn có chắc muốn xóa nhà trọ "${house.tenNhaTro}"? Thao tác này chỉ thực hiện được khi nhà trọ chưa có dữ liệu và không thể hoàn tác.`}
-        confirmTitle="Xác nhận xóa"
+        destructive
+        message={
+          dataToWipe.length > 0
+            ? `Bạn có chắc muốn xóa vĩnh viễn nhà trọ "${house.tenNhaTro}"? Toàn bộ ${dataToWipe.join(', ')} và lịch sử hợp đồng, phiếu báo phí sẽ bị xóa sạch và không thể hoàn tác.`
+            : `Bạn có chắc muốn xóa vĩnh viễn nhà trọ "${house.tenNhaTro}"? Thao tác này không thể hoàn tác.`
+        }
+        confirmTitle="Xóa nhà trọ"
         onCancel={() => setConfirmDelete(false)}
         onConfirm={handleDelete}
       />

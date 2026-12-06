@@ -1,8 +1,13 @@
 // SCR-43
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { BILLING_CONFIG } from '@lvtn/shared';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import {
+  AccessUnavailableView,
+  isAccessUnavailableError,
+} from '@/components/access-unavailable-view';
 import {
   Body,
   Button,
@@ -11,6 +16,7 @@ import {
   TextField,
   theme,
 } from '@/components/auth-ui';
+import { DateInput } from '@/components/date-input';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
 import {
   Card,
@@ -22,7 +28,12 @@ import {
 } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { formatVnd, parseNonNegativeInt } from '@/lib/property-api';
+import { formatKyThangVi } from '@/lib/billing-api';
+import {
+  formatTenPhongDisplay,
+  formatVnd,
+  parseStrictNonNegativeInt,
+} from '@/lib/property-api';
 import {
   createThanhLyDraft,
   formatDateVi,
@@ -40,6 +51,7 @@ export default function ThanhLyContractScreen() {
   const [prep, setPrep] = useState<ThanhLyChuanBiDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [accessDenied, setAccessDenied] = useState(false);
 
   const [ngayBanGiaoTra, setNgayBanGiaoTra] = useState('');
   const [ghiChuBanGiaoTra, setGhiChuBanGiaoTra] = useState('');
@@ -48,8 +60,14 @@ export default function ThanhLyContractScreen() {
   const [chiSoNuocCuoi, setChiSoNuocCuoi] = useState('');
   const [hinhAnhDienCuoi, setHinhAnhDienCuoi] = useState<string[]>([]);
   const [hinhAnhNuocCuoi, setHinhAnhNuocCuoi] = useState<string[]>([]);
+  const [uploadingMap, setUploadingMap] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+
+  const anyUploading = Object.values(uploadingMap).some(Boolean);
+  const setUploadingKey = useCallback((key: string, uploading: boolean) => {
+    setUploadingMap((prev) => (prev[key] === uploading ? prev : { ...prev, [key]: uploading }));
+  }, []);
 
   const invalidId = !Number.isInteger(maHopDong) || maHopDong <= 0;
 
@@ -65,11 +83,17 @@ export default function ThanhLyContractScreen() {
         .then((res) => {
           if (!active) return;
           setPrep(res);
-          setNgayBanGiaoTra((prev) => prev || res.todayVN);
+          setNgayBanGiaoTra((prev) => prev || formatDateVi(res.todayVN));
           setLoadError('');
+          setAccessDenied(false);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active) return;
+          if (isAccessUnavailableError(err)) {
+            setAccessDenied(true);
+            setPrep(null);
+          }
+          setLoadError(errorMessage(err));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -84,18 +108,25 @@ export default function ThanhLyContractScreen() {
     if (invalidId) return;
     setLoading(true);
     setLoadError('');
+    setAccessDenied(false);
     void loadPrep()
       .then((res) => {
         setPrep(res);
-        setNgayBanGiaoTra((prev) => prev || res.todayVN);
+        setNgayBanGiaoTra((prev) => prev || formatDateVi(res.todayVN));
       })
-      .catch((err) => setLoadError(errorMessage(err)))
+      .catch((err) => {
+        if (isAccessUnavailableError(err)) {
+          setAccessDenied(true);
+          setPrep(null);
+        }
+        setLoadError(errorMessage(err));
+      })
       .finally(() => setLoading(false));
   }
 
   if (invalidId) {
     return (
-      <Screen title="Trả phòng & Thanh lý">
+      <Screen title="Trả phòng & Thanh lý" hideTitle>
         <FormError message="Mã hợp đồng không hợp lệ." />
       </Screen>
     );
@@ -103,15 +134,25 @@ export default function ThanhLyContractScreen() {
 
   if (loading && !prep) {
     return (
-      <Screen title="Trả phòng & Thanh lý">
+      <Screen title="Trả phòng & Thanh lý" hideTitle>
         <LoadingBox label="Đang tổng hợp dữ liệu thanh lý…" />
+      </Screen>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <Screen title="Trả phòng & Thanh lý" hideTitle>
+        <AccessUnavailableView
+          message={loadError || 'Bạn không có quyền truy cập hợp đồng này hoặc hợp đồng đã bị xóa.'}
+        />
       </Screen>
     );
   }
 
   if (loadError && !prep) {
     return (
-      <Screen title="Trả phòng & Thanh lý">
+      <Screen title="Trả phòng & Thanh lý" hideTitle>
         <ErrorRetryBox message={loadError} onRetry={retry} />
       </Screen>
     );
@@ -119,14 +160,17 @@ export default function ThanhLyContractScreen() {
 
   if (!prep) return null;
 
-  const parsedDien = prep.congTo.coDienCongTo ? parseNonNegativeInt(chiSoDienCuoi) : null;
-  const parsedNuoc = prep.congTo.coNuocCongTo ? parseNonNegativeInt(chiSoNuocCuoi) : null;
+  const parsedDien = prep.congTo.coDienCongTo ? parseStrictNonNegativeInt(chiSoDienCuoi) : null;
+  const parsedNuoc = prep.congTo.coNuocCongTo ? parseStrictNonNegativeInt(chiSoNuocCuoi) : null;
 
   const oldDien = prep.congTo.chiSoDienCuHopDong;
   const minDien = prep.congTo.chiSoDienToiThieu ?? 0;
+  const minValidDien = oldDien !== null ? Math.max(oldDien, minDien) : minDien;
   const dienConsumed =
-    parsedDien !== null && oldDien !== null && parsedDien >= oldDien
-      ? parsedDien - oldDien
+    parsedDien !== null && parsedDien >= minValidDien
+      ? oldDien !== null
+        ? parsedDien - oldDien
+        : 0
       : null;
   const dienAmount =
     dienConsumed !== null && prep.congTo.donGiaDien !== null
@@ -135,9 +179,12 @@ export default function ThanhLyContractScreen() {
 
   const oldNuoc = prep.congTo.chiSoNuocCuHopDong;
   const minNuoc = prep.congTo.chiSoNuocToiThieu ?? 0;
+  const minValidNuoc = oldNuoc !== null ? Math.max(oldNuoc, minNuoc) : minNuoc;
   const nuocConsumed =
-    parsedNuoc !== null && oldNuoc !== null && parsedNuoc >= oldNuoc
-      ? parsedNuoc - oldNuoc
+    parsedNuoc !== null && parsedNuoc >= minValidNuoc
+      ? oldNuoc !== null
+        ? parsedNuoc - oldNuoc
+        : 0
       : null;
   const nuocAmount =
     nuocConsumed !== null && prep.congTo.donGiaNuoc !== null
@@ -172,8 +219,8 @@ export default function ThanhLyContractScreen() {
     }
 
     if (prep.congTo.coDienCongTo) {
-      if (parsedDien === null) {
-        setSubmitError('Vui lòng nhập chỉ số điện cuối kỳ là số nguyên không âm.');
+      if (parsedDien === null || parsedDien > 99_999_999) {
+        setSubmitError('Vui lòng nhập chỉ số điện cuối kỳ là số nguyên từ 0 đến 99.999.999.');
         return;
       }
       if (parsedDien < minDien) {
@@ -183,8 +230,8 @@ export default function ThanhLyContractScreen() {
     }
 
     if (prep.congTo.coNuocCongTo) {
-      if (parsedNuoc === null) {
-        setSubmitError('Vui lòng nhập chỉ số nước cuối kỳ là số nguyên không âm.');
+      if (parsedNuoc === null || parsedNuoc > 99_999_999) {
+        setSubmitError('Vui lòng nhập chỉ số nước cuối kỳ là số nguyên từ 0 đến 99.999.999.');
         return;
       }
       if (parsedNuoc < minNuoc) {
@@ -201,8 +248,8 @@ export default function ThanhLyContractScreen() {
         hinhAnhBanGiaoTra,
         chiSoDienCuoi: prep.congTo.coDienCongTo ? parsedDien : null,
         chiSoNuocCuoi: prep.congTo.coNuocCongTo ? parsedNuoc : null,
-        hinhAnhDienCuoi: hinhAnhDienCuoi[0] ?? null,
-        hinhAnhNuocCuoi: hinhAnhNuocCuoi[0] ?? null,
+        hinhAnhDienCuoi: prep.congTo.coDienCongTo ? hinhAnhDienCuoi : [],
+        hinhAnhNuocCuoi: prep.congTo.coNuocCongTo ? hinhAnhNuocCuoi : [],
       });
       router.replace(`/thu-phi/phieu/${created.maPhieu}`);
     } catch (err) {
@@ -212,11 +259,15 @@ export default function ThanhLyContractScreen() {
     }
   }
 
+  const roomDisplay = formatTenPhongDisplay(prep.tenPhong);
+  const screenTitle = `Thanh lý · ${roomDisplay}`;
+
   return (
-    <Screen title={`Thanh lý · ${prep.tenPhong}`}>
+    <Screen title={screenTitle} hideTitle>
+      <Stack.Screen options={{ title: screenTitle }} />
       <Card>
         <Text style={styles.houseHeader}>
-          {prep.tenPhong} · {prep.tenNhaTro}
+          {roomDisplay}
         </Text>
         <KeyValueRow label="Ngày bắt đầu" value={formatDateVi(prep.ngayBatDau)} />
         <KeyValueRow
@@ -287,11 +338,13 @@ export default function ThanhLyContractScreen() {
 
           <SectionHeader title="Ghi nhận bàn giao trả phòng" />
           <Card>
-            <TextField
-              label="Ngày bàn giao trả (YYYY-MM-DD hoặc DD/MM/YYYY)"
+            <DateInput
+              label="Ngày bàn giao trả"
               value={ngayBanGiaoTra}
               onChangeText={setNgayBanGiaoTra}
-              placeholder={prep.todayVN}
+              editable={!submitting}
+              minDate={prep.ngayBatDau}
+              maxDate={prep.todayVN}
             />
             <TextField
               label="Ghi chú tình trạng phòng khi trả"
@@ -299,6 +352,7 @@ export default function ThanhLyContractScreen() {
               onChangeText={setGhiChuBanGiaoTra}
               placeholder="Ví dụ: Đã nhận lại đủ 2 chìa khóa, tường có vài vết trầy"
               autoCapitalize="sentences"
+              editable={!submitting}
               multiline
             />
             <ImageAttachmentList
@@ -308,6 +362,7 @@ export default function ThanhLyContractScreen() {
               editable={!submitting}
               emptyText="Chưa đính kèm ảnh khi trả phòng."
               onChange={setHinhAnhBanGiaoTra}
+              onUploadingChange={(val) => setUploadingKey('banGiao', val)}
             />
           </Card>
 
@@ -328,6 +383,7 @@ export default function ThanhLyContractScreen() {
                       onChangeText={setChiSoDienCuoi}
                       placeholder={`Ít nhất ${minDien}`}
                       keyboardType="number-pad"
+                      editable={!submitting}
                     />
                     {dienConsumed !== null ? (
                       <Text style={styles.previewCalc}>
@@ -338,10 +394,11 @@ export default function ThanhLyContractScreen() {
                       label="Ảnh công tơ điện cuối (không bắt buộc)"
                       paths={hinhAnhDienCuoi}
                       folder="chi-so"
-                      maxImages={1}
+                      maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
                       editable={!submitting}
                       emptyText="Chưa có ảnh công tơ điện."
                       onChange={setHinhAnhDienCuoi}
+                      onUploadingChange={(val) => setUploadingKey('dien', val)}
                     />
                   </View>
                 ) : null}
@@ -359,6 +416,7 @@ export default function ThanhLyContractScreen() {
                       onChangeText={setChiSoNuocCuoi}
                       placeholder={`Ít nhất ${minNuoc}`}
                       keyboardType="number-pad"
+                      editable={!submitting}
                     />
                     {nuocConsumed !== null ? (
                       <Text style={styles.previewCalc}>
@@ -369,10 +427,11 @@ export default function ThanhLyContractScreen() {
                       label="Ảnh công tơ nước cuối (không bắt buộc)"
                       paths={hinhAnhNuocCuoi}
                       folder="chi-so"
-                      maxImages={1}
+                      maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
                       editable={!submitting}
                       emptyText="Chưa có ảnh công tơ nước."
                       onChange={setHinhAnhNuocCuoi}
+                      onUploadingChange={(val) => setUploadingKey('nuoc', val)}
                     />
                   </View>
                 ) : null}
@@ -384,7 +443,15 @@ export default function ThanhLyContractScreen() {
           <Card>
             {prep.thangChamDutDaCoPhieuThuong ? (
               <InfoBanner
-                message={`Tháng ${prep.kyThangThanhLy} đã phát hành phiếu thường nên phiếu thanh lý không tính lại tiền phòng và dịch vụ cố định.`}
+                message={`${prep.kyThangThanhLy ? formatKyThangVi(prep.kyThangThanhLy) : 'Kỳ này'} đã phát hành phiếu thường nên phiếu thanh lý không tính lại tiền phòng và dịch vụ cố định.`}
+              />
+            ) : null}
+
+            {prep.boQuaThangNhapLieu ? (
+              <InfoBanner
+                message={`Hợp đồng của khách ở trước khi dùng ứng dụng và thanh lý ngay trong tháng nhập liệu${
+                  prep.kyThangThanhLy ? ` (${formatKyThangVi(prep.kyThangThanhLy)})` : ''
+                }, nên hệ thống bỏ qua tiền phòng và dịch vụ cố định/theo suất tháng này.`}
               />
             ) : null}
 
@@ -427,7 +494,7 @@ export default function ThanhLyContractScreen() {
 
             {prep.congNoCu.tongTien > 0 ? (
               <KeyValueRow
-                label={`Công nợ cũ (${prep.congNoCu.unpaidInvoices.map((i) => i.kyThang).join(', ')})`}
+                label={`Công nợ cũ (${prep.congNoCu.unpaidInvoices.map((i) => formatKyThangVi(i.kyThang)).join(', ')})`}
                 value={formatVnd(prep.congNoCu.tongTien)}
               />
             ) : null}
@@ -439,19 +506,36 @@ export default function ThanhLyContractScreen() {
 
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>
-                {estimatedTotal > 0 ? 'Khách cần đóng thêm (dự kiến)' : 'Hoàn lại cho khách (dự kiến)'}
+                {estimatedTotal > 0
+                  ? 'Khách cần đóng thêm (dự kiến)'
+                  : estimatedTotal < 0
+                    ? 'Hoàn lại cho khách (dự kiến)'
+                    : 'Tất toán (dự kiến)'}
               </Text>
               <Text style={styles.totalValue}>
-                {estimatedTotal > 0 ? formatVnd(estimatedTotal) : formatVnd(Math.abs(estimatedTotal))}
+                {estimatedTotal === 0 ? '0 đ' : formatVnd(Math.abs(estimatedTotal))}
               </Text>
             </View>
+            {(prep.congTo.coDienCongTo && dienConsumed === null) ||
+            (prep.congTo.coNuocCongTo && nuocConsumed === null) ? (
+              <InfoBanner
+                tone="warning"
+                message="Tổng dự kiến chưa bao gồm tiền điện/nước cuối kỳ do chưa nhập chỉ số hợp lệ."
+              />
+            ) : null}
           </Card>
 
-          <FormError message={submitError} />
+          <FormError message={submitError || loadError} />
 
           <Button
-            title={submitting ? 'Đang lập phiếu thanh lý…' : 'Lập phiếu thanh lý nháp'}
-            disabled={submitting}
+            title={
+              anyUploading
+                ? 'Đang tải ảnh lên…'
+                : submitting
+                  ? 'Đang lập phiếu thanh lý…'
+                  : 'Lập phiếu thanh lý nháp'
+            }
+            disabled={submitting || anyUploading}
             onPress={handleSubmit}
           />
         </>

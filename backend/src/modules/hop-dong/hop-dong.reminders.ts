@@ -3,10 +3,12 @@ import {
   LoaiPhieu,
   LoaiThongBao,
   TrangThaiHopDong,
+  formatTenPhongDisplay,
 } from '@lvtn/shared';
 import {
   addDaysDateOnly,
   dayOfMonthDateOnly,
+  formatKyThangVi,
   isoDateOnlyToDate,
   todayVietnamDateOnly,
 } from '../../lib/date.js';
@@ -48,7 +50,8 @@ export async function notifyExpiringContracts(runDate = new Date()): Promise<num
 
   let createdCount = 0;
   for (const hd of contracts) {
-    const tieuDe = `Hợp đồng phòng ${hd.phong.tenPhong} sắp hết hạn (${formatDateVi(targetEnd)})`;
+    const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
+    const tieuDe = `Hợp đồng ${phongLower} sắp hết hạn (${formatDateVi(targetEnd)})`;
     const exists = await prisma.thongBao.findFirst({
       where: {
         maNhaTro: hd.phong.maNhaTro,
@@ -67,7 +70,7 @@ export async function notifyExpiringContracts(runDate = new Date()): Promise<num
         maNhaTro: hd.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.HOP_DONG,
         tieuDe,
-        noiDung: `Hợp đồng phòng ${hd.phong.tenPhong} (${hd.phong.nhaTro.tenNhaTro}) sẽ kết thúc vào ngày ${formatDateVi(targetEnd)}. Bạn nên liên hệ khách thuê để trao đổi gia hạn hoặc trả phòng.`,
+        noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) sẽ kết thúc vào ngày ${formatDateVi(targetEnd)}. Bạn nên liên hệ khách thuê để trao đổi gia hạn hoặc trả phòng.`,
         maDoiTuong: hd.maHopDong,
         recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
       });
@@ -112,7 +115,8 @@ export async function notifyOverdueContractsMonthly(runDate = new Date()): Promi
 
   let createdCount = 0;
   for (const hd of contracts) {
-    const tieuDe = `Hợp đồng phòng ${hd.phong.tenPhong} đã quá hạn (${kyThang})`;
+    const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
+    const tieuDe = `Hợp đồng ${phongLower} đã quá hạn (${formatKyThangVi(kyThang)})`;
     const exists = await prisma.thongBao.findFirst({
       where: {
         maNhaTro: hd.phong.maNhaTro,
@@ -132,7 +136,7 @@ export async function notifyOverdueContractsMonthly(runDate = new Date()): Promi
         maNhaTro: hd.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.HOP_DONG,
         tieuDe,
-        noiDung: `Hợp đồng phòng ${hd.phong.tenPhong} (${hd.phong.nhaTro.tenNhaTro}) đã quá ngày kết thúc ${formatDateVi(endIso)} nhưng chưa gia hạn hoặc ghi ngày chấm dứt.`,
+        noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) đã quá ngày kết thúc ${formatDateVi(endIso)} nhưng chưa gia hạn hoặc ghi ngày chấm dứt.`,
         maDoiTuong: hd.maHopDong,
         recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
       });
@@ -173,7 +177,9 @@ export async function notifyCheckoutDueContracts(runDate = new Date()): Promise<
 
   let createdCount = 0;
   for (const hd of contracts) {
-    const tieuDe = `Phòng ${hd.phong.tenPhong} đến ngày trả phòng (${formatDateVi(today)})`;
+    const phongUpper = formatTenPhongDisplay(hd.phong.tenPhong, true);
+    const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
+    const tieuDe = `${phongUpper} đến ngày trả phòng (${formatDateVi(today)})`;
     const exists = await prisma.thongBao.findFirst({
       where: {
         maNhaTro: hd.phong.maNhaTro,
@@ -192,7 +198,7 @@ export async function notifyCheckoutDueContracts(runDate = new Date()): Promise<
         maNhaTro: hd.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.HOP_DONG,
         tieuDe,
-        noiDung: `Hợp đồng phòng ${hd.phong.tenPhong} (${hd.phong.nhaTro.tenNhaTro}) có ngày chấm dứt ${formatDateVi(today)}. Vui lòng kiểm tra bàn giao trả phòng, chốt chỉ số cuối kỳ và lập phiếu thanh lý.`,
+        noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) có ngày chấm dứt ${formatDateVi(today)}. Vui lòng kiểm tra bàn giao trả phòng, chốt chỉ số cuối kỳ và lập phiếu thanh lý.`,
         maDoiTuong: hd.maHopDong,
         recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
       });

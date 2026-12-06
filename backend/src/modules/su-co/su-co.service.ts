@@ -2,7 +2,9 @@ import {
   BenChiuChiPhi,
   LoaiThongBao,
   TrangThaiHopDong,
+  TrangThaiPhieuBaoPhi,
   TrangThaiSuCo,
+  formatTenPhongDisplay,
 } from '@lvtn/shared';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
@@ -59,6 +61,11 @@ const suCoInclude = {
   chiTietPhieu: {
     select: {
       maPhieu: true,
+      phieuBaoPhi: {
+        select: {
+          trangThai: true,
+        },
+      },
     },
   },
 } satisfies Prisma.SuCoInclude;
@@ -69,7 +76,7 @@ export interface SuCoDto {
   maSuCo: number;
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   maNhaTro: number;
   tenNhaTro: string;
   maHopDong: number | null;
@@ -96,6 +103,14 @@ export interface SuCoDto {
 function serializeSuCo(row: SuCoWithRelations, callerId: number): SuCoDto {
   const isLandlord = row.phong.nhaTro.maTaiKhoan === callerId;
   const laNguoiTao = row.maTaiKhoan === callerId;
+  const linkedInvoiceStatus = row.chiTietPhieu?.phieuBaoPhi.trangThai as
+    | TrangThaiPhieuBaoPhi
+    | undefined;
+  const canSeeLinkedInvoice =
+    row.chiTietPhieu !== null &&
+    (isLandlord ||
+      (linkedInvoiceStatus !== TrangThaiPhieuBaoPhi.NHAP &&
+        linkedInvoiceStatus !== TrangThaiPhieuBaoPhi.DA_BO));
   return {
     maSuCo: row.maSuCo,
     maPhong: row.maPhong,
@@ -117,8 +132,8 @@ function serializeSuCo(row: SuCoWithRelations, callerId: number): SuCoDto {
     ngayTao: row.ngayTao.toISOString(),
     ngayCapNhat: row.ngayCapNhat.toISOString(),
     hinhAnh: row.hinhAnh,
-    daTinhVaoPhieu: row.chiTietPhieu !== null,
-    maPhieuLienQuan: row.chiTietPhieu?.maPhieu ?? null,
+    daTinhVaoPhieu: canSeeLinkedInvoice,
+    maPhieuLienQuan: canSeeLinkedInvoice ? row.chiTietPhieu!.maPhieu : null,
     coTheHuy: laNguoiTao && row.trangThai === TrangThaiSuCo.MOI,
     coTheCapNhat: isLandlord && row.trangThai !== TrangThaiSuCo.DA_HUY,
     laNguoiTao,
@@ -240,11 +255,12 @@ export async function createSuCoAsLandlord(
 
     const tenantRecipients = activeTenantRecipientIds(activeContract, maTaiKhoan);
     if (tenantRecipients.length > 0) {
+      const phongLower = formatTenPhongDisplay(phong.tenPhong, false);
       await createNotificationInTx(tx, {
         maNhaTro: nhaTro.maNhaTro,
         loaiThongBao: LoaiThongBao.SU_CO,
-        tieuDe: `Ghi nhận sự cố phòng ${phong.tenPhong}`,
-        noiDung: `Chủ trọ đã ghi nhận sự cố tại phòng ${phong.tenPhong}: ${input.moTa.slice(0, 200)}`,
+        tieuDe: `Ghi nhận sự cố ${phongLower}`,
+        noiDung: `Chủ trọ đã ghi nhận sự cố tại ${phongLower}: ${input.moTa.slice(0, 200)}`,
         maDoiTuong: created.maSuCo,
         recipientAccountIds: tenantRecipients,
       });
@@ -323,11 +339,13 @@ export async function createSuCoAsTenant(
     });
 
     if (activeContract.phong.nhaTro.maTaiKhoan !== maTaiKhoan) {
+      const phongUpper = formatTenPhongDisplay(activeContract.phong.tenPhong, true);
+      const phongLower = formatTenPhongDisplay(activeContract.phong.tenPhong, false);
       await createNotificationInTx(tx, {
         maNhaTro: activeContract.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.SU_CO,
-        tieuDe: `Sự cố mới - Phòng ${activeContract.phong.tenPhong}`,
-        noiDung: `${reporter?.hoTen ?? 'Khách thuê'} báo sự cố tại phòng ${activeContract.phong.tenPhong} (${activeContract.phong.nhaTro.tenNhaTro}): ${input.moTa.slice(0, 200)}`,
+        tieuDe: `Sự cố mới - ${phongUpper}`,
+        noiDung: `${reporter?.hoTen ?? 'Khách thuê'} báo sự cố tại ${phongLower} (${activeContract.phong.nhaTro.tenNhaTro}): ${input.moTa.slice(0, 200)}`,
         maDoiTuong: created.maSuCo,
         recipientAccountIds: [activeContract.phong.nhaTro.maTaiKhoan],
       });
@@ -471,7 +489,9 @@ export async function updateSuCoAsLandlord(
       );
     }
 
-    if (finalBenChiu === BenChiuChiPhi.KHACH_THUE) {
+    const costOrPayerChanged =
+      finalBenChiu !== existingBenChiu || finalChiPhi !== existingChiPhi;
+    if (finalBenChiu === BenChiuChiPhi.KHACH_THUE && costOrPayerChanged) {
       if (existing.maHopDong === null || !existing.hopDong) {
         throw new AppError(
           409,
@@ -504,9 +524,19 @@ export async function updateSuCoAsLandlord(
       include: suCoInclude,
     });
 
-    if (nextStatus !== existing.trangThai) {
+    const statusChanged = nextStatus !== existing.trangThai;
+    const customerCostUpdatedOnDone =
+      !statusChanged &&
+      nextStatus === TrangThaiSuCo.HOAN_TAT &&
+      finalBenChiu === BenChiuChiPhi.KHACH_THUE &&
+      finalChiPhi !== null &&
+      finalChiPhi !== existingChiPhi;
+
+    if (statusChanged || customerCostUpdatedOnDone) {
       const recipients = activeTenantRecipientIds(updated.hopDong, maTaiKhoan);
       if (recipients.length > 0) {
+        const phongUpper = formatTenPhongDisplay(updated.phong.tenPhong, true);
+        const phongLower = formatTenPhongDisplay(updated.phong.tenPhong, false);
         const isDone = nextStatus === TrangThaiSuCo.HOAN_TAT;
         const costNote =
           isDone && finalChiPhi !== null && finalBenChiu === BenChiuChiPhi.KHACH_THUE
@@ -515,12 +545,16 @@ export async function updateSuCoAsLandlord(
         await createNotificationInTx(tx, {
           maNhaTro: updated.phong.maNhaTro,
           loaiThongBao: LoaiThongBao.SU_CO,
-          tieuDe: isDone
-            ? `Sự cố đã hoàn tất - Phòng ${updated.phong.tenPhong}`
-            : `Chủ trọ đã tiếp nhận sự cố - Phòng ${updated.phong.tenPhong}`,
-          noiDung: isDone
-            ? `Sự cố tại phòng ${updated.phong.tenPhong} đã hoàn tất.${updated.ketQua ? ` Kết quả: ${updated.ketQua}.` : ''}${costNote}`
-            : `Chủ trọ đang xử lý yêu cầu sự cố tại phòng ${updated.phong.tenPhong}.`,
+          tieuDe: customerCostUpdatedOnDone
+            ? `Cập nhật chi phí sự cố - ${phongUpper}`
+            : isDone
+              ? `Sự cố đã hoàn tất - ${phongUpper}`
+              : `Chủ trọ đã tiếp nhận sự cố - ${phongUpper}`,
+          noiDung: customerCostUpdatedOnDone
+            ? `Chi phí sự cố #${updated.maSuCo} tại ${phongLower} đã được cập nhật.${costNote}`
+            : isDone
+              ? `Sự cố tại ${phongLower} đã hoàn tất.${updated.ketQua ? ` Kết quả: ${updated.ketQua}.` : ''}${costNote}`
+              : `Chủ trọ đang xử lý yêu cầu sự cố tại ${phongLower}.`,
           maDoiTuong: updated.maSuCo,
           recipientAccountIds: recipients,
         });
@@ -576,11 +610,13 @@ export async function cancelSuCoByCreator(
       : [canceled.phong.nhaTro.maTaiKhoan];
 
     if (recipients.length > 0) {
+      const phongUpper = formatTenPhongDisplay(canceled.phong.tenPhong, true);
+      const phongLower = formatTenPhongDisplay(canceled.phong.tenPhong, false);
       await createNotificationInTx(tx, {
         maNhaTro: canceled.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.SU_CO,
-        tieuDe: `Đã hủy yêu cầu sự cố - Phòng ${canceled.phong.tenPhong}`,
-        noiDung: `${canceled.nguoiBao.hoTen} đã hủy yêu cầu sự cố #${canceled.maSuCo} tại phòng ${canceled.phong.tenPhong}.`,
+        tieuDe: `Đã hủy yêu cầu sự cố - ${phongUpper}`,
+        noiDung: `${canceled.nguoiBao.hoTen} đã hủy yêu cầu sự cố #${canceled.maSuCo} tại ${phongLower}.`,
         maDoiTuong: canceled.maSuCo,
         recipientAccountIds: recipients,
       });

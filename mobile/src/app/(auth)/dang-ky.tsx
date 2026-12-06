@@ -1,12 +1,13 @@
 // SCR-04
 import { AUTH_LIMITS } from '@lvtn/shared';
-import { useRouter } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Keyboard } from 'react-native';
 
 import { Body, Button, FormError, Screen, TextField } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { OtpForm } from '@/components/otp-form';
+import { Card, InfoBanner } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { ApiError, authRequest, type LoginResult, type OtpRequired } from '@/lib/api';
 import { createOtpChallenge, useAuth, type OtpChallenge } from '@/lib/auth';
@@ -59,7 +60,7 @@ export default function RegisterScreen() {
         if (result.canXacMinhOtp) {
           setChallenge(createOtpChallenge(result, phone, requestNewOtp));
         } else {
-          await signIn(result);
+          await signIn(result, { firstHouseOnboarding: true });
         }
       } catch (error) {
         if (error instanceof ApiError && error.code === 'TAI_KHOAN_KHACH_THUE_CAN_BO_SUNG_CHU_TRO') {
@@ -91,7 +92,8 @@ export default function RegisterScreen() {
 
   if (challenge) {
     return (
-      <Screen title={title}>
+      <Screen title={title} hideTitle>
+        <Stack.Screen options={{ title }} />
         {!upgradeMessage && <Body>Họ và tên {hoTen.trim()}</Body>}
         <OtpForm
           challenge={challenge}
@@ -100,7 +102,7 @@ export default function RegisterScreen() {
           onChangePhone={changePhone}
           onVerified={async (result) => {
             if ('resetToken' in result) throw new Error('Không thể hoàn tất đăng ký. Vui lòng thử lại.');
-            await signIn(result);
+            await signIn(result, { firstHouseOnboarding: true });
           }}
         />
       </Screen>
@@ -108,34 +110,81 @@ export default function RegisterScreen() {
   }
 
   return (
-    <Screen title={title}>
-      {upgradeMessage ? (
-        <>
-          <Body>{upgradeMessage}</Body>
-          <Body>Số điện thoại {soDienThoai}</Body>
-          <TextField label="Mật khẩu hiện tại" autoComplete="current-password" secureTextEntry
-            value={matKhauHienTai} onChangeText={setCurrentPassword} editable={!busy} onSubmitEditing={submit} />
-        </>
-      ) : (
-        <>
-          <TextField label="Họ và tên" autoComplete="name" autoCapitalize="words"
-            maxLength={AUTH_LIMITS.HO_TEN_MAX_LENGTH} value={hoTen} onChangeText={setName} editable={!busy} />
-          <TextField label="Số điện thoại" autoComplete="tel" keyboardType="phone-pad"
-            value={soDienThoai} onChangeText={setPhone} editable={!busy && !confirming} />
-          <Body>Mật khẩu từ {AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến {AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.</Body>
-          <TextField label="Mật khẩu" autoComplete="new-password" secureTextEntry
-            value={matKhau} onChangeText={setPassword} editable={!busy} />
-          <TextField label="Nhập lại mật khẩu" autoComplete="new-password" secureTextEntry
-            value={xacNhanMatKhau} onChangeText={setConfirmation} editable={!busy} onSubmitEditing={submit} />
-        </>
-      )}
-      <FormError message={error} />
-      <Button title={busy ? 'Đang xử lý…' : upgradeMessage ? 'Bổ sung vai trò' : 'Đăng ký ngay'}
-        disabled={busy || confirming} onPress={submit} />
-      {upgradeMessage ? (
-        <Button title="Dùng số điện thoại khác" secondary disabled={busy} onPress={changePhone} />
-      ) : null}
-      {existingLandlord && <Button title="Đến màn hình đăng nhập" secondary onPress={() => router.replace('/dang-nhap')} />}
+    <Screen title={title} hideTitle>
+      <Stack.Screen options={{ title }} />
+      <Card>
+        {upgradeMessage ? (
+          <>
+            <InfoBanner message={upgradeMessage} />
+            <Body>Số điện thoại {soDienThoai}</Body>
+            <TextField
+              label="Mật khẩu hiện tại"
+              autoComplete="current-password"
+              secureTextEntry
+              value={matKhauHienTai}
+              onChangeText={setCurrentPassword}
+              editable={!busy}
+              onSubmitEditing={submit}
+            />
+          </>
+        ) : (
+          <>
+            <TextField
+              label="Họ và tên"
+              placeholder="Ví dụ: Nguyễn Minh Quân"
+              autoComplete="name"
+              autoCapitalize="words"
+              maxLength={AUTH_LIMITS.HO_TEN_MAX_LENGTH}
+              value={hoTen}
+              onChangeText={setName}
+              editable={!busy}
+            />
+            <TextField
+              label="Số điện thoại"
+              placeholder="Nhập số điện thoại (10 số)"
+              autoComplete="tel"
+              keyboardType="phone-pad"
+              value={soDienThoai}
+              onChangeText={setPhone}
+              editable={!busy && !confirming}
+            />
+            <TextField
+              label="Mật khẩu"
+              autoComplete="new-password"
+              secureTextEntry
+              helper={`Mật khẩu từ ${AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến ${AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.`}
+              value={matKhau}
+              onChangeText={setPassword}
+              editable={!busy}
+            />
+            <TextField
+              label="Nhập lại mật khẩu"
+              autoComplete="new-password"
+              secureTextEntry
+              value={xacNhanMatKhau}
+              onChangeText={setConfirmation}
+              editable={!busy}
+              onSubmitEditing={submit}
+            />
+          </>
+        )}
+        <FormError message={error} />
+        <Button
+          title={busy ? 'Đang xử lý…' : upgradeMessage ? 'Bổ sung vai trò' : 'Đăng ký ngay'}
+          disabled={busy || confirming}
+          onPress={submit}
+        />
+        {upgradeMessage ? (
+          <Button title="Dùng số điện thoại khác" secondary disabled={busy} onPress={changePhone} />
+        ) : null}
+        {existingLandlord ? (
+          <Button
+            title="Đến màn hình đăng nhập"
+            variant="soft"
+            onPress={() => router.replace('/dang-nhap')}
+          />
+        ) : null}
+      </Card>
       <ConfirmDialog
         visible={confirming}
         message={`Chúng tôi sẽ gửi mã OTP đến số ${phone} để xác minh.`}

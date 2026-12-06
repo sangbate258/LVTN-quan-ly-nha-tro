@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import { PrismaClient, type Prisma } from '../../generated/prisma/client.js';
 import { env } from './env.js';
@@ -8,8 +9,53 @@ const adapter = new PrismaMariaDb({
   user: env.DATABASE_USER,
   password: env.DATABASE_PASSWORD,
   database: env.DATABASE_NAME,
+  allowPublicKeyRetrieval:
+    env.DATABASE_HOST === 'localhost' || env.DATABASE_HOST === '127.0.0.1',
 });
 
-export const prisma = new PrismaClient({ adapter });
+const basePrisma = new PrismaClient({ adapter });
 
-export type DbClient = typeof prisma | Prisma.TransactionClient;
+type PostCommitHook = () => void | Promise<void>;
+const txPostCommitStorage = new AsyncLocalStorage<PostCommitHook[]>();
+
+/** Đăng ký tác vụ phụ (như gửi push) chỉ chạy sau khi transaction hiện tại commit thành công. */
+export function registerPostCommitHook(hook: PostCommitHook): void {
+  const hooks = txPostCommitStorage.getStore();
+  if (hooks) {
+    hooks.push(hook);
+  } else {
+    void Promise.resolve(hook());
+  }
+}
+
+const wrappedTransaction = (async (arg: unknown, options?: unknown) => {
+  if (typeof arg === 'function') {
+    const hooks: PostCommitHook[] = [];
+    const result = await txPostCommitStorage.run(hooks, () =>
+      basePrisma.$transaction(
+        arg as Parameters<typeof basePrisma.$transaction>[0],
+        options as Parameters<typeof basePrisma.$transaction>[1],
+      ),
+    );
+    for (const hook of hooks) {
+      void Promise.resolve(hook());
+    }
+    return result;
+  }
+  return basePrisma.$transaction(
+    arg as Parameters<typeof basePrisma.$transaction>[0],
+    options as Parameters<typeof basePrisma.$transaction>[1],
+  );
+}) as typeof basePrisma.$transaction;
+
+export const prisma = new Proxy(basePrisma, {
+  get(target, prop) {
+    if (prop === '$transaction') {
+      return wrappedTransaction;
+    }
+    const value = Reflect.get(target, prop, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+}) as typeof basePrisma;
+
+export type DbClient = typeof basePrisma | Prisma.TransactionClient;

@@ -22,7 +22,7 @@ import {
   listHopDongKhachThue,
   type HopDongSummaryDto,
 } from '@/lib/contract-api';
-import { formatVnd } from '@/lib/property-api';
+import { formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 
 export default function KhachThueHopDongListScreen() {
   const router = useRouter();
@@ -71,7 +71,7 @@ export default function KhachThueHopDongListScreen() {
         <View style={styles.cardHeader}>
           <View style={styles.flexOne}>
             <Text style={styles.roomTitle}>
-              Phòng {hd.tenPhong}
+              {formatTenPhongDisplay(hd.tenPhong)}
               {hd.khuDay ? ` · ${hd.khuDay}` : ''}
             </Text>
             <Text style={styles.houseSub}>{hd.tenNhaTro}</Text>
@@ -94,7 +94,7 @@ export default function KhachThueHopDongListScreen() {
   }
 
   return (
-    <Screen title="Hợp đồng & Phòng của tôi">
+    <Screen title="Hợp đồng & Phòng của tôi" hideTitle>
       {loading && contracts.length === 0 ? <LoadingBox /> : null}
       {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
 

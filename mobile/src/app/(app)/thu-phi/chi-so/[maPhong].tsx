@@ -1,5 +1,6 @@
 // SCR-32
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { BILLING_CONFIG } from '@lvtn/shared';
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -35,17 +36,16 @@ import {
 } from '@/lib/billing-api';
 import { formatDateVi } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
-import { parseNonNegativeInt } from '@/lib/property-api';
+import { formatTenPhongDisplay, parseStrictNonNegativeInt } from '@/lib/property-api';
 
 export default function MeterRecordScreen() {
-  const router = useRouter();
   const params = useLocalSearchParams<{
     maPhong: string;
     kyThang?: string;
     maChiSo?: string;
   }>();
   const { request } = useAuth();
-  const { selectedHouseId } = useNhaTro();
+  const { selectedHouseId, loading: houseLoading } = useNhaTro();
 
   const maPhong = Number(params.maPhong);
   const kyThang =
@@ -66,6 +66,7 @@ export default function MeterRecordScreen() {
   const [hinhAnhNuocList, setHinhAnhNuocList] = useState<string[]>([]);
   const [lyDo, setLyDo] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -98,8 +99,8 @@ export default function MeterRecordScreen() {
         ? String(chiSoDetail.chiSoNuoc)
         : '',
     );
-    setHinhAnhDienList(chiSoDetail?.hinhAnhDien ? [chiSoDetail.hinhAnhDien] : []);
-    setHinhAnhNuocList(chiSoDetail?.hinhAnhNuoc ? [chiSoDetail.hinhAnhNuoc] : []);
+    setHinhAnhDienList(chiSoDetail?.hinhAnhDien ?? []);
+    setHinhAnhNuocList(chiSoDetail?.hinhAnhNuoc ?? []);
     setLyDo('');
     setError('');
   }
@@ -134,11 +135,22 @@ export default function MeterRecordScreen() {
     }, [loadData]),
   );
 
-  const canDien = roomItem ? roomItem.canDien : detail?.chiSoDien !== null;
-  const canNuoc = roomItem ? roomItem.canNuoc : detail?.chiSoNuoc !== null;
+  const canDien = roomItem ? roomItem.canDien : detail?.chiSoDien != null;
+  const canNuoc = roomItem ? roomItem.canNuoc : detail?.chiSoNuoc != null;
   const prevDien = detail ? detail.chiSoDienTruoc : (roomItem?.chiSoDienTruoc ?? null);
   const prevNuoc = detail ? detail.chiSoNuocTruoc : (roomItem?.chiSoNuocTruoc ?? null);
   const coTheSua = detail ? detail.coTheSua : true;
+
+  const parsedDienPreview = chiSoDienText.trim() ? parseStrictNonNegativeInt(chiSoDienText) : null;
+  const dienDelta =
+    parsedDienPreview !== null && prevDien !== null && parsedDienPreview >= prevDien
+      ? parsedDienPreview - prevDien
+      : null;
+  const parsedNuocPreview = chiSoNuocText.trim() ? parseStrictNonNegativeInt(chiSoNuocText) : null;
+  const nuocDelta =
+    parsedNuocPreview !== null && prevNuoc !== null && parsedNuocPreview >= prevNuoc
+      ? parsedNuocPreview - prevNuoc
+      : null;
 
   async function handleSubmit() {
     setError('');
@@ -146,9 +158,9 @@ export default function MeterRecordScreen() {
 
     let nextDien: number | null = null;
     if (canDien) {
-      nextDien = parseNonNegativeInt(chiSoDienText);
-      if (nextDien === null) {
-        setError('Vui lòng nhập chỉ số điện là số nguyên không âm.');
+      nextDien = parseStrictNonNegativeInt(chiSoDienText);
+      if (nextDien === null || nextDien > 99_999_999) {
+        setError('Vui lòng nhập chỉ số điện là số nguyên từ 0 đến 99.999.999.');
         return;
       }
       if (prevDien !== null && nextDien < prevDien) {
@@ -161,9 +173,9 @@ export default function MeterRecordScreen() {
 
     let nextNuoc: number | null = null;
     if (canNuoc) {
-      nextNuoc = parseNonNegativeInt(chiSoNuocText);
-      if (nextNuoc === null) {
-        setError('Vui lòng nhập chỉ số nước là số nguyên không âm.');
+      nextNuoc = parseStrictNonNegativeInt(chiSoNuocText);
+      if (nextNuoc === null || nextNuoc > 99_999_999) {
+        setError('Vui lòng nhập chỉ số nước là số nguyên từ 0 đến 99.999.999.');
         return;
       }
       if (prevNuoc !== null && nextNuoc < prevNuoc) {
@@ -178,8 +190,8 @@ export default function MeterRecordScreen() {
     try {
       if (detail) {
         await updateChiSo(request, detail.maChiSo, {
-          ...(canDien ? { chiSoDien: nextDien, hinhAnhDien: hinhAnhDienList[0] ?? null } : {}),
-          ...(canNuoc ? { chiSoNuoc: nextNuoc, hinhAnhNuoc: hinhAnhNuocList[0] ?? null } : {}),
+          ...(canDien ? { chiSoDien: nextDien, hinhAnhDien: hinhAnhDienList } : {}),
+          ...(canNuoc ? { chiSoNuoc: nextNuoc, hinhAnhNuoc: hinhAnhNuocList } : {}),
           lyDo: lyDo.trim() || null,
         });
         setStatusMessage('Đã cập nhật chỉ số điện nước và ghi nhật ký thay đổi.');
@@ -189,18 +201,12 @@ export default function MeterRecordScreen() {
           kyThang,
           chiSoDien: canDien ? nextDien : null,
           chiSoNuoc: canNuoc ? nextNuoc : null,
-          hinhAnhDien: canDien ? (hinhAnhDienList[0] ?? null) : null,
-          hinhAnhNuoc: canNuoc ? (hinhAnhNuocList[0] ?? null) : null,
+          hinhAnhDien: canDien ? hinhAnhDienList : [],
+          hinhAnhNuoc: canNuoc ? hinhAnhNuocList : [],
         });
+        const fullDetail = await getChiSoDetail(request, created.maChiSo);
+        applyMeterData(roomItem, fullDetail);
         setStatusMessage('Đã chốt chỉ số điện nước thành công.');
-        router.replace({
-          pathname: '/thu-phi/chi-so/[maPhong]',
-          params: {
-            maPhong,
-            kyThang,
-            maChiSo: String(created.maChiSo),
-          },
-        });
       }
     } catch (err) {
       setError(errorMessage(err));
@@ -209,9 +215,11 @@ export default function MeterRecordScreen() {
     }
   }
 
+  const screenTitle = detail ? 'Chi tiết & sửa chỉ số' : 'Chốt chỉ số điện nước';
   return (
-    <Screen title={detail ? 'Chi tiết & sửa chỉ số' : 'Chốt chỉ số điện nước'}>
-      {loading ? (
+    <Screen title={screenTitle} hideTitle>
+      <Stack.Screen options={{ title: screenTitle }} />
+      {loading || (houseLoading && !roomItem && !detail) ? (
         <LoadingBox label="Đang tải thông tin công tơ…" />
       ) : error && !roomItem && !detail ? (
         <ErrorRetryBox
@@ -223,7 +231,9 @@ export default function MeterRecordScreen() {
           <Card>
             <KeyValueRow
               label="Phòng"
-              value={detail?.tenPhong ?? roomItem?.tenPhong ?? `Phòng #${maPhong}`}
+              value={formatTenPhongDisplay(
+                detail?.tenPhong ?? roomItem?.tenPhong ?? `Phòng #${maPhong}`,
+              )}
             />
             <KeyValueRow label="Kỳ ghi" value={formatKyThangVi(kyThang)} />
             {roomItem?.nguoiDungTen ? (
@@ -258,14 +268,18 @@ export default function MeterRecordScreen() {
                     editable={coTheSua && !saving}
                     placeholder="Nhập số công tơ điện"
                   />
+                  {dienDelta !== null ? (
+                    <Body>Tiêu thụ dự kiến: {dienDelta} kWh</Body>
+                  ) : null}
                   <ImageAttachmentList
                     label="Ảnh công tơ điện (tùy chọn)"
                     paths={hinhAnhDienList}
                     folder="chi-so"
-                    maxImages={1}
+                    maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
                     editable={coTheSua}
                     disabled={saving}
                     emptyText="Chưa đính kèm ảnh công tơ điện."
+                    onUploadingChange={setUploadingImage}
                     onChange={setHinhAnhDienList}
                   />
                 </View>
@@ -283,14 +297,18 @@ export default function MeterRecordScreen() {
                     editable={coTheSua && !saving}
                     placeholder="Nhập số đồng hồ nước"
                   />
+                  {nuocDelta !== null ? (
+                    <Body>Tiêu thụ dự kiến: {nuocDelta} m³</Body>
+                  ) : null}
                   <ImageAttachmentList
                     label="Ảnh đồng hồ nước (tùy chọn)"
                     paths={hinhAnhNuocList}
                     folder="chi-so"
-                    maxImages={1}
+                    maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
                     editable={coTheSua}
                     disabled={saving}
                     emptyText="Chưa đính kèm ảnh đồng hồ nước."
+                    onUploadingChange={setUploadingImage}
                     onChange={setHinhAnhNuocList}
                   />
                 </View>
@@ -318,11 +336,13 @@ export default function MeterRecordScreen() {
               title={
                 saving
                   ? 'Đang lưu…'
-                  : detail
-                    ? 'Lưu thay đổi chỉ số'
-                    : 'Chốt chỉ số'
+                  : uploadingImage
+                    ? 'Đang tải ảnh lên…'
+                    : detail
+                      ? 'Lưu thay đổi chỉ số'
+                      : 'Chốt chỉ số'
               }
-              disabled={saving}
+              disabled={saving || uploadingImage}
               onPress={handleSubmit}
             />
           ) : null}

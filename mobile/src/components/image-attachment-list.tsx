@@ -2,7 +2,18 @@
 import { HOP_DONG_CONFIG } from '@lvtn/shared';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type PropsWithChildren,
+  type ReactNode,
+} from 'react';
 import {
   Linking,
   Modal,
@@ -19,69 +30,236 @@ import { Body, Button, FormError, theme } from '@/components/auth-ui';
 import { errorMessage, resolveUploadUrl, type UploadFolder } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
+interface OverlayEntry {
+  id: string;
+  node: ReactNode;
+  onDismiss: () => void;
+}
+
+class ModalOverlayStore {
+  private entries: OverlayEntry[] = [];
+  private listeners = new Set<(entries: OverlayEntry[]) => void>();
+
+  private emit() {
+    const snapshot = [...this.entries];
+    for (const listener of this.listeners) {
+      listener(snapshot);
+    }
+  }
+
+  subscribe = (listener: (entries: OverlayEntry[]) => void) => {
+    this.listeners.add(listener);
+    listener([...this.entries]);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  show = (id: string, node: ReactNode, onDismiss: () => void) => {
+    const idx = this.entries.findIndex((item) => item.id === id);
+    if (idx >= 0) {
+      this.entries[idx] = { id, node, onDismiss };
+    } else {
+      this.entries.push({ id, node, onDismiss });
+    }
+    this.emit();
+  };
+
+  clear = (id: string) => {
+    if (!this.entries.some((item) => item.id === id)) return;
+    this.entries = this.entries.filter((item) => item.id !== id);
+    this.emit();
+  };
+
+  dismiss = (): boolean => {
+    const top = this.entries[this.entries.length - 1];
+    if (!top) return false;
+    this.clear(top.id);
+    top.onDismiss();
+    return true;
+  };
+}
+
+const ModalOverlayContext = createContext<ModalOverlayStore | null>(null);
+
+function OverlayLayer({ store }: { store: ModalOverlayStore }) {
+  const [entries, setEntries] = useState<OverlayEntry[]>([]);
+  useEffect(() => store.subscribe(setEntries), [store]);
+  const top = entries[entries.length - 1];
+  if (!top) return null;
+  return <View style={styles.hostOverlay}>{top.node}</View>;
+}
+
+export function ModalOverlayHost({
+  dismissRef,
+  children,
+}: PropsWithChildren<{ dismissRef?: MutableRefObject<() => boolean> }>) {
+  const [store] = useState(() => new ModalOverlayStore());
+
+  useEffect(() => {
+    if (!dismissRef) return;
+    dismissRef.current = store.dismiss;
+    return () => {
+      dismissRef.current = () => false;
+    };
+  }, [dismissRef, store]);
+
+  return (
+    <ModalOverlayContext.Provider value={store}>
+      <View style={styles.hostWrap}>
+        {children}
+        <OverlayLayer store={store} />
+      </View>
+    </ModalOverlayContext.Provider>
+  );
+}
+
+function ImageViewerSurface({
+  safeIndex,
+  total,
+  currentUri,
+  onPrev,
+  onNext,
+  onClose,
+}: {
+  safeIndex: number;
+  total: number;
+  currentUri: string;
+  onPrev: () => void;
+  onNext: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <SafeAreaView style={styles.viewerOverlay}>
+      <View style={styles.viewerTopBar}>
+        <Text style={styles.viewerCounter}>
+          Ảnh {safeIndex + 1} / {total}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Đóng xem ảnh"
+          onPress={onClose}
+          style={styles.viewerCloseBtn}
+        >
+          <Text style={styles.viewerCloseText}>Đóng</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.viewerBody}>
+        <Image
+          source={{ uri: currentUri }}
+          contentFit="contain"
+          style={styles.viewerImage}
+        />
+      </View>
+
+      {total > 1 ? (
+        <View style={styles.viewerNav}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={safeIndex === 0}
+            onPress={onPrev}
+            style={[styles.viewerNavBtn, safeIndex === 0 && styles.viewerNavDisabled]}
+          >
+            <Text style={styles.viewerNavText}>‹ Ảnh trước</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={safeIndex === total - 1}
+            onPress={onNext}
+            style={[
+              styles.viewerNavBtn,
+              safeIndex === total - 1 && styles.viewerNavDisabled,
+            ]}
+          >
+            <Text style={styles.viewerNavText}>Ảnh sau ›</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </SafeAreaView>
+  );
+}
+
 export function ImageViewerModal({
   uris,
   initialIndex,
+  inline = false,
   onClose,
 }: {
   uris: string[];
   initialIndex: number | null;
+  inline?: boolean;
   onClose: () => void;
 }) {
+  const host = useContext(ModalOverlayContext);
+  const viewerId = useId();
   const [index, setIndex] = useState(initialIndex ?? 0);
-  if (initialIndex === null || uris.length === 0) return null;
-  const safeIndex = Math.max(0, Math.min(index, uris.length - 1));
-  const currentUri = resolveUploadUrl(uris[safeIndex]!);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const urisCount = uris.length;
+  const active = initialIndex !== null && urisCount > 0;
+  const safeIndex = active ? Math.max(0, Math.min(index, urisCount - 1)) : 0;
+  const currentUri = active ? resolveUploadUrl(uris[safeIndex]!) : '';
+
+  const handlePrev = useCallback(() => {
+    setIndex((prev) => Math.max(0, prev - 1));
+  }, []);
+  const handleNext = useCallback(() => {
+    setIndex((prev) => Math.min(urisCount - 1, prev + 1));
+  }, [urisCount]);
+  const handleClose = useCallback(() => {
+    onCloseRef.current();
+  }, []);
+
+  useEffect(() => {
+    if (!host || inline) return;
+    if (!active) {
+      host.clear(viewerId);
+      return;
+    }
+    host.show(
+      viewerId,
+      <ImageViewerSurface
+        safeIndex={safeIndex}
+        total={urisCount}
+        currentUri={currentUri}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onClose={handleClose}
+      />,
+      handleClose,
+    );
+  }, [active, currentUri, handleClose, handleNext, handlePrev, host, inline, safeIndex, urisCount, viewerId]);
+
+  useEffect(() => {
+    if (!host || inline) return;
+    return () => host.clear(viewerId);
+  }, [host, inline, viewerId]);
+
+  if (!active) return null;
+  if (host && !inline) return null;
+
+  const surface = (
+    <ImageViewerSurface
+      safeIndex={safeIndex}
+      total={urisCount}
+      currentUri={currentUri}
+      onPrev={handlePrev}
+      onNext={handleNext}
+      onClose={handleClose}
+    />
+  );
+
+  if (inline) {
+    return <View style={styles.inlineViewerWrap}>{surface}</View>;
+  }
 
   return (
-    <Modal visible transparent onRequestClose={onClose}>
-      <SafeAreaView style={styles.viewerOverlay}>
-        <View style={styles.viewerTopBar}>
-          <Text style={styles.viewerCounter}>
-            Ảnh {safeIndex + 1} / {uris.length}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Đóng xem ảnh"
-            onPress={onClose}
-            style={styles.viewerCloseBtn}
-          >
-            <Text style={styles.viewerCloseText}>Đóng</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.viewerBody}>
-          <Image
-            source={{ uri: currentUri }}
-            contentFit="contain"
-            style={styles.viewerImage}
-          />
-        </View>
-
-        {uris.length > 1 ? (
-          <View style={styles.viewerNav}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={safeIndex === 0}
-              onPress={() => setIndex(Math.max(0, safeIndex - 1))}
-              style={[styles.viewerNavBtn, safeIndex === 0 && styles.viewerNavDisabled]}
-            >
-              <Text style={styles.viewerNavText}>‹ Ảnh trước</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={safeIndex === uris.length - 1}
-              onPress={() => setIndex(Math.min(uris.length - 1, safeIndex + 1))}
-              style={[
-                styles.viewerNavBtn,
-                safeIndex === uris.length - 1 && styles.viewerNavDisabled,
-              ]}
-            >
-              <Text style={styles.viewerNavText}>Ảnh sau ›</Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </SafeAreaView>
+    <Modal visible transparent onRequestClose={handleClose}>
+      {surface}
     </Modal>
   );
 }
@@ -93,7 +271,9 @@ export function ImageAttachmentList({
   maxImages = HOP_DONG_CONFIG.MAX_IMAGES_PER_GROUP,
   editable = true,
   disabled = false,
+  inlineOverlay = false,
   emptyText = 'Chưa có hình ảnh đính kèm.',
+  onUploadingChange,
   onChange,
 }: {
   label: string;
@@ -102,78 +282,193 @@ export function ImageAttachmentList({
   maxImages?: number;
   editable?: boolean;
   disabled?: boolean;
+  inlineOverlay?: boolean;
   emptyText?: string;
+  onUploadingChange?: (uploading: boolean) => void;
   onChange?: (nextPaths: string[]) => void;
 }) {
   const { uploadImage } = useAuth();
+  const host = useContext(ModalOverlayContext);
+  const permId = useId();
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [permissionAlert, setPermissionAlert] = useState<{
     title: string;
     message: string;
   } | null>(null);
+  const pickingRef = useRef(false);
+  const onUploadingChangeRef = useRef(onUploadingChange);
+  const didMountRef = useRef(false);
+
+  useEffect(() => {
+    onUploadingChangeRef.current = onUploadingChange;
+  }, [onUploadingChange]);
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    onUploadingChangeRef.current?.(uploading);
+  }, [uploading]);
+
+  const useHostForPerm = Boolean(host && !inlineOverlay);
+  const permTitle = permissionAlert?.title ?? '';
+  const permMessage = permissionAlert?.message ?? '';
+
+  useEffect(() => {
+    if (!host || inlineOverlay) return;
+    if (!permTitle) {
+      host.clear(permId);
+      return;
+    }
+    host.show(
+      permId,
+      <SafeAreaView style={styles.permOverlay}>
+        <ScrollView contentContainerStyle={styles.permCenter}>
+          <View accessibilityViewIsModal style={styles.permDialog}>
+            <Text accessibilityRole="header" style={styles.permTitle}>
+              {permTitle}
+            </Text>
+            <Body>{permMessage}</Body>
+            <Button
+              title="Mở Cài đặt thiết bị"
+              onPress={() => {
+                setPermissionAlert(null);
+                void Linking.openSettings();
+              }}
+            />
+            <Button
+              title="Đóng"
+              secondary
+              onPress={() => setPermissionAlert(null)}
+            />
+          </View>
+        </ScrollView>
+      </SafeAreaView>,
+      () => setPermissionAlert(null),
+    );
+  }, [host, inlineOverlay, permId, permMessage, permTitle]);
+
+  useEffect(() => {
+    if (!host || inlineOverlay) return;
+    return () => host.clear(permId);
+  }, [host, inlineOverlay, permId]);
 
   async function pickAndUpload(source: 'library' | 'camera') {
-    if (!editable || !onChange || uploading || disabled) return;
+    if (!editable || !onChange || uploading || disabled || pickingRef.current) return;
+    const remaining = maxImages - paths.length;
+    if (remaining <= 0) return;
+
+    pickingRef.current = true;
     setUploadError('');
 
-    if (source === 'camera') {
-      if (Platform.OS !== 'web') {
-        const perm = await ImagePicker.requestCameraPermissionsAsync();
-        if (!perm.granted) {
-          setPermissionAlert({
-            title: 'Cần quyền truy cập Máy ảnh',
-            message:
-              'Ứng dụng chưa được cấp quyền sử dụng Máy ảnh để chụp ảnh trực tiếp. Vui lòng mở Cài đặt thiết bị để bật quyền rồi thử lại.',
-          });
-          return;
+    let picked: ImagePicker.ImagePickerResult;
+    try {
+      if (source === 'camera') {
+        if (Platform.OS !== 'web') {
+          const perm = await ImagePicker.requestCameraPermissionsAsync();
+          if (!perm.granted) {
+            setPermissionAlert({
+              title: 'Cần quyền truy cập Máy ảnh',
+              message:
+                'Ứng dụng chưa được cấp quyền sử dụng Máy ảnh để chụp ảnh trực tiếp. Vui lòng mở Cài đặt thiết bị để bật quyền rồi thử lại.',
+            });
+            return;
+          }
         }
-      }
-    } else if (Platform.OS !== 'web') {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        setPermissionAlert({
-          title: 'Cần quyền truy cập Thư viện ảnh',
-          message:
-            'Ứng dụng chưa được cấp quyền truy cập Thư viện ảnh để chọn hình đính kèm. Vui lòng mở Cài đặt thiết bị để bật quyền rồi thử lại.',
+        picked = await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          quality: 0.85,
         });
-        return;
+      } else {
+        if (Platform.OS !== 'web') {
+          const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!perm.granted) {
+            setPermissionAlert({
+              title: 'Cần quyền truy cập Thư viện ảnh',
+              message:
+                'Ứng dụng chưa được cấp quyền truy cập Thư viện ảnh để chọn hình đính kèm. Vui lòng mở Cài đặt thiết bị để bật quyền rồi thử lại.',
+            });
+            return;
+          }
+        }
+        const allowMultiple = maxImages > 1 && remaining > 1;
+        picked = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.85,
+          allowsMultipleSelection: allowMultiple,
+          ...(allowMultiple ? { selectionLimit: remaining } : {}),
+        });
       }
+    } catch (err) {
+      setUploadError(errorMessage(err));
+      return;
+    } finally {
+      pickingRef.current = false;
     }
 
-    const picked =
-      source === 'camera'
-        ? await ImagePicker.launchCameraAsync({
-            mediaTypes: ['images'],
-            quality: 0.85,
-          })
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            quality: 0.85,
-            allowsMultipleSelection: false,
-          });
-
-    if (picked.canceled || !picked.assets[0]) {
+    if (picked.canceled || picked.assets.length === 0) {
       return;
     }
 
-    const asset = picked.assets[0];
+    // Web <input type="file" multiple> không tự giới hạn số tệp chọn, cần cắt theo chỗ trống còn lại
+    const totalPicked = picked.assets.length;
+    const assetsToUpload = picked.assets.slice(0, remaining);
+    const trimmedCount = totalPicked - assetsToUpload.length;
+
     setUploading(true);
+    setUploadProgress(
+      assetsToUpload.length > 1 ? { done: 0, total: assetsToUpload.length } : null,
+    );
+
+    const uploadedPaths: string[] = [];
+    let firstError = '';
     try {
-      const res = await uploadImage(
-        {
-          uri: asset.uri,
-          fileName: asset.fileName,
-          mimeType: asset.mimeType,
-        },
-        folder,
-      );
-      onChange([...paths, res.duongDan]);
-    } catch (err) {
-      setUploadError(errorMessage(err));
+      for (let i = 0; i < assetsToUpload.length; i += 1) {
+        const asset = assetsToUpload[i]!;
+        if (assetsToUpload.length > 1) {
+          setUploadProgress({ done: i + 1, total: assetsToUpload.length });
+        }
+        try {
+          const res = await uploadImage(
+            {
+              uri: asset.uri,
+              fileName: asset.fileName,
+              mimeType: asset.mimeType,
+            },
+            folder,
+          );
+          uploadedPaths.push(res.duongDan);
+        } catch (err) {
+          if (!firstError) {
+            firstError = errorMessage(err);
+          }
+        }
+      }
+      if (uploadedPaths.length > 0) {
+        onChange([...paths, ...uploadedPaths]);
+      }
+      if (firstError) {
+        const failedCount = assetsToUpload.length - uploadedPaths.length;
+        setUploadError(
+          uploadedPaths.length > 0
+            ? `Đã tải ${uploadedPaths.length}/${assetsToUpload.length} ảnh; ${failedCount} ảnh lỗi: ${firstError}`
+            : firstError,
+        );
+      } else if (trimmedCount > 0) {
+        setUploadError(
+          `Chỉ giữ tối đa ${maxImages} ảnh (đã bỏ qua ${trimmedCount} ảnh vượt giới hạn).`,
+        );
+      }
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   }
 
@@ -186,7 +481,9 @@ export function ImageAttachmentList({
     <View style={styles.wrap}>
       <Text style={styles.label}>{label}</Text>
       {paths.length === 0 ? (
-        <Text style={styles.empty}>{emptyText}</Text>
+        editable && onChange ? null : (
+          <Text style={styles.empty}>{emptyText}</Text>
+        )
       ) : (
         <ScrollView
           horizontal
@@ -211,6 +508,7 @@ export function ImageAttachmentList({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Xóa ảnh ${idx + 1}`}
+                  hitSlop={8}
                   disabled={disabled || uploading}
                   onPress={() => removeAt(idx)}
                   style={styles.removeBtn}
@@ -228,7 +526,13 @@ export function ImageAttachmentList({
       {editable && onChange && paths.length < maxImages ? (
         Platform.OS === 'web' ? (
           <Button
-            title={uploading ? 'Đang tải ảnh lên…' : `Thêm ảnh (${paths.length}/${maxImages})`}
+            title={
+              uploading
+                ? uploadProgress
+                  ? `Đang tải ảnh ${uploadProgress.done}/${uploadProgress.total}…`
+                  : 'Đang tải ảnh lên…'
+                : `Thêm ảnh (${paths.length}/${maxImages})`
+            }
             secondary
             disabled={disabled || uploading}
             onPress={() => void pickAndUpload('library')}
@@ -237,7 +541,13 @@ export function ImageAttachmentList({
           <View style={styles.pickerRow}>
             <View style={styles.pickerBtnWrap}>
               <Button
-                title={uploading ? 'Đang tải…' : `Thư viện (${paths.length}/${maxImages})`}
+                title={
+                  uploading
+                    ? uploadProgress
+                      ? `Đang tải ${uploadProgress.done}/${uploadProgress.total}…`
+                      : 'Đang tải…'
+                    : `Thư viện (${paths.length}/${maxImages})`
+                }
                 secondary
                 disabled={disabled || uploading}
                 onPress={() => void pickAndUpload('library')}
@@ -255,23 +565,51 @@ export function ImageAttachmentList({
         )
       ) : null}
 
+      {editable && onChange && maxImages > 1 ? (
+        <Text style={styles.hint}>
+          Đính kèm tối đa {maxImages} ảnh (có thể chọn nhiều ảnh cùng lúc).
+        </Text>
+      ) : null}
+
       <ImageViewerModal
         key={viewerIndex === null ? 'closed' : String(viewerIndex)}
         uris={paths}
         initialIndex={viewerIndex}
+        inline={!host && inlineOverlay}
         onClose={() => setViewerIndex(null)}
       />
 
-      <Modal
-        visible={permissionAlert !== null}
-        transparent
-        onRequestClose={() => setPermissionAlert(null)}
-      >
-        <SafeAreaView style={styles.permOverlay}>
-          <ScrollView contentContainerStyle={styles.permCenter}>
+      {permissionAlert && !useHostForPerm ? (
+        inlineOverlay ? (
+          <View style={styles.inlinePermWrap}>
             <View accessibilityViewIsModal style={styles.permDialog}>
-              {permissionAlert ? (
-                <>
+              <Text accessibilityRole="header" style={styles.permTitle}>
+                {permissionAlert.title}
+              </Text>
+              <Body>{permissionAlert.message}</Body>
+              <Button
+                title="Mở Cài đặt thiết bị"
+                onPress={() => {
+                  setPermissionAlert(null);
+                  void Linking.openSettings();
+                }}
+              />
+              <Button
+                title="Đóng"
+                secondary
+                onPress={() => setPermissionAlert(null)}
+              />
+            </View>
+          </View>
+        ) : (
+          <Modal
+            visible
+            transparent
+            onRequestClose={() => setPermissionAlert(null)}
+          >
+            <SafeAreaView style={styles.permOverlay}>
+              <ScrollView contentContainerStyle={styles.permCenter}>
+                <View accessibilityViewIsModal style={styles.permDialog}>
                   <Text accessibilityRole="header" style={styles.permTitle}>
                     {permissionAlert.title}
                   </Text>
@@ -288,20 +626,30 @@ export function ImageAttachmentList({
                     secondary
                     onPress={() => setPermissionAlert(null)}
                   />
-                </>
-              ) : null}
-            </View>
-          </ScrollView>
-        </SafeAreaView>
-      </Modal>
+                </View>
+              </ScrollView>
+            </SafeAreaView>
+          </Modal>
+        )
+      ) : null}
     </View>
   );
 }
 
 const { color, font, space } = theme;
 const styles = StyleSheet.create({
+  hostWrap: { flex: 1, position: 'relative' },
+  hostOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 100,
+  },
   wrap: { gap: space.small },
   label: { fontSize: font.body, fontWeight: '600', color: color.text },
+  hint: { fontSize: 12, color: color.muted },
   empty: { fontSize: 14, color: color.muted },
   thumbRow: { gap: space.small, paddingVertical: 4 },
   thumbCard: {
@@ -340,12 +688,33 @@ const styles = StyleSheet.create({
   permDialog: {
     width: '100%',
     maxWidth: 440,
-    borderRadius: 12,
-    backgroundColor: color.background,
+    borderRadius: theme.radius.xl,
+    backgroundColor: color.surface,
     padding: space.large,
     gap: space.medium,
+    ...theme.shadow.modal,
   },
   permTitle: { fontSize: 20, fontWeight: '700', color: color.text },
+  inlineViewerWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 50,
+  },
+  inlinePermWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 50,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: space.large,
+  },
   viewerOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.96)',

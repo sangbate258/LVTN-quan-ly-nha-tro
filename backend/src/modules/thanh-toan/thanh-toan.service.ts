@@ -8,9 +8,10 @@ import {
   extractMaPhieuFromContent,
   findVietQrBankByBin,
   formatMaThamChieu,
+  formatTenPhongDisplay,
 } from '@lvtn/shared';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { dateToIsoDateOnly, todayVietnamDateOnly } from '../../lib/date.js';
+import { dateToIsoDateOnly, formatKyThangVi, todayVietnamDateOnly } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
@@ -247,6 +248,8 @@ export async function reportTransferProof(
             },
           },
         },
+        chiTietPhieu: { select: { soTien: true } },
+        thanhToan: { select: { trangThai: true, soTien: true } },
       },
     });
     if (!phieu) {
@@ -270,6 +273,15 @@ export async function reportTransferProof(
       );
     }
 
+    const amounts = computeInvoiceAmounts(phieu);
+    if (amounts.soConThieu <= 0) {
+      throw new AppError(
+        409,
+        'PHIEU_DA_THANH_TOAN_DU',
+        'Phiếu báo phí đã thanh toán đủ hoặc đã tất toán, không cần báo chuyển khoản.',
+      );
+    }
+
     const created = await tx.thanhToan.create({
       data: {
         maPhieu,
@@ -282,11 +294,13 @@ export async function reportTransferProof(
       },
     });
 
+    const phongLower = formatTenPhongDisplay(phieu.hopDong.phong.tenPhong, false);
+    const kyVi = formatKyThangVi(phieu.kyThang);
     await createNotificationInTx(tx, {
       maNhaTro: phieu.hopDong.phong.nhaTro.maNhaTro,
       loaiThongBao: LoaiThongBao.THANH_TOAN,
-      tieuDe: `Báo chuyển khoản ${phieu.hopDong.phong.tenPhong} kỳ ${phieu.kyThang}`,
-      noiDung: `${reporter.hoTen} đã báo chuyển khoản ${formatVndPlain(input.soTien)} cho phòng ${phieu.hopDong.phong.tenPhong} (${formatMaThamChieu(maPhieu)}). Vui lòng kiểm tra và xác nhận.`,
+      tieuDe: `Báo chuyển khoản ${phongLower} (${kyVi})`,
+      noiDung: `${reporter.hoTen} đã báo chuyển khoản ${formatVndPlain(input.soTien)} cho ${phongLower} (${kyVi}, ${formatMaThamChieu(maPhieu)}). Vui lòng kiểm tra và xác nhận.`,
       maDoiTuong: maPhieu,
       recipientAccountIds: [phieu.hopDong.phong.nhaTro.maTaiKhoan],
     });
@@ -382,8 +396,8 @@ export async function confirmTransferReport(
     await createNotificationInTx(tx, {
       maNhaTro: updated!.phieuBaoPhi.hopDong.phong.maNhaTro,
       loaiThongBao: LoaiThongBao.THANH_TOAN,
-      tieuDe: `Đã xác nhận chuyển khoản ${updated!.phieuBaoPhi.hopDong.phong.tenPhong}`,
-      noiDung: `Chủ trọ đã xác nhận khoản chuyển khoản ${formatVndPlain(toVnd(updated!.soTien))} cho phiếu ${updated!.phieuBaoPhi.kyThang} (${formatMaThamChieu(updated!.maPhieu)}).`,
+      tieuDe: `Đã xác nhận chuyển khoản ${formatTenPhongDisplay(updated!.phieuBaoPhi.hopDong.phong.tenPhong, false)}`,
+      noiDung: `Chủ trọ đã xác nhận khoản chuyển khoản ${formatVndPlain(toVnd(updated!.soTien))} cho phiếu ${formatKyThangVi(updated!.phieuBaoPhi.kyThang)} (${formatMaThamChieu(updated!.maPhieu)}).`,
       maDoiTuong: updated!.maPhieu,
       recipientAccountIds: recipientIds,
     });
@@ -467,8 +481,8 @@ export async function rejectTransferReport(
     await createNotificationInTx(tx, {
       maNhaTro: updated!.phieuBaoPhi.hopDong.phong.maNhaTro,
       loaiThongBao: LoaiThongBao.THANH_TOAN,
-      tieuDe: `Từ chối báo chuyển khoản ${updated!.phieuBaoPhi.hopDong.phong.tenPhong}`,
-      noiDung: `Báo chuyển khoản ${formatVndPlain(toVnd(updated!.soTien))} (${formatMaThamChieu(updated!.maPhieu)}) bị từ chối. Lý do: ${input.lyDoTuChoi}.`,
+      tieuDe: `Từ chối báo chuyển khoản ${formatTenPhongDisplay(updated!.phieuBaoPhi.hopDong.phong.tenPhong, false)}`,
+      noiDung: `Báo chuyển khoản ${formatVndPlain(toVnd(updated!.soTien))} (${formatMaThamChieu(updated!.maPhieu)}, ${formatKyThangVi(updated!.phieuBaoPhi.kyThang)}) bị từ chối. Lý do: ${input.lyDoTuChoi}.`,
       maDoiTuong: updated!.maPhieu,
       recipientAccountIds: recipientIds,
     });
@@ -550,11 +564,13 @@ export async function recordCashPayment(
       .filter((tv) => tv.maTaiKhoan !== null)
       .map((tv) => tv.maTaiKhoan as number);
 
+    const phongLower = formatTenPhongDisplay(phieu!.hopDong.phong.tenPhong, false);
+    const kyVi = formatKyThangVi(phieu!.kyThang);
     await createNotificationInTx(tx, {
       maNhaTro: phieu!.hopDong.phong.maNhaTro,
       loaiThongBao: LoaiThongBao.THANH_TOAN,
-      tieuDe: `Đã thu tiền mặt ${phieu!.hopDong.phong.tenPhong} kỳ ${phieu!.kyThang}`,
-      noiDung: `Chủ trọ đã ghi nhận thanh toán tiền mặt ${formatVndPlain(input.soTien)} cho phiếu ${phieu!.kyThang} (${amounts.maThamChieu}).`,
+      tieuDe: `Đã thu tiền mặt ${phongLower} (${kyVi})`,
+      noiDung: `Chủ trọ đã ghi nhận thanh toán tiền mặt ${formatVndPlain(input.soTien)} cho phiếu ${kyVi} (${amounts.maThamChieu}).`,
       maDoiTuong: maPhieu,
       recipientAccountIds: recipientIds,
     });
@@ -1015,11 +1031,13 @@ export async function reconcileBankTransaction(
       .filter((tv) => tv.maTaiKhoan !== null)
       .map((tv) => tv.maTaiKhoan as number);
 
+    const phongLower = formatTenPhongDisplay(invoiceMeta!.hopDong.phong.tenPhong, false);
+    const kyVi = formatKyThangVi(invoiceMeta!.kyThang);
     await createNotificationInTx(tx, {
       maNhaTro: invoiceMeta!.hopDong.phong.maNhaTro,
       loaiThongBao: LoaiThongBao.THANH_TOAN,
-      tieuDe: `Đã xác nhận thanh toán ${invoiceMeta!.hopDong.phong.tenPhong}`,
-      noiDung: `Giao dịch ngân hàng ${formatVndPlain(txAmount)} đã được ghi nhận vào phiếu ${invoiceMeta!.kyThang} (${formatMaThamChieu(input.maPhieu)}).`,
+      tieuDe: `Đã xác nhận thanh toán ${phongLower} (${kyVi})`,
+      noiDung: `Giao dịch ngân hàng ${formatVndPlain(txAmount)} đã được ghi nhận vào phiếu ${kyVi} (${formatMaThamChieu(input.maPhieu)}).`,
       maDoiTuong: input.maPhieu,
       recipientAccountIds: recipientIds,
     });
@@ -1110,12 +1128,34 @@ export async function listCongNoByNhaTro(maNhaTro: number, landlordId: number) {
     }
   }
 
+  const phieuIds = danhSach.map((item) => item.maPhieu);
+  const reminderRows =
+    phieuIds.length > 0
+      ? await prisma.thongBao.groupBy({
+          by: ['maDoiTuong'],
+          where: {
+            loaiThongBao: LoaiThongBao.NHAC_NO,
+            maDoiTuong: { in: phieuIds },
+          },
+          _max: { thoiDiemGui: true },
+        })
+      : [];
+  const reminderMap = new Map<number, string>();
+  for (const row of reminderRows) {
+    if (row.maDoiTuong !== null && row._max.thoiDiemGui) {
+      reminderMap.set(row.maDoiTuong, row._max.thoiDiemGui.toISOString());
+    }
+  }
+
   return {
     tongCongNo,
     soPhieuConNo: danhSach.length,
     soPhieuQuaHan,
     tongQuaHan,
-    danhSach,
+    danhSach: danhSach.map((item) => ({
+      ...item,
+      lanNhacNoGanNhat: reminderMap.get(item.maPhieu) ?? null,
+    })),
   };
 }
 
@@ -1174,16 +1214,34 @@ export async function sendDebtReminder(maPhieu: number, landlordId: number) {
     ? dateToIsoDateOnly(phieu.hanThanhToan).split('-').reverse().join('/')
     : '';
 
-  const maThongBao = await prisma.$transaction((tx) =>
-    createNotificationInTx(tx, {
+  const phongUpper = formatTenPhongDisplay(phieu.hopDong.phong.tenPhong, true);
+  const phongLower = formatTenPhongDisplay(phieu.hopDong.phong.tenPhong, false);
+  const kyVi = formatKyThangVi(phieu.kyThang);
+  const sent = await prisma.$transaction(async (tx) => {
+    const maThongBao = await createNotificationInTx(tx, {
       maNhaTro: phieu.hopDong.phong.maNhaTro,
       loaiThongBao: LoaiThongBao.NHAC_NO,
-      tieuDe: `Nhắc thanh toán phòng ${phieu.hopDong.phong.tenPhong} kỳ ${phieu.kyThang}`,
-      noiDung: `Phòng ${phieu.hopDong.phong.tenPhong} tại ${phieu.hopDong.phong.nhaTro.tenNhaTro} còn thiếu ${formatVndPlain(amounts.soConThieu)} cho phiếu ${phieu.kyThang} (${amounts.maThamChieu})${dueLabel ? `, hạn ${dueLabel}` : ''}.${amounts.daQuaHan ? ' Phiếu đã quá hạn thanh toán.' : ''}`,
+      tieuDe: `Nhắc thanh toán ${phongLower} (${kyVi})`,
+      noiDung: `${phongUpper} tại ${phieu.hopDong.phong.nhaTro.tenNhaTro} còn thiếu ${formatVndPlain(amounts.soConThieu)} cho phiếu ${kyVi} (${amounts.maThamChieu})${dueLabel ? `, hạn ${dueLabel}` : ''}.${amounts.daQuaHan ? ' Phiếu đã quá hạn thanh toán.' : ''}`,
       maDoiTuong: maPhieu,
       recipientAccountIds: recipientIds,
-    }),
-  );
+    });
+    const row = maThongBao
+      ? await tx.thongBao.findUnique({
+          where: { maThongBao },
+          select: { thoiDiemGui: true },
+        })
+      : null;
+    return {
+      maThongBao,
+      thoiDiemGui: (row?.thoiDiemGui ?? new Date()).toISOString(),
+    };
+  });
 
-  return { ok: true, maThongBao, soNguoiNhan: new Set(recipientIds).size };
+  return {
+    ok: true,
+    maThongBao: sent.maThongBao,
+    soNguoiNhan: new Set(recipientIds).size,
+    thoiDiemGui: sent.thoiDiemGui,
+  };
 }

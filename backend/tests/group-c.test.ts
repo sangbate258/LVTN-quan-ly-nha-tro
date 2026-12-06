@@ -448,7 +448,7 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
         chiSoBanDau: {
           chiSoDien: 1200,
           chiSoNuoc: 300,
-          hinhAnhDien: dienUpload.data.duongDan,
+          hinhAnhDien: [dienUpload.data.duongDan],
         },
         thanhVien: [
           {
@@ -518,6 +518,9 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(tenantDetail.status, 200);
     assert.equal(tenantDetail.data.vaiTroXem, 'KHACH_THUE');
     assert.equal(tenantDetail.data.ghiChuBanGiaoNhan, '2 chìa khóa, 1 điều hòa');
+    assert.deepEqual((tenantDetail.data.chiSoBanDau as Record<string, unknown>).hinhAnhDien, [
+      dienUpload.data.duongDan,
+    ]);
     assert.equal((tenantDetail.data.hinhAnhBanGiaoNhan as Array<unknown>).length, 1);
 
     // Lập hợp đồng trên phòng DA_GIU_CHO xóa ghiChuGiuCho và chuyển DANG_THUE
@@ -810,6 +813,7 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
       data: {
         maNhaTro: dualHouse.maNhaTro,
         tenPhong: 'P201',
+        khuDay: 'Dãy 1',
         soNguoiToiDa: 2,
         giaThueNiemYet: 2_500_000,
         trangThai: TrangThaiPhong.TRONG,
@@ -1086,5 +1090,192 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
     });
     const targetIds = landlordNotis.map((n) => n.thongBao.maDoiTuong).sort((a, b) => (a ?? 0) - (b ?? 0));
     assert.deepEqual(targetIds, [expiringHd.maHopDong, overdueHd.maHopDong].sort((a, b) => a - b));
+  });
+
+  it('BVA chỉ số ban đầu, ngày nhận cọc, khóa từng công tơ khi đã phát hành phiếu, chặn sửa khi có thanh lý và ẩn bàn giao trả nháp', async () => {
+    const landlord = await createAccountWithToken('0955550001', 'Chủ Trọ C Extra', VaiTro.CHU_TRO);
+    const tenant = await createAccountWithToken('0955550002', 'Khách C Extra', VaiTro.KHACH_THUE);
+    const seed = await seedHouseWithRoomsAndServices(landlord.tk.maTaiKhoan);
+    const todayVN = todayVietnamDateOnly();
+
+    // 1. Chỉ số ban đầu 100_000_000 -> 400; ngày nhận cọc tương lai khi tienCoc > 0 -> 400
+    const badMeterBva = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${seed.phongTrong.maPhong}/hop-dong`,
+      {
+        ngayBatDau: todayVN,
+        ngayKetThuc: addDaysDateOnly(todayVN, 180),
+        giaThue: 3_000_000,
+        tienCoc: 3_000_000,
+        dichVu: [{ maDichVu: seed.dvDien.maDichVu, soSuat: 1 }],
+        chiSoBanDau: { chiSoDien: 100_000_000 },
+        thanhVien: [{ hoTen: tenant.tk.hoTen, soDienThoai: tenant.tk.soDienThoai, laNguoiDungTen: true }],
+      },
+      landlord.token,
+    );
+    assert.equal(badMeterBva.status, 400);
+
+    const badDepositDate = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${seed.phongTrong.maPhong}/hop-dong`,
+      {
+        ngayBatDau: todayVN,
+        ngayKetThuc: addDaysDateOnly(todayVN, 180),
+        giaThue: 3_000_000,
+        tienCoc: 3_000_000,
+        ngayNhanCoc: addDaysDateOnly(todayVN, 1),
+        thanhVien: [{ hoTen: tenant.tk.hoTen, soDienThoai: tenant.tk.soDienThoai, laNguoiDungTen: true }],
+      },
+      landlord.token,
+    );
+    assert.equal(badDepositDate.status, 400);
+    assert.equal((badDepositDate.data.error as { code: string }).code, 'NGAY_NHAN_COC_KHONG_HOP_LE');
+
+    // 2. tienCoc === 0 tự xóa ngayNhanCoc thành null; chiSoBanDau BVA 99_999_999 hợp lệ
+    const zeroDepositRes = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${seed.phongGiuCho.maPhong}/hop-dong`,
+      {
+        ngayBatDau: todayVN,
+        ngayKetThuc: addDaysDateOnly(todayVN, 180),
+        giaThue: 3_500_000,
+        tienCoc: 0,
+        ngayNhanCoc: todayVN,
+        dichVu: [{ maDichVu: seed.dvDien.maDichVu, soSuat: 1 }],
+        chiSoBanDau: { chiSoDien: 99_999_999 },
+        thanhVien: [{ hoTen: 'Khách Không Cọc', laNguoiDungTen: true }],
+      },
+      landlord.token,
+    );
+    assert.equal(zeroDepositRes.status, 201);
+    const hdZero = zeroDepositRes.data.hopDong as {
+      ngayNhanCoc: string | null;
+      chiSoBanDau: { chiSoDien: number | null };
+    };
+    assert.equal(hdZero.ngayNhanCoc, null);
+    assert.equal(hdZero.chiSoBanDau.chiSoDien, 99_999_999);
+
+    // 3. Khóa chiSoDienBanDau vs chiSoNuocBanDau độc lập theo phiếu đã phát hành
+    const createOk = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${seed.phongTrong.maPhong}/hop-dong`,
+      {
+        ngayBatDau: todayVN,
+        ngayKetThuc: addDaysDateOnly(todayVN, 180),
+        giaThue: 3_000_000,
+        tienCoc: 3_000_000,
+        dichVu: [
+          { maDichVu: seed.dvDien.maDichVu, soSuat: 1 },
+          { maDichVu: seed.dvNuocChiSo.maDichVu, soSuat: 1 },
+        ],
+        chiSoBanDau: { chiSoDien: 100, chiSoNuoc: 20 },
+        thanhVien: [{ hoTen: tenant.tk.hoTen, soDienThoai: tenant.tk.soDienThoai, laNguoiDungTen: true }],
+      },
+      landlord.token,
+    );
+    assert.equal(createOk.status, 201);
+    const maHopDong = (createOk.data.hopDong as { maHopDong: number }).maHopDong;
+
+    // Tạo 1 phiếu đã phát hành chỉ gắn dịch vụ Điện (chưa gắn Nước)
+    const issuedDien = await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong,
+        loaiPhieu: 'DINH_KY',
+        kyThang: todayVN.slice(0, 7),
+        trangThai: 'DA_PHAT_HANH',
+      },
+    });
+    await prisma.chiTietPhieu.create({
+      data: {
+        maPhieu: issuedDien.maPhieu,
+        maDichVu: seed.dvDien.maDichVu,
+        loaiKhoan: 'DICH_VU',
+        noiDung: 'Điện đã chốt',
+        chiSoCu: 100,
+        chiSoMoi: 110,
+        soLuong: 10,
+        donGia: 3_500,
+        soTien: 35_000,
+      },
+    });
+
+    const lockCheck = await apiJson(baseUrl, 'GET', `/api/hop-dong/${maHopDong}`, undefined, landlord.token);
+    assert.equal(lockCheck.status, 200);
+    assert.equal(lockCheck.data.coTheSuaChiSoDienBanDau, false);
+    assert.equal(lockCheck.data.coTheSuaChiSoNuocBanDau, true);
+
+    const editDienFail = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${maHopDong}`,
+      { chiSoBanDau: { chiSoDien: 105 } },
+      landlord.token,
+    );
+    assert.equal(editDienFail.status, 409);
+
+    const editNuocOk = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${maHopDong}`,
+      { chiSoBanDau: { chiSoNuoc: 25 }, lyDo: 'Sửa chỉ số nước ban đầu chưa chốt phiếu' },
+      landlord.token,
+    );
+    assert.equal(editNuocOk.status, 200);
+
+    // 4. Khi có phiếu THANH_LY NHAP: chặn updateHopDong & updateBanGiaoNhan (409), ẩn thông tin trả phòng nháp với khách thuê
+    const upCheckout = await uploadBuffer(baseUrl, TINY_PNG_BYTES, 'checkout.png', 'image/png', landlord.token);
+    await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong,
+        loaiPhieu: 'THANH_LY',
+        kyThang: todayVN.slice(0, 7),
+        trangThai: 'NHAP',
+      },
+    });
+    await prisma.chiSoDienNuoc.create({
+      data: {
+        maPhong: seed.phongTrong.maPhong,
+        maHopDong,
+        loaiGhiNhan: LoaiGhiNhanChiSo.TRA_PHONG,
+        ngayGhi: new Date(`${todayVN}T00:00:00.000Z`),
+        chiSoDien: 150,
+        chiSoNuoc: 30,
+      },
+    });
+    await prisma.hinhAnhHopDong.create({
+      data: {
+        maHopDong,
+        loaiHinhAnh: LoaiHinhAnhHopDong.BAN_GIAO_TRA,
+        duongDan: String(upCheckout.data.duongDan),
+      },
+    });
+
+    const tenantView = await apiJson(baseUrl, 'GET', `/api/hop-dong/${maHopDong}`, undefined, tenant.token);
+    assert.equal(tenantView.status, 200);
+    assert.equal(tenantView.data.coPhieuThanhLyNhap, true);
+    assert.equal(tenantView.data.chiSoTraPhong, null);
+    assert.deepEqual(tenantView.data.hinhAnhBanGiaoTra, []);
+
+    const landlordUpdateBlocked = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${maHopDong}`,
+      { giaThue: 3_200_000, lyDo: 'Thử sửa khi đã lập thanh lý' },
+      landlord.token,
+    );
+    assert.equal(landlordUpdateBlocked.status, 409);
+
+    const handoverBlocked = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${maHopDong}/ban-giao-nhan`,
+      { ghiChuBanGiaoNhan: 'Thử sửa bàn giao', hinhAnhBanGiaoNhan: [] },
+      landlord.token,
+    );
+    assert.equal(handoverBlocked.status, 409);
   });
 });

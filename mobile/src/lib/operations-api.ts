@@ -18,7 +18,7 @@ export interface SuCoDto {
   maSuCo: number;
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   maNhaTro: number;
   tenNhaTro: string;
   maHopDong: number | null;
@@ -153,13 +153,13 @@ export interface ThongBaoDaGuiDto {
 export function getSuCoStatusMeta(trangThai: TrangThaiSuCo): StatusMeta {
   switch (trangThai) {
     case TrangThaiSuCo.MOI:
-      return { label: 'Mới', bg: '#FEF2F2', border: '#DC2626', text: '#991B1B' };
+      return { label: 'Mới', bg: '#FEF2F2', border: '#FECACA', text: '#B91C1C' };
     case TrangThaiSuCo.DANG_XU_LY:
-      return { label: 'Đang xử lý', bg: '#FFFBEB', border: '#B45309', text: '#92400E' };
+      return { label: 'Đang xử lý', bg: '#FFFBEB', border: '#FDE68A', text: '#B45309' };
     case TrangThaiSuCo.HOAN_TAT:
-      return { label: 'Hoàn tất', bg: '#ECFDF5', border: '#047857', text: '#065F46' };
+      return { label: 'Hoàn tất', bg: '#ECFDF5', border: '#A7F3D0', text: '#047857' };
     case TrangThaiSuCo.DA_HUY:
-      return { label: 'Đã hủy', bg: '#F1F5F9', border: '#64748B', text: '#475569' };
+      return { label: 'Đã hủy', bg: '#F1F5F9', border: '#CBD5E1', text: '#334155' };
   }
 }
 

@@ -58,8 +58,8 @@ export function HouseSwitcherDrawer({
                         <StatusBadge
                           meta={{
                             label: 'Đang làm việc',
-                            bg: '#EFF6FF',
-                            border: theme.color.primary,
+                            bg: theme.color.primarySoft,
+                            border: theme.color.primaryBorder,
                             text: theme.color.primary,
                           }}
                         />
@@ -89,11 +89,11 @@ export function HouseSwitcherDrawer({
   );
 }
 
-const { color, font, space, touch } = theme;
+const { color, font, space, touch, shadow } = theme;
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(25, 36, 55, 0.5)',
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
   },
   backdropRow: {
     flex: 1,
@@ -102,11 +102,12 @@ const styles = StyleSheet.create({
   drawer: {
     width: '86%',
     maxWidth: 380,
-    backgroundColor: color.background,
+    backgroundColor: color.surface,
     padding: space.large,
     gap: space.medium,
     borderRightWidth: 1,
     borderRightColor: color.border,
+    ...shadow.modal,
   },
   backdrop: {
     flex: 1,
@@ -127,17 +128,18 @@ const styles = StyleSheet.create({
     minHeight: touch,
     borderWidth: 1,
     borderColor: color.border,
-    borderRadius: 10,
-    backgroundColor: color.white,
-    padding: 12,
+    borderRadius: 14,
+    backgroundColor: color.surface,
+    padding: 14,
     gap: 4,
   },
   itemActive: {
     borderColor: color.primary,
-    borderWidth: 2,
+    borderWidth: 1.5,
+    backgroundColor: color.primarySoft,
   },
   itemPressed: {
-    backgroundColor: color.disabled,
+    backgroundColor: color.surfaceMuted,
   },
   itemHeader: {
     flexDirection: 'row',
@@ -152,7 +154,7 @@ const styles = StyleSheet.create({
     color: color.text,
   },
   itemMeta: {
-    fontSize: 14,
-    color: color.muted,
+    fontSize: font.label,
+    color: color.subtle,
   },
 });

@@ -1,10 +1,12 @@
 // SCR-48
-import { LoaiKhoanThuChi } from '@lvtn/shared';
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { LoaiKhoanThuChi, VaiTro } from '@lvtn/shared';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
+import { AccessUnavailableView } from '@/components/access-unavailable-view';
+import { Button, FormError, Screen, theme } from '@/components/auth-ui';
+import { DateInput } from '@/components/date-input';
 import { AddThuChiModal } from '@/components/add-thu-chi-modal';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
@@ -33,8 +35,21 @@ import { formatVnd } from '@/lib/property-api';
 type TypeFilter = 'ALL' | LoaiKhoanThuChi;
 
 export default function ThuChiListScreen() {
+  const { session } = useAuth();
+  if (session && session.vaiTro !== VaiTro.CHU_TRO) {
+    return (
+      <Screen title="Thu chi khác" hideTitle>
+        <AccessUnavailableView message="Mục Thu chi khác chỉ dành cho tài khoản Chủ trọ." />
+      </Screen>
+    );
+  }
+  return <LandlordThuChiList />;
+}
+
+function LandlordThuChiList() {
+  const router = useRouter();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId } = useNhaTro();
+  const { selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
 
   const [loaiFilter, setLoaiFilter] = useState<TypeFilter>('ALL');
   const [tuNgayInput, setTuNgayInput] = useState('');
@@ -46,14 +61,29 @@ export default function ThuChiListScreen() {
   const [tongChiKhac, setTongChiKhac] = useState(0);
   const [chenhLech, setChenhLech] = useState(0);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [settledKey, setSettledKey] = useState('');
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [modalVisible, setModalVisible] = useState(false);
   const [editingItem, setEditingItem] = useState<KhoanThuChiDto | null>(null);
   const [itemToDelete, setItemToDelete] = useState<KhoanThuChiDto | null>(null);
+  const reqIdRef = useRef(0);
+
+  const scopeKey = `${selectedHouseId ?? 'none'}:${loaiFilter}:${appliedRange.tuNgay ?? ''}:${appliedRange.denNgay ?? ''}`;
+  const isStale = selectedHouseId !== null && settledKey !== scopeKey;
+  const effectiveLoading = houseLoading
+    ? true
+    : selectedHouseId === null
+      ? false
+      : loading || isStale;
+  const visibleError = isStale ? '' : loadError;
+  const visibleItems = isStale ? [] : items;
+  const visibleTongThu = isStale ? 0 : tongThuKhac;
+  const visibleTongChi = isStale ? 0 : tongChiKhac;
+  const visibleChenhLech = isStale ? 0 : chenhLech;
 
   const fetchItems = useCallback(async () => {
     if (selectedHouseId === null) {
@@ -71,41 +101,57 @@ export default function ThuChiListScreen() {
     });
   }, [appliedRange, loaiFilter, request, selectedHouseId]);
 
-  const reload = useCallback(() => {
+  const reload = useCallback(async () => {
+    if (houseLoading || selectedHouseId === null) return;
+    const reqId = ++reqIdRef.current;
+    const targetKey = scopeKey;
     setLoadError('');
-    void fetchItems()
-      .then((res) => {
-        setItems(res.danhSach);
-        setTongThuKhac(res.tongThuKhac);
-        setTongChiKhac(res.tongChiKhac);
-        setChenhLech(res.chenhLech);
-      })
-      .catch((err) => setLoadError(errorMessage(err)))
-      .finally(() => setLoading(false));
-  }, [fetchItems]);
+    setLoading(true);
+    try {
+      const res = await fetchItems();
+      if (reqId !== reqIdRef.current) return;
+      setItems(res.danhSach);
+      setTongThuKhac(res.tongThuKhac);
+      setTongChiKhac(res.tongChiKhac);
+      setChenhLech(res.chenhLech);
+      setSettledKey(targetKey);
+    } catch (err) {
+      if (reqId !== reqIdRef.current) return;
+      setLoadError(errorMessage(err));
+      setSettledKey(targetKey);
+    } finally {
+      if (reqId === reqIdRef.current) setLoading(false);
+    }
+  }, [fetchItems, houseLoading, scopeKey, selectedHouseId]);
 
   useFocusEffect(
     useCallback(() => {
+      if (houseLoading || selectedHouseId === null) return;
       let active = true;
+      const reqId = ++reqIdRef.current;
+      const targetKey = scopeKey;
       void fetchItems()
         .then((res) => {
-          if (!active) return;
+          if (!active || reqId !== reqIdRef.current) return;
           setItems(res.danhSach);
           setTongThuKhac(res.tongThuKhac);
           setTongChiKhac(res.tongChiKhac);
           setChenhLech(res.chenhLech);
           setLoadError('');
+          setSettledKey(targetKey);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active || reqId !== reqIdRef.current) return;
+          setLoadError(errorMessage(err));
+          setSettledKey(targetKey);
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && reqId === reqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
       };
-    }, [fetchItems]),
+    }, [fetchItems, houseLoading, scopeKey, selectedHouseId]),
   );
 
   function handleApplyDateFilter() {
@@ -140,13 +186,14 @@ export default function ThuChiListScreen() {
   async function handleConfirmDelete() {
     if (!itemToDelete || busy) return;
     const targetId = itemToDelete.maKhoanThuChi;
-    setItemToDelete(null);
     setActionError('');
     setBusy(true);
     try {
       await deleteThuChi(request, targetId);
-      reload();
+      setItemToDelete(null);
+      await reload();
     } catch (err) {
+      setItemToDelete(null);
       setActionError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -154,10 +201,10 @@ export default function ThuChiListScreen() {
   }
 
   return (
-    <Screen title="Thu chi khác">
+    <Screen title="Thu chi khác" hideTitle>
       {selectedHouse ? (
         <Button
-          title={`+ Thêm khoản thu / chi (${selectedHouse.tenNhaTro})`}
+          title="+ Thêm khoản thu / chi"
           onPress={() => {
             setEditingItem(null);
             setModalVisible(true);
@@ -165,8 +212,17 @@ export default function ThuChiListScreen() {
         />
       ) : null}
 
-      {selectedHouse === null && !loading ? (
-        <EmptyBox title="Chưa có nhà trọ" description="Vui lòng tạo nhà trọ trước." />
+      {selectedHouse === null && !houseLoading ? (
+        <EmptyBox
+          title="Chưa có nhà trọ"
+          description="Vui lòng tạo nhà trọ trước."
+          actionTitle="Tạo nhà trọ"
+          onAction={() => router.push('/nha-tro/them')}
+        />
+      ) : null}
+
+      {selectedHouse === null && houseLoading ? (
+        <LoadingBox label="Đang tải danh sách nhà trọ…" />
       ) : null}
 
       {selectedHouse !== null ? (
@@ -193,19 +249,21 @@ export default function ThuChiListScreen() {
 
             <View style={styles.dateRow}>
               <View style={styles.dateCol}>
-                <TextField
+                <DateInput
                   label="Từ ngày"
                   value={tuNgayInput}
                   onChangeText={setTuNgayInput}
-                  placeholder="DD/MM/YYYY"
+                  clearable
+                  maxDate={parseDateViToIso(denNgayInput) ?? undefined}
                 />
               </View>
               <View style={styles.dateCol}>
-                <TextField
+                <DateInput
                   label="Đến ngày"
                   value={denNgayInput}
                   onChangeText={setDenNgayInput}
-                  placeholder="DD/MM/YYYY"
+                  clearable
+                  minDate={parseDateViToIso(tuNgayInput) ?? undefined}
                 />
               </View>
             </View>
@@ -228,33 +286,46 @@ export default function ThuChiListScreen() {
 
           <FormError message={actionError} />
 
-          {loading ? <LoadingBox /> : null}
-          {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
+          {effectiveLoading ? <LoadingBox /> : null}
+          {!effectiveLoading && visibleError ? (
+            <ErrorRetryBox message={visibleError} onRetry={() => void reload()} />
+          ) : null}
 
-          {!loading && !loadError ? (
+          {!effectiveLoading && !visibleError ? (
             <>
               <Card>
-                <SectionHeader title="Tổng hợp thu chi khác" subtitle={selectedHouse.tenNhaTro} />
-                <KeyValueRow label="Tổng thu khác" value={formatVnd(tongThuKhac)} />
-                <KeyValueRow label="Tổng chi khác" value={formatVnd(tongChiKhac)} />
-                <KeyValueRow label="Chênh lệch" value={formatVnd(chenhLech)} />
+                <SectionHeader title="Tổng hợp thu chi khác" />
+                <KeyValueRow label="Tổng thu khác" value={formatVnd(visibleTongThu)} />
+                <KeyValueRow label="Tổng chi khác" value={formatVnd(visibleTongChi)} />
+                <KeyValueRow label="Chênh lệch" value={formatVnd(visibleChenhLech)} />
               </Card>
 
-              {items.length === 0 ? (
+              {visibleItems.length === 0 ? (
                 <EmptyBox
+                  icon={{ ios: 'creditcard', android: 'payments' }}
                   title="Chưa có khoản thu chi nào"
                   description="Ghi nhận các khoản thu chi ngoài phiếu báo phí và chi phí sửa chữa tại đây."
                 />
               ) : (
-                items.map((item) => (
+                visibleItems.map((item) => (
                   <Card key={item.maKhoanThuChi}>
                     <View style={styles.itemHeader}>
                       <Text style={styles.itemTitle}>{item.noiDung}</Text>
                       <StatusBadge
                         meta={
                           item.loai === LoaiKhoanThuChi.THU
-                            ? { label: LOAI_THU_CHI_LABEL[item.loai], bg: '#ECFDF5', border: '#047857', text: '#065F46' }
-                            : { label: LOAI_THU_CHI_LABEL[item.loai], bg: '#FEF2F2', border: '#B91C1C', text: '#991B1B' }
+                            ? {
+                                label: LOAI_THU_CHI_LABEL[item.loai],
+                                bg: color.successSoft,
+                                border: color.successBorder,
+                                text: color.success,
+                              }
+                            : {
+                                label: LOAI_THU_CHI_LABEL[item.loai],
+                                bg: color.errorSoft,
+                                border: color.errorBorder,
+                                text: color.error,
+                              }
                         }
                       />
                     </View>
@@ -300,7 +371,7 @@ export default function ThuChiListScreen() {
             onSaved={() => {
               setModalVisible(false);
               setEditingItem(null);
-              reload();
+              void reload();
             }}
           />
 
@@ -311,8 +382,11 @@ export default function ThuChiListScreen() {
                 ? `Xác nhận xóa "${itemToDelete.noiDung}" (${formatVnd(itemToDelete.soTien)})?`
                 : ''
             }
-            confirmTitle="Xóa khoản này"
-            onCancel={() => setItemToDelete(null)}
+            confirmTitle={busy ? 'Đang xóa…' : 'Xóa khoản này'}
+            busy={busy}
+            onCancel={() => {
+              if (!busy) setItemToDelete(null);
+            }}
             onConfirm={() => void handleConfirmDelete()}
           />
         </>
@@ -324,8 +398,8 @@ export default function ThuChiListScreen() {
 const { color, space } = theme;
 const styles = StyleSheet.create({
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
-  dateRow: { flexDirection: 'row', gap: space.small },
-  dateCol: { flex: 1 },
+  dateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
+  dateCol: { flexBasis: 224, flexGrow: 1 },
   itemHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

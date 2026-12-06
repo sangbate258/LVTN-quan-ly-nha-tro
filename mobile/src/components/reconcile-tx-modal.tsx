@@ -1,6 +1,6 @@
 // SCR-41
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
@@ -28,6 +28,7 @@ import {
   type ReconcileSuggestionsDto,
 } from '@/lib/billing-api';
 import { formatDateTimeVi } from '@/lib/contract-api';
+import { formatTenPhongDisplay } from '@/lib/property-api';
 
 type ReconcileMode = 'KHOP_DA_XAC_NHAN' | 'XAC_NHAN_VAO_PHIEU' | 'KHONG_GHI_NHAN';
 
@@ -142,150 +143,173 @@ function ReconcileTxContent({
   }
 
   return (
-    <SafeAreaView style={styles.overlay}>
-      <View style={styles.center}>
-        <View accessibilityViewIsModal style={styles.dialog}>
-          <Text accessibilityRole="header" style={styles.title}>
-            Đối chiếu giao dịch ngân hàng
-          </Text>
-
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-            <Card>
-              <KeyValueRow label="Số tiền nhận" value={formatVnd(tx.soTien)} />
-              <KeyValueRow label="Thời điểm NH" value={formatDateTimeVi(tx.thoiDiemGiaoDich)} />
-              <KeyValueRow label="Mã giao dịch" value={tx.maGiaoDichNganHang} />
-              <Text style={styles.memoLabel}>Nội dung chuyển khoản:</Text>
-              <Text selectable style={styles.memoText}>
-                {tx.noiDungChuyenKhoan}
+    <Modal
+      visible
+      transparent
+      onRequestClose={() => {
+        if (!saving) onClose();
+      }}
+    >
+      <SafeAreaView style={styles.overlay}>
+        <KeyboardAvoidingView
+          style={styles.fill}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.center}>
+            <View accessibilityViewIsModal style={styles.dialog}>
+              <Text accessibilityRole="header" style={styles.title}>
+                Đối chiếu giao dịch ngân hàng
               </Text>
-              {tx.lyDo ? <InfoBanner tone="warning" message={tx.lyDo} /> : null}
-            </Card>
 
-            <Text style={styles.modeTitle}>Chọn hướng xử lý</Text>
-            <View style={styles.chipRow}>
-              <Chip
-                label="Xác nhận vào phiếu"
-                selected={mode === 'XAC_NHAN_VAO_PHIEU'}
-                onPress={() => {
-                  setSubmitError('');
-                  setMode('XAC_NHAN_VAO_PHIEU');
-                }}
+              <ScrollView
+                style={styles.scroll}
+                contentContainerStyle={styles.scrollContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Card>
+                  <KeyValueRow label="Số tiền nhận" value={formatVnd(tx.soTien)} />
+                  <KeyValueRow label="Thời điểm NH" value={formatDateTimeVi(tx.thoiDiemGiaoDich)} />
+                  <KeyValueRow label="Mã giao dịch" value={tx.maGiaoDichNganHang} />
+                  <Text style={styles.memoLabel}>Nội dung chuyển khoản:</Text>
+                  <Text selectable style={styles.memoText}>
+                    {tx.noiDungChuyenKhoan}
+                  </Text>
+                  {tx.lyDo ? <InfoBanner tone="warning" message={tx.lyDo} /> : null}
+                </Card>
+
+                <Text style={styles.modeTitle}>Chọn hướng xử lý</Text>
+                <View style={styles.chipRow}>
+                  <Chip
+                    label="Xác nhận vào phiếu"
+                    selected={mode === 'XAC_NHAN_VAO_PHIEU'}
+                    disabled={loading || saving}
+                    onPress={() => {
+                      setSubmitError('');
+                      setMode('XAC_NHAN_VAO_PHIEU');
+                    }}
+                  />
+                  <Chip
+                    label="Khớp khoản đã duyệt"
+                    selected={mode === 'KHOP_DA_XAC_NHAN'}
+                    disabled={loading || saving}
+                    onPress={() => {
+                      setSubmitError('');
+                      setMode('KHOP_DA_XAC_NHAN');
+                    }}
+                  />
+                  <Chip
+                    label="Không ghi nhận"
+                    selected={mode === 'KHONG_GHI_NHAN'}
+                    disabled={loading || saving}
+                    onPress={() => {
+                      setSubmitError('');
+                      setMode('KHONG_GHI_NHAN');
+                    }}
+                  />
+                </View>
+
+                {loading ? (
+                  <LoadingBox label="Đang tìm gợi ý đối chiếu…" />
+                ) : loadError ? (
+                  <ErrorRetryBox
+                    message={loadError}
+                    onRetry={() => {
+                      setLoadError('');
+                      setLoading(true);
+                      setReloadKey((k) => k + 1);
+                    }}
+                  />
+                ) : suggestions ? (
+                  mode === 'KHONG_GHI_NHAN' ? (
+                    <TextField
+                      label="Lý do không ghi nhận (bắt buộc)"
+                      value={lyDoKhongGhiNhan}
+                      onChangeText={setLyDoKhongGhiNhan}
+                      placeholder="Ví dụ: Tiền người thân chuyển nhầm, không phải tiền trọ"
+                      autoCapitalize="sentences"
+                      editable={!saving}
+                      maxLength={255}
+                    />
+                  ) : mode === 'KHOP_DA_XAC_NHAN' ? (
+                    <View style={styles.pickList}>
+                      {suggestions.thanhToanHopLe.length === 0 ? (
+                        <EmptyBox
+                          title="Không có khoản chờ khớp"
+                          description="Chưa có khoản chuyển khoản đã xác nhận nào chưa gắn giao dịch ngân hàng."
+                        />
+                      ) : (
+                        suggestions.thanhToanHopLe.map((item) => {
+                          const active = selectedPaymentId === item.maThanhToan;
+                          return (
+                            <Pressable
+                              key={item.maThanhToan}
+                              accessibilityRole="button"
+                              disabled={saving}
+                              onPress={() => setSelectedPaymentId(item.maThanhToan)}
+                              style={[styles.pickCard, active && styles.pickCardActive]}
+                            >
+                              <Text style={styles.pickTitle}>
+                                {formatTenPhongDisplay(item.tenPhong)} ({item.maThamChieu}) • {formatVnd(item.soTien)}
+                              </Text>
+                              <Text style={styles.pickSub}>
+                                {item.tenNhaTro} • Kỳ {item.kyThang}
+                                {item.tenNguoiTra ? ` • ${item.tenNguoiTra}` : ''}
+                                {item.khopGoiY ? ' • Gợi ý khớp' : ''}
+                              </Text>
+                            </Pressable>
+                          );
+                        })
+                      )}
+                    </View>
+                  ) : (
+                    <View style={styles.pickList}>
+                      {suggestions.phieuHopLe.length === 0 ? (
+                        <EmptyBox
+                          title="Không có phiếu đang phát hành"
+                          description="Hiện chưa có phiếu báo phí Đã phát hành thuộc nhà trọ của bạn."
+                        />
+                      ) : (
+                        suggestions.phieuHopLe.map((inv) => {
+                          const active = selectedInvoiceId === inv.maPhieu;
+                          return (
+                            <Pressable
+                              key={inv.maPhieu}
+                              accessibilityRole="button"
+                              disabled={saving}
+                              onPress={() => setSelectedInvoiceId(inv.maPhieu)}
+                              style={[styles.pickCard, active && styles.pickCardActive]}
+                            >
+                              <Text style={styles.pickTitle}>
+                                {formatTenPhongDisplay(inv.tenPhong)} • {inv.maThamChieu} ({inv.kyThang})
+                              </Text>
+                              <Text style={styles.pickSub}>
+                                {inv.tenNhaTro}
+                                {inv.nguoiDungTen ? ` • ${inv.nguoiDungTen}` : ''} • Còn thiếu:{' '}
+                                {formatVnd(inv.soConThieu)}
+                                {inv.khopMaThamChieu ? ' • Trùng mã tham chiếu' : ''}
+                              </Text>
+                            </Pressable>
+                          );
+                        })
+                      )}
+                    </View>
+                  )
+                ) : null}
+              </ScrollView>
+
+              <FormError message={submitError} />
+
+              <Button
+                title={saving ? 'Đang xử lý…' : 'Xác nhận đối chiếu'}
+                disabled={saving || loading || Boolean(loadError)}
+                onPress={handleSubmit}
               />
-              <Chip
-                label="Khớp khoản đã duyệt"
-                selected={mode === 'KHOP_DA_XAC_NHAN'}
-                onPress={() => {
-                  setSubmitError('');
-                  setMode('KHOP_DA_XAC_NHAN');
-                }}
-              />
-              <Chip
-                label="Không ghi nhận"
-                selected={mode === 'KHONG_GHI_NHAN'}
-                onPress={() => {
-                  setSubmitError('');
-                  setMode('KHONG_GHI_NHAN');
-                }}
-              />
+              <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
             </View>
-
-            {loading ? (
-              <LoadingBox label="Đang tìm gợi ý đối chiếu…" />
-            ) : loadError ? (
-              <ErrorRetryBox
-                message={loadError}
-                onRetry={() => {
-                  setLoadError('');
-                  setLoading(true);
-                  setReloadKey((k) => k + 1);
-                }}
-              />
-            ) : suggestions ? (
-              mode === 'KHONG_GHI_NHAN' ? (
-                <TextField
-                  label="Lý do không ghi nhận (bắt buộc)"
-                  value={lyDoKhongGhiNhan}
-                  onChangeText={setLyDoKhongGhiNhan}
-                  placeholder="Ví dụ: Tiền người thân chuyển nhầm, không phải tiền trọ"
-                  autoCapitalize="sentences"
-                  maxLength={255}
-                />
-              ) : mode === 'KHOP_DA_XAC_NHAN' ? (
-                <View style={styles.pickList}>
-                  {suggestions.thanhToanHopLe.length === 0 ? (
-                    <EmptyBox
-                      title="Không có khoản chờ khớp"
-                      description="Chưa có khoản chuyển khoản đã xác nhận nào chưa gắn giao dịch ngân hàng."
-                    />
-                  ) : (
-                    suggestions.thanhToanHopLe.map((item) => {
-                      const active = selectedPaymentId === item.maThanhToan;
-                      return (
-                        <Pressable
-                          key={item.maThanhToan}
-                          accessibilityRole="button"
-                          onPress={() => setSelectedPaymentId(item.maThanhToan)}
-                          style={[styles.pickCard, active && styles.pickCardActive]}
-                        >
-                          <Text style={styles.pickTitle}>
-                            {item.tenPhong} ({item.maThamChieu}) • {formatVnd(item.soTien)}
-                          </Text>
-                          <Text style={styles.pickSub}>
-                            {item.tenNhaTro} • Kỳ {item.kyThang}
-                            {item.tenNguoiTra ? ` • ${item.tenNguoiTra}` : ''}
-                            {item.khopGoiY ? ' • Gợi ý khớp' : ''}
-                          </Text>
-                        </Pressable>
-                      );
-                    })
-                  )}
-                </View>
-              ) : (
-                <View style={styles.pickList}>
-                  {suggestions.phieuHopLe.length === 0 ? (
-                    <EmptyBox
-                      title="Không có phiếu đang phát hành"
-                      description="Hiện chưa có phiếu báo phí Đã phát hành thuộc nhà trọ của bạn."
-                    />
-                  ) : (
-                    suggestions.phieuHopLe.map((inv) => {
-                      const active = selectedInvoiceId === inv.maPhieu;
-                      return (
-                        <Pressable
-                          key={inv.maPhieu}
-                          accessibilityRole="button"
-                          onPress={() => setSelectedInvoiceId(inv.maPhieu)}
-                          style={[styles.pickCard, active && styles.pickCardActive]}
-                        >
-                          <Text style={styles.pickTitle}>
-                            {inv.tenPhong} • {inv.maThamChieu} ({inv.kyThang})
-                          </Text>
-                          <Text style={styles.pickSub}>
-                            {inv.tenNhaTro}
-                            {inv.nguoiDungTen ? ` • ${inv.nguoiDungTen}` : ''} • Còn thiếu:{' '}
-                            {formatVnd(inv.soConThieu)}
-                            {inv.khopMaThamChieu ? ' • Trùng mã tham chiếu' : ''}
-                          </Text>
-                        </Pressable>
-                      );
-                    })
-                  )}
-                </View>
-              )
-            ) : null}
-          </ScrollView>
-
-          <FormError message={submitError} />
-
-          <Button
-            title={saving ? 'Đang xử lý…' : 'Xác nhận đối chiếu'}
-            disabled={saving || loading}
-            onPress={handleSubmit}
-          />
-          <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
-        </View>
-      </View>
-    </SafeAreaView>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -301,25 +325,23 @@ export function ReconcileTxModal({
   onDone: () => void;
 }) {
   if (!visible || !tx) return null;
-  return (
-    <Modal visible transparent onRequestClose={onClose}>
-      <ReconcileTxContent key={tx.maGiaoDich} tx={tx} onClose={onClose} onDone={onDone} />
-    </Modal>
-  );
+  return <ReconcileTxContent key={tx.maGiaoDich} tx={tx} onClose={onClose} onDone={onDone} />;
 }
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(25, 36, 55, 0.55)' },
+  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  fill: { flex: 1 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
   dialog: {
     width: '100%',
     maxWidth: 500,
     maxHeight: '90%',
-    borderRadius: 12,
-    backgroundColor: color.background,
+    borderRadius: theme.radius.xl,
+    backgroundColor: color.surface,
     padding: space.large,
     gap: space.small,
+    ...theme.shadow.modal,
   },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
   scroll: { flexGrow: 0, maxHeight: 430 },
@@ -340,7 +362,7 @@ const styles = StyleSheet.create({
   pickCardActive: {
     borderColor: color.primary,
     borderWidth: 2,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: color.primarySoft,
   },
   pickTitle: { fontSize: 15, fontWeight: '700', color: color.text },
   pickSub: { fontSize: 13, color: color.muted },

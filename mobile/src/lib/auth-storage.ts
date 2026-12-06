@@ -58,8 +58,10 @@ export async function persistSession(session: Session | null) {
   await write(SESSION_KEY, session && JSON.stringify({
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
-  }));
-  if (session) await write(ROLE_KEY, session.vaiTro).catch(() => undefined);
+  })).catch(() => undefined);
+  if (session) {
+    await write(ROLE_KEY, session.vaiTro).catch(() => undefined);
+  }
 }
 
 export async function readSelectedHouseId(maTaiKhoan: number) {

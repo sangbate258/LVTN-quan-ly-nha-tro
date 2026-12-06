@@ -53,6 +53,7 @@ export const BILLING_CONFIG = {
   LY_DO_MAX_LENGTH: 255,
   GHI_CHU_MAX_LENGTH: 255,
   NOI_DUNG_MAX_LENGTH: 255,
+  METER_MAX_IMAGES: 5,
   EXISTING_DEBT_LABEL: 'Công nợ tồn trước khi dùng ứng dụng',
 } as const;
 

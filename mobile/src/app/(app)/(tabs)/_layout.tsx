@@ -1,13 +1,15 @@
-import { VaiTro } from '@lvtn/shared';
+import { TrangThaiHopDong, VaiTro } from '@lvtn/shared';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, type ColorValue } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type ColorValue } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { theme } from '@/components/auth-ui';
 import { HouseSwitcherDrawer } from '@/components/house-switcher-drawer';
 import { TopbarBellButton } from '@/components/topbar-bell-button';
 import { useAuth } from '@/lib/auth';
+import { listHopDongKhachThue } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import { listThongBao, subscribeUnreadCount } from '@/lib/operations-api';
 
@@ -36,6 +38,11 @@ function LandlordHeaderTitle({ onOpenSwitcher }: { onOpenSwitcher: () => void })
       onPress={onOpenSwitcher}
       style={({ pressed }) => [styles.houseButton, pressed && styles.housePressed]}
     >
+      <SymbolView
+        name={{ ios: 'building.2', android: 'apartment', web: 'apartment' }}
+        size={16}
+        tintColor={theme.color.primary}
+      />
       <Text numberOfLines={1} style={styles.houseName}>
         {selectedHouse.tenNhaTro}
       </Text>
@@ -50,15 +57,48 @@ function LandlordHeaderTitle({ onOpenSwitcher }: { onOpenSwitcher: () => void })
   );
 }
 
+function TenantHeaderTitle({ houseName }: { houseName: string | null }) {
+  if (!houseName) {
+    return <Text style={styles.plainTitle}>Quản lý nhà trọ</Text>;
+  }
+
+  return (
+    <View style={styles.tenantHouseBadge}>
+      <SymbolView
+        name={{ ios: 'building.2', android: 'apartment', web: 'apartment' }}
+        size={16}
+        tintColor={theme.color.primary}
+      />
+      <Text numberOfLines={1} style={styles.houseName}>
+        {houseName}
+      </Text>
+    </View>
+  );
+}
+
 export default function SignedInTabs() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { request, session } = useAuth();
-  const [switcherVisible, setSwitcherVisible] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const { switcherVisible, openSwitcher, closeSwitcher } = useNhaTro();
+  const userId = session?.taiKhoan.maTaiKhoan ?? null;
+  const activeRole = session?.vaiTro ?? null;
+  const scopeKey = `${userId ?? 0}:${activeRole ?? ''}`;
+
+  const [unreadState, setUnreadState] = useState<{ key: string; count: number }>({
+    key: scopeKey,
+    count: 0,
+  });
+  const [tenantHouseState, setTenantHouseState] = useState<{ key: string; name: string | null }>({
+    key: '',
+    name: null,
+  });
+  const unreadCount = unreadState.key === scopeKey ? unreadState.count : 0;
+  const tenantHouseName = tenantHouseState.key === scopeKey ? tenantHouseState.name : null;
 
   useEffect(() => {
-    return subscribeUnreadCount(setUnreadCount);
-  }, []);
+    return subscribeUnreadCount((count) => setUnreadState({ key: scopeKey, count }));
+  }, [scopeKey]);
 
   useFocusEffect(
     useCallback(() => {
@@ -66,25 +106,38 @@ export default function SignedInTabs() {
       let active = true;
       void listThongBao(request, { limit: 1 })
         .then((res) => {
-          if (active) setUnreadCount(res.soChuaDoc);
+          if (active) setUnreadState({ key: scopeKey, count: res.soChuaDoc });
         })
         .catch(() => undefined);
+      if (session.vaiTro === VaiTro.KHACH_THUE) {
+        void listHopDongKhachThue(request)
+          .then((res) => {
+            if (!active) return;
+            const preferred =
+              res.danhSach.find((hd) => hd.trangThai === TrangThaiHopDong.DANG_HIEU_LUC) ??
+              res.danhSach[0];
+            setTenantHouseState({ key: scopeKey, name: preferred?.tenNhaTro ?? null });
+          })
+          .catch(() => undefined);
+      }
       return () => {
         active = false;
       };
-    }, [request, session]),
+    }, [request, scopeKey, session]),
   );
 
   if (!session) return null;
   const isLandlord = session.vaiTro === VaiTro.CHU_TRO;
+  const badgeText = unreadCount > 99 ? '99+' : unreadCount > 0 ? unreadCount : undefined;
+  const bottomPad = Math.max(insets.bottom, 10);
 
   return (
     <>
       <Tabs
         screenOptions={{
           headerTitle: isLandlord
-            ? () => <LandlordHeaderTitle onOpenSwitcher={() => setSwitcherVisible(true)} />
-            : 'Quản lý nhà trọ',
+            ? () => <LandlordHeaderTitle onOpenSwitcher={openSwitcher} />
+            : () => <TenantHeaderTitle houseName={tenantHouseName} />,
           headerRight: isLandlord
             ? () => (
                 <TopbarBellButton
@@ -94,10 +147,30 @@ export default function SignedInTabs() {
               )
             : undefined,
           headerTintColor: theme.color.text,
-          headerStyle: { backgroundColor: theme.color.background },
-          tabBarStyle: { backgroundColor: theme.color.white },
+          headerStyle: { backgroundColor: theme.color.surface },
+          headerShadowVisible: false,
+          tabBarStyle: {
+            backgroundColor: theme.color.surface,
+            borderTopWidth: 1,
+            borderTopColor: theme.color.border,
+            height: 62 + bottomPad,
+            paddingTop: 6,
+            paddingBottom: bottomPad,
+          },
+          tabBarLabelStyle: {
+            fontSize: 11,
+            lineHeight: 15,
+            fontWeight: '600',
+            marginTop: 2,
+          },
+          tabBarBadgeStyle: {
+            backgroundColor: '#DC2626',
+            color: theme.color.white,
+            fontSize: 10,
+            fontWeight: '700',
+          },
           tabBarActiveTintColor: theme.color.primary,
-          tabBarInactiveTintColor: theme.color.muted,
+          tabBarInactiveTintColor: theme.color.subtle,
           tabBarLabelPosition: 'below-icon',
         }}
       >
@@ -115,7 +188,7 @@ export default function SignedInTabs() {
             name="thong-bao"
             options={{
               ...tabOptions('Thông báo', 'bell', 'notifications'),
-              tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
+              tabBarBadge: badgeText,
             }}
           />
         </Tabs.Protected>
@@ -124,7 +197,7 @@ export default function SignedInTabs() {
       {isLandlord ? (
         <HouseSwitcherDrawer
           visible={switcherVisible}
-          onClose={() => setSwitcherVisible(false)}
+          onClose={closeSwitcher}
           onManageHouses={() => router.push('/nha-tro')}
         />
       ) : null}
@@ -142,22 +215,35 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 40,
+    minHeight: 38,
     maxWidth: 260,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: theme.color.white,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.primarySoft,
     borderWidth: 1,
-    borderColor: theme.color.border,
+    borderColor: theme.color.primaryBorder,
+  },
+  tenantHouseBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    maxWidth: 260,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.color.primaryBorder,
   },
   housePressed: {
-    backgroundColor: theme.color.disabled,
+    backgroundColor: '#DBEAFE',
   },
   houseName: {
     flexShrink: 1,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '700',
-    color: theme.color.text,
+    color: theme.color.primary,
   },
 });

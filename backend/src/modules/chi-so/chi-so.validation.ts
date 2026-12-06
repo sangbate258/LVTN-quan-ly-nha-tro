@@ -1,7 +1,7 @@
 import { BILLING_CONFIG } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly, isValidKyThang } from '../../lib/date.js';
-import { isValidUploadPath } from '../../lib/upload.js';
+import { optionalMeterImagesSchema } from '../hop-dong/hop-dong.validation.js';
 
 export const kyThangSchema = z
   .string({ error: 'Vui lòng chọn kỳ tháng (YYYY-MM).' })
@@ -17,24 +17,10 @@ const optionalMeterInt = (label: string) =>
         .number({ error: `${label} phải là số nguyên.` })
         .int(`${label} phải là số nguyên.`)
         .min(0, `${label} không được âm.`)
-        .max(999_999_999, `${label} vượt quá giới hạn.`),
+        .max(99_999_999, `${label} vượt quá giới hạn.`),
       z.null(),
     ])
     .optional();
-
-const optionalUploadPath = z
-  .union([z.string({ error: 'Đường dẫn ảnh phải là chuỗi.' }), z.null()])
-  .optional()
-  .transform((val, ctx) => {
-    if (val === undefined || val === null) return val;
-    const trimmed = val.trim();
-    if (trimmed.length === 0) return null;
-    if (!isValidUploadPath(trimmed)) {
-      ctx.addIssue({ code: 'custom', message: 'Đường dẫn hình ảnh không hợp lệ.' });
-      return z.NEVER;
-    }
-    return trimmed;
-  });
 
 export const listChiSoQuerySchema = z.object({
   kyThang: z.preprocess(
@@ -52,16 +38,16 @@ export const createChiSoSchema = z.object({
     .optional(),
   chiSoDien: optionalMeterInt('Chỉ số điện'),
   chiSoNuoc: optionalMeterInt('Chỉ số nước'),
-  hinhAnhDien: optionalUploadPath,
-  hinhAnhNuoc: optionalUploadPath,
+  hinhAnhDien: optionalMeterImagesSchema('Ảnh công tơ điện'),
+  hinhAnhNuoc: optionalMeterImagesSchema('Ảnh công tơ nước'),
 });
 
 export const updateChiSoSchema = z
   .object({
     chiSoDien: optionalMeterInt('Chỉ số điện'),
     chiSoNuoc: optionalMeterInt('Chỉ số nước'),
-    hinhAnhDien: optionalUploadPath,
-    hinhAnhNuoc: optionalUploadPath,
+    hinhAnhDien: optionalMeterImagesSchema('Ảnh công tơ điện'),
+    hinhAnhNuoc: optionalMeterImagesSchema('Ảnh công tơ nước'),
     lyDo: z
       .union([z.string({ error: 'Lý do phải là chuỗi.' }), z.null()])
       .optional()

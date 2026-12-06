@@ -1,6 +1,6 @@
 // SCR-27, SCR-60
 import { TrangThaiHopDong, TrangThaiPhieuBaoPhi, VaiTro } from '@lvtn/shared';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -21,10 +21,13 @@ import {
   KeyValueRow,
   LoadingBox,
   SectionHeader,
+  SettingGroup,
+  SettingRow,
   StatusBadge,
 } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { formatKyThangVi } from '@/lib/billing-api';
 import {
   HOP_DONG_STATUS_META,
   cancelCheckoutNotice,
@@ -34,7 +37,7 @@ import {
   todayIsoLocal,
   type HopDongDetailDto,
 } from '@/lib/contract-api';
-import { CACH_TINH_LABEL, formatVnd } from '@/lib/property-api';
+import { CACH_TINH_LABEL, formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 
 export default function HopDongDetailScreen() {
   const router = useRouter();
@@ -74,8 +77,10 @@ export default function HopDongDetailScreen() {
         })
         .catch((err) => {
           if (!active) return;
+          const denied = isAccessUnavailableError(err);
+          setAccessDenied(denied);
+          if (denied) setContract(null);
           setLoadError(errorMessage(err));
-          setAccessDenied(isAccessUnavailableError(err));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -97,15 +102,17 @@ export default function HopDongDetailScreen() {
         setAccessDenied(false);
       })
       .catch((err) => {
+        const denied = isAccessUnavailableError(err);
+        setAccessDenied(denied);
+        if (denied) setContract(null);
         setLoadError(errorMessage(err));
-        setAccessDenied(isAccessUnavailableError(err));
       })
       .finally(() => setLoading(false));
   }
 
   if (invalidId) {
     return (
-      <Screen title="Chi tiết hợp đồng">
+      <Screen title="Chi tiết hợp đồng" hideTitle>
         <AccessUnavailableView message="Mã hợp đồng không hợp lệ." />
       </Screen>
     );
@@ -113,27 +120,33 @@ export default function HopDongDetailScreen() {
 
   if (loading && !contract) {
     return (
-      <Screen title="Chi tiết hợp đồng">
+      <Screen title="Chi tiết hợp đồng" hideTitle>
         <LoadingBox label="Đang tải hồ sơ hợp đồng…" />
+      </Screen>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <Screen title="Chi tiết hợp đồng" hideTitle>
+        <AccessUnavailableView
+          message={loadError || 'Bạn không có quyền truy cập hợp đồng này hoặc hợp đồng đã bị xóa.'}
+        />
       </Screen>
     );
   }
 
   if (loadError && !contract) {
     return (
-      <Screen title="Chi tiết hợp đồng">
-        {accessDenied ? (
-          <AccessUnavailableView message={loadError} />
-        ) : (
-          <ErrorRetryBox message={loadError} onRetry={retry} />
-        )}
+      <Screen title="Chi tiết hợp đồng" hideTitle>
+        <ErrorRetryBox message={loadError} onRetry={retry} />
       </Screen>
     );
   }
 
   if (!contract) {
     return (
-      <Screen title="Chi tiết hợp đồng">
+      <Screen title="Chi tiết hợp đồng" hideTitle>
         <AccessUnavailableView message="Không tìm thấy hợp đồng." />
       </Screen>
     );
@@ -147,7 +160,7 @@ export default function HopDongDetailScreen() {
   const isActive = contract.trangThai === TrangThaiHopDong.DANG_HIEU_LUC;
 
   async function handleCancelCheckout() {
-    if (!contract) return;
+    if (!contract || cancellingCheckout) return;
     setCancellingCheckout(true);
     setActionError('');
     setStatusMessage('');
@@ -164,17 +177,21 @@ export default function HopDongDetailScreen() {
     }
   }
 
+  const screenTitle = `Hợp đồng · ${formatTenPhongDisplay(contract.phong.tenPhong)}`;
   return (
-    <Screen title={`Hợp đồng · ${contract.phong.tenPhong}`}>
+    <Screen title={screenTitle} hideTitle>
+      <Stack.Screen options={{ title: screenTitle }} />
       <FormStatus message={statusMessage} />
-      <FormError message={actionError} />
       <Card>
         <View style={styles.headerRow}>
           <Text style={styles.titleText}>
-            {contract.phong.tenPhong} · {contract.phong.tenNhaTro}
+            {formatTenPhongDisplay(contract.phong.tenPhong)}
           </Text>
           <StatusBadge meta={HOP_DONG_STATUS_META[contract.trangThai]} />
         </View>
+        {!isLandlord ? (
+          <KeyValueRow label="Nhà trọ" value={contract.phong.tenNhaTro} />
+        ) : null}
         {contract.phong.khuDay ? (
           <KeyValueRow label="Khu / dãy" value={contract.phong.khuDay} />
         ) : null}
@@ -301,17 +318,17 @@ export default function HopDongDetailScreen() {
                 value={`${contract.chiSoBanDau.chiSoNuoc} m³`}
               />
             ) : null}
-            {contract.chiSoBanDau.hinhAnhDien ? (
+            {contract.chiSoBanDau.hinhAnhDien.length > 0 ? (
               <ImageAttachmentList
                 label="Ảnh công tơ điện ban đầu"
-                paths={[contract.chiSoBanDau.hinhAnhDien]}
+                paths={contract.chiSoBanDau.hinhAnhDien}
                 editable={false}
               />
             ) : null}
-            {contract.chiSoBanDau.hinhAnhNuoc ? (
+            {contract.chiSoBanDau.hinhAnhNuoc.length > 0 ? (
               <ImageAttachmentList
                 label="Ảnh công tơ nước ban đầu"
-                paths={[contract.chiSoBanDau.hinhAnhNuoc]}
+                paths={contract.chiSoBanDau.hinhAnhNuoc}
                 editable={false}
               />
             ) : null}
@@ -358,7 +375,7 @@ export default function HopDongDetailScreen() {
             {contract.phieuThanhLy ? (
               <KeyValueRow
                 label="Phiếu thanh lý"
-                value={`Kỳ ${contract.phieuThanhLy.kyThang} · ${
+                value={`${formatKyThangVi(contract.phieuThanhLy.kyThang)} · ${
                   contract.phieuThanhLy.trangThai === TrangThaiPhieuBaoPhi.NHAP
                     ? 'Nháp'
                     : 'Đã phát hành'
@@ -397,17 +414,17 @@ export default function HopDongDetailScreen() {
                 value={`${contract.chiSoTraPhong.chiSoNuoc} m³`}
               />
             ) : null}
-            {contract.chiSoTraPhong?.hinhAnhDien ? (
+            {contract.chiSoTraPhong && contract.chiSoTraPhong.hinhAnhDien.length > 0 ? (
               <ImageAttachmentList
                 label="Ảnh công tơ điện cuối kỳ"
-                paths={[contract.chiSoTraPhong.hinhAnhDien]}
+                paths={contract.chiSoTraPhong.hinhAnhDien}
                 editable={false}
               />
             ) : null}
-            {contract.chiSoTraPhong?.hinhAnhNuoc ? (
+            {contract.chiSoTraPhong && contract.chiSoTraPhong.hinhAnhNuoc.length > 0 ? (
               <ImageAttachmentList
                 label="Ảnh công tơ nước cuối kỳ"
-                paths={[contract.chiSoTraPhong.hinhAnhNuoc]}
+                paths={contract.chiSoTraPhong.hinhAnhNuoc}
                 editable={false}
               />
             ) : null}
@@ -425,12 +442,14 @@ export default function HopDongDetailScreen() {
         </>
       ) : null}
 
+      <FormError message={actionError || loadError} />
+
       {isLandlord ? (
         <>
           <SectionHeader title="Thao tác hợp đồng" />
-          {isActive ? (
-            <View style={styles.stack}>
-              {contract.phieuThanhLy ? (
+          <View style={styles.stack}>
+            {isActive ? (
+              contract.phieuThanhLy ? (
                 <Button
                   title={
                     contract.phieuThanhLy.trangThai === TrangThaiPhieuBaoPhi.NHAP
@@ -439,64 +458,97 @@ export default function HopDongDetailScreen() {
                   }
                   onPress={() => router.push(`/thu-phi/phieu/${contract.phieuThanhLy!.maPhieu}`)}
                 />
+              ) : contract.ngayChamDut && contract.ngayChamDut <= today ? (
+                <Button
+                  title="Kiểm tra & Lập phiếu thanh lý"
+                  onPress={() => router.push(`/hop-dong/${contract.maHopDong}/thanh-ly`)}
+                />
+              ) : contract.ngayChamDut && contract.ngayChamDut > today ? (
+                <InfoBanner
+                  message={`Đã ghi nhận ngày chấm dứt ${formatDateVi(contract.ngayChamDut)}. Từ ngày này trở đi, bạn mới có thể lập phiếu thanh lý.`}
+                />
               ) : (
-                <>
-                  {contract.ngayChamDut && contract.ngayChamDut <= today ? (
-                    <Button
-                      title="Kiểm tra & Lập phiếu thanh lý"
-                      onPress={() => router.push(`/hop-dong/${contract.maHopDong}/thanh-ly`)}
-                    />
-                  ) : null}
-                  {contract.ngayChamDut && contract.ngayChamDut > today ? (
-                    <InfoBanner
-                      message={`Đã ghi nhận ngày chấm dứt ${formatDateVi(contract.ngayChamDut)}. Từ ngày này trở đi, bạn mới có thể lập phiếu thanh lý.`}
-                    />
-                  ) : null}
-                  <Button
-                    title={
-                      contract.ngayChamDut ? 'Đổi ngày chấm dứt' : 'Ghi nhận ngày trả phòng'
-                    }
-                    secondary
-                    onPress={() => {
-                      setActionError('');
-                      setStatusMessage('');
-                      setCheckoutModalMode('LANDLORD_SET');
-                    }}
-                  />
-                  {contract.ngayDuKienTra || contract.ngayChamDut ? (
-                    <DangerButton
-                      title="Hủy báo trả phòng"
-                      disabled={cancellingCheckout}
-                      onPress={() => setCancelConfirmOpen(true)}
-                    />
-                  ) : null}
-                </>
-              )}
+                <Button
+                  title="Ghi nhận ngày trả phòng"
+                  onPress={() => {
+                    setActionError('');
+                    setStatusMessage('');
+                    setCheckoutModalMode('LANDLORD_SET');
+                  }}
+                />
+              )
+            ) : contract.phieuThanhLy ? (
+              <Button
+                title="Xem phiếu thanh lý"
+                onPress={() => router.push(`/thu-phi/phieu/${contract.phieuThanhLy!.maPhieu}`)}
+              />
+            ) : null}
 
-              <Button
-                title="Cập nhật / Gia hạn hợp đồng"
-                secondary
-                onPress={() => router.push(`/hop-dong/${contract.maHopDong}/sua`)}
+            {(() => {
+              const secondaryActions: {
+                key: string;
+                label: string;
+                icon: { ios: 'calendar' | 'pencil' | 'doc.text' | 'clock'; android: 'event' | 'edit' | 'fact_check' | 'history' };
+                onPress: () => void;
+              }[] = [];
+
+              if (isActive && !contract.phieuThanhLy && contract.ngayChamDut) {
+                secondaryActions.push({
+                  key: 'termination-date',
+                  label: 'Đổi ngày chấm dứt',
+                  icon: { ios: 'calendar', android: 'event' },
+                  onPress: () => {
+                    setActionError('');
+                    setStatusMessage('');
+                    setCheckoutModalMode('LANDLORD_SET');
+                  },
+                });
+              }
+              if (isActive) {
+                secondaryActions.push({
+                  key: 'edit-contract',
+                  label: 'Cập nhật / Gia hạn hợp đồng',
+                  icon: { ios: 'pencil', android: 'edit' },
+                  onPress: () => router.push(`/hop-dong/${contract.maHopDong}/sua`),
+                });
+                secondaryActions.push({
+                  key: 'handover',
+                  label: 'Ghi nhận / Sửa bàn giao nhận phòng',
+                  icon: { ios: 'doc.text', android: 'fact_check' },
+                  onPress: () => router.push(`/hop-dong/${contract.maHopDong}/ban-giao-nhan`),
+                });
+              }
+              secondaryActions.push({
+                key: 'audit',
+                label: `Xem nhật ký thay đổi (${contract.nhatKyThayDoi.length})`,
+                icon: { ios: 'clock', android: 'history' },
+                onPress: () => setAuditVisible(true),
+              });
+
+              return (
+                <SettingGroup>
+                  {secondaryActions.map((act, idx) => (
+                    <SettingRow
+                      key={act.key}
+                      grouped
+                      isLast={idx === secondaryActions.length - 1}
+                      icon={act.icon}
+                      label={act.label}
+                      onPress={act.onPress}
+                    />
+                  ))}
+                </SettingGroup>
+              );
+            })()}
+
+            {isActive && !contract.phieuThanhLy && (contract.ngayDuKienTra || contract.ngayChamDut) ? (
+              <DangerButton
+                title="Hủy báo trả phòng"
+                disabled={cancellingCheckout}
+                onPress={() => setCancelConfirmOpen(true)}
               />
-              <Button
-                title="Ghi nhận / Sửa bàn giao nhận phòng"
-                secondary
-                onPress={() =>
-                  router.push(`/hop-dong/${contract.maHopDong}/ban-giao-nhan`)
-                }
-              />
-            </View>
-          ) : contract.phieuThanhLy ? (
-            <Button
-              title="Xem phiếu thanh lý"
-              onPress={() => router.push(`/thu-phi/phieu/${contract.phieuThanhLy!.maPhieu}`)}
-            />
-          ) : null}
-          <Button
-            title={`Xem nhật ký thay đổi (${contract.nhatKyThayDoi.length})`}
-            secondary
-            onPress={() => setAuditVisible(true)}
-          />
+            ) : null}
+          </View>
         </>
       ) : (
         <>
@@ -560,7 +612,10 @@ export default function HopDongDetailScreen() {
         visible={cancelConfirmOpen}
         message="Hủy lịch báo trả phòng của hợp đồng này? Ngày dự kiến trả và ngày chấm dứt sẽ được xóa, hợp đồng tiếp tục hiệu lực bình thường."
         confirmTitle={cancellingCheckout ? 'Đang xử lý…' : 'Hủy báo trả'}
-        onCancel={() => setCancelConfirmOpen(false)}
+        busy={cancellingCheckout}
+        onCancel={() => {
+          if (!cancellingCheckout) setCancelConfirmOpen(false);
+        }}
         onConfirm={handleCancelCheckout}
       />
     </Screen>

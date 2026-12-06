@@ -1,8 +1,11 @@
 // SCR-03
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, FormError, Screen, TextField } from '@/components/auth-ui';
+import { Button, FormError, FormStatus, Screen, TextField, theme } from '@/components/auth-ui';
+import { Card } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { authRequest, type LoginResult } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -19,7 +22,8 @@ export default function LoginScreen() {
   function submit() {
     void run(async () => {
       const vaiTroGanNhat = await readLastRole();
-      const requestNewOtp = () => authRequest<LoginResult>('/login', { soDienThoai, matKhau, vaiTroGanNhat });
+      const requestNewOtp = () =>
+        authRequest<LoginResult>('/login', { soDienThoai, matKhau, vaiTroGanNhat });
       const result = await requestNewOtp();
       if (result.canXacMinhOtp) {
         startOtp(result, soDienThoai, requestNewOtp);
@@ -32,16 +36,103 @@ export default function LoginScreen() {
   }
 
   return (
-    <Screen title="Đăng nhập">
-      {datLai === '1' && <Body>Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới.</Body>}
-      <TextField label="Số điện thoại" autoComplete="tel" keyboardType="phone-pad"
-        value={soDienThoai} onChangeText={setPhone} editable={!busy} />
-      <TextField label="Mật khẩu" autoComplete="current-password" secureTextEntry
-        value={matKhau} onChangeText={setPassword} editable={!busy} onSubmitEditing={submit} />
-      <FormError message={error} />
-      <Button title={busy ? 'Đang đăng nhập…' : 'Đăng nhập'} disabled={busy} onPress={submit} />
-      <Button title="Quên mật khẩu" secondary disabled={busy} onPress={() => router.push('/quen-mat-khau')} />
-      <Button title="Đăng ký tài khoản Chủ trọ" secondary disabled={busy} onPress={() => router.push('/dang-ky')} />
+    <Screen title="Đăng nhập" hideTitle centered>
+      <View style={styles.brandBlock}>
+        <View style={styles.brandIcon}>
+          <SymbolView
+            name={{ ios: 'house', android: 'home', web: 'home' }}
+            size={28}
+            tintColor={theme.color.white}
+          />
+        </View>
+        <Text accessibilityRole="header" style={styles.brandTitle}>
+          Quản lý nhà trọ
+        </Text>
+        <Text style={styles.brandSubtitle}>
+          Sổ tay điện tử dành cho Chủ trọ và Khách thuê
+        </Text>
+      </View>
+
+      {datLai === '1' ? (
+        <FormStatus message="Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới." />
+      ) : null}
+
+      <Card>
+        <TextField
+          label="Số điện thoại"
+          placeholder="Nhập số điện thoại (10 số)"
+          autoComplete="tel"
+          keyboardType="phone-pad"
+          value={soDienThoai}
+          onChangeText={setPhone}
+          editable={!busy}
+        />
+        <TextField
+          label="Mật khẩu"
+          placeholder="Nhập mật khẩu"
+          autoComplete="current-password"
+          secureTextEntry
+          value={matKhau}
+          onChangeText={setPassword}
+          editable={!busy}
+          onSubmitEditing={submit}
+        />
+        <FormError message={error} />
+        <Button
+          title={busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
+          disabled={busy}
+          onPress={submit}
+        />
+        <Button
+          title="Quên mật khẩu"
+          variant="ghost"
+          disabled={busy}
+          onPress={() => router.push('/quen-mat-khau')}
+        />
+      </Card>
+
+      <View style={styles.footerActions}>
+        <Button
+          title="Đăng ký tài khoản Chủ trọ"
+          variant="soft"
+          disabled={busy}
+          onPress={() => router.push('/dang-ky')}
+        />
+      </View>
     </Screen>
   );
 }
+
+const { color, space } = theme;
+const styles = StyleSheet.create({
+  brandBlock: {
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: space.small,
+    paddingBottom: 4,
+  },
+  brandIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: color.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  brandTitle: {
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    color: color.text,
+    textAlign: 'center',
+  },
+  brandSubtitle: {
+    fontSize: 14,
+    color: color.subtle,
+    textAlign: 'center',
+  },
+  footerActions: {
+    gap: space.small,
+  },
+});

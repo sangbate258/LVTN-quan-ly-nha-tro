@@ -14,7 +14,7 @@ export default function OtpScreen() {
 
   if (!otp) return <Redirect href="/dang-nhap" />;
   return (
-    <Screen title="Xác minh số điện thoại">
+    <Screen title="Xác minh số điện thoại" hideTitle>
       <OtpForm
         challenge={otp}
         onChallengeChange={(next) => setOtp((current) => current === otp ? next : current)}

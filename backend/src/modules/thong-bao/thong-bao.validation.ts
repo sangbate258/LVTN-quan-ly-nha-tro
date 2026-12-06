@@ -20,7 +20,7 @@ export const createThongBaoChungSchema = z
         `Nội dung tối đa ${OPERATIONS_CONFIG.THONG_BAO_NOI_DUNG_MAX_LENGTH} ký tự.`,
       ),
     phamVi: z.enum(['TAT_CA_PHONG', 'THEO_PHONG'], {
-      error: 'Phạm vi gửi phải là TAT_CA_PHONG hoặc THEO_PHONG.',
+      error: 'Phạm vi gửi thông báo không hợp lệ.',
     }),
     danhSachMaPhong: z
       .array(z.number().int().min(1, 'Mã phòng không hợp lệ.'))
@@ -41,10 +41,13 @@ export const createThongBaoChungSchema = z
 
 export type CreateThongBaoChungInput = z.infer<typeof createThongBaoChungSchema>;
 
+const emptyToUndefined = (v: unknown) =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+
 export const listThongBaoQuerySchema = z.object({
-  chiChuaDoc: z.enum(['true', 'false']).optional(),
-  maNhaTro: z.coerce.number().int().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  chiChuaDoc: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
+  maNhaTro: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
+  limit: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(100).optional()),
 });
 
 export type ListThongBaoQuery = z.infer<typeof listThongBaoQuerySchema>;

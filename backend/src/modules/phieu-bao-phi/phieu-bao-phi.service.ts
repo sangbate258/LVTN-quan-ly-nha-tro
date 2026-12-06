@@ -1,8 +1,7 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import {
   BenChiuChiPhi,
   CachTinhDichVu,
+  LoaiDichVu,
   LoaiDoiTuongNhatKy,
   LoaiGhiNhanChiSo,
   LoaiHinhAnhHopDong,
@@ -15,23 +14,31 @@ import {
   TrangThaiPhieuBaoPhi,
   TrangThaiSuCo,
   TrangThaiThanhToan,
+  formatTenPhongDisplay,
 } from '@lvtn/shared';
 import { Prisma } from '../../../generated/prisma/client.js';
 import {
   addDaysDateOnly,
+  addMonthsKyThang,
   dateToIsoDateOnly,
+  formatKyThangVi,
   isoDateOnlyToDate,
   todayVietnamDateOnly,
 } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
-import { UPLOADS_DIR, isValidUploadPath } from '../../lib/upload.js';
+import {
+  normalizeMeterImages,
+  safeUnlinkUploadFiles,
+} from '../../lib/upload.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 import {
   computeInvoiceAmounts,
   computeRoomRentLine,
+  inferLineLoaiDichVu,
+  isMeteredInvoiceLine,
   recalculateDraftMetersInTx,
 } from './phieu-bao-phi.calc.js';
 import type {
@@ -41,27 +48,16 @@ import type {
 
 function isMissingMeterLine(line: {
   loaiKhoan: string;
+  maChiSo: number | null;
+  chiSoCu: number | null;
   chiSoMoi: number | null;
+  noiDung: string;
   dichVu: { cachTinh: string } | null;
 }, startMonth: string, kyThang: string): boolean {
-  if (
-    line.loaiKhoan !== LoaiKhoan.DICH_VU ||
-    !line.dichVu ||
-    line.dichVu.cachTinh !== CachTinhDichVu.THEO_CHI_SO
-  ) {
+  if (!isMeteredInvoiceLine(line)) {
     return false;
   }
   return kyThang > startMonth && line.chiSoMoi === null;
-}
-
-async function safeUnlinkUploadFiles(paths: Array<string | null | undefined>): Promise<void> {
-  for (const raw of paths) {
-    if (!raw || !isValidUploadPath(raw)) continue;
-    const rel = raw.replace(/^\/uploads\//, '');
-    const abs = path.resolve(UPLOADS_DIR, rel);
-    if (!abs.startsWith(`${UPLOADS_DIR}${path.sep}`)) continue;
-    await fs.rm(abs, { force: true }).catch(() => undefined);
-  }
 }
 
 export async function sumRemainingOldDebtInTx(
@@ -104,6 +100,15 @@ export async function sumRemainingOldDebtInTx(
   return { tongTien, unpaidInvoices };
 }
 
+function buildOldDebtLineContent(unpaidInvoices: Array<{ kyThang: string }>): string {
+  const kyLabels = unpaidInvoices.map((i) => formatKyThangVi(i.kyThang)).join(', ');
+  const full = `Công nợ cũ chuyển sang thanh lý (${kyLabels})`;
+  if (full.length <= 255) {
+    return full;
+  }
+  return `Công nợ cũ chuyển sang thanh lý (${unpaidInvoices.length} kỳ chưa thanh toán đủ)`;
+}
+
 export async function syncLiquidationOldDebtInTx(
   tx: DbClient,
   maHopDong: number,
@@ -122,7 +127,7 @@ export async function syncLiquidationOldDebtInTx(
   });
 
   if (tongTien > 0) {
-    const noiDung = `Công nợ cũ chuyển sang thanh lý (${unpaidInvoices.map((i) => i.kyThang).join(', ')})`;
+    const noiDung = buildOldDebtLineContent(unpaidInvoices);
     if (existingLine) {
       await tx.chiTietPhieu.update({
         where: { maChiTiet: existingLine.maChiTiet },
@@ -154,49 +159,53 @@ export async function syncLiquidationOldDebtInTx(
   };
 }
 
+const INVOICE_SUMMARY_INCLUDE = {
+  hopDong: {
+    include: {
+      phong: {
+        include: {
+          nhaTro: {
+            select: {
+              maNhaTro: true,
+              maTaiKhoan: true,
+              tenNhaTro: true,
+              soNgayHanThanhToan: true,
+            },
+          },
+        },
+      },
+      thanhVien: {
+        where: { ngayRoi: null },
+        include: { taiKhoan: { select: { soDienThoai: true } } },
+        orderBy: [{ laNguoiDungTen: 'desc' }, { maThanhVien: 'asc' }],
+      },
+    },
+  },
+  chiTietPhieu: {
+    include: {
+      dichVu: true,
+      chiSoDienNuoc: {
+        select: {
+          maChiSo: true,
+          ngayGhi: true,
+          chiSoDien: true,
+          chiSoNuoc: true,
+          hinhAnhDien: true,
+          hinhAnhNuoc: true,
+        },
+      },
+    },
+    orderBy: [{ maChiTiet: 'asc' }],
+  },
+  thanhToan: {
+    orderBy: [{ thoiDiemTao: 'desc' }, { maThanhToan: 'desc' }],
+  },
+} as const satisfies Prisma.PhieuBaoPhiInclude;
+
 export async function fetchInvoiceWithRelations(tx: DbClient, maPhieu: number) {
   return tx.phieuBaoPhi.findUnique({
     where: { maPhieu },
-    include: {
-      hopDong: {
-        include: {
-          phong: {
-            include: {
-              nhaTro: {
-                select: {
-                  maNhaTro: true,
-                  maTaiKhoan: true,
-                  tenNhaTro: true,
-                  soNgayHanThanhToan: true,
-                },
-              },
-            },
-          },
-          thanhVien: {
-            where: { ngayRoi: null },
-            include: { taiKhoan: { select: { soDienThoai: true } } },
-            orderBy: [{ laNguoiDungTen: 'desc' }, { maThanhVien: 'asc' }],
-          },
-        },
-      },
-      chiTietPhieu: {
-        include: {
-          dichVu: true,
-          chiSoDienNuoc: {
-            select: {
-              maChiSo: true,
-              ngayGhi: true,
-              hinhAnhDien: true,
-              hinhAnhNuoc: true,
-            },
-          },
-        },
-        orderBy: [{ maChiTiet: 'asc' }],
-      },
-      thanhToan: {
-        orderBy: [{ thoiDiemTao: 'desc' }, { maThanhToan: 'desc' }],
-      },
-    },
+    include: INVOICE_SUMMARY_INCLUDE,
   });
 }
 
@@ -226,6 +235,7 @@ export function serializeInvoiceSummary(invoice: FullInvoiceRow, daDieuChinh: bo
     .filter((ct) => isMissingMeterLine(ct, startMonth, invoice.kyThang))
     .map((ct) => ct.noiDung);
   const nguoiDungTen = invoice.hopDong.thanhVien.find((tv) => tv.laNguoiDungTen)?.hoTen ?? null;
+  const coTaiKhoanNhanNhacNo = invoice.hopDong.thanhVien.some((tv) => tv.maTaiKhoan !== null);
 
   return {
     maPhieu: invoice.maPhieu,
@@ -236,6 +246,7 @@ export function serializeInvoiceSummary(invoice: FullInvoiceRow, daDieuChinh: bo
     maNhaTro: invoice.hopDong.phong.maNhaTro,
     tenNhaTro: invoice.hopDong.phong.nhaTro.tenNhaTro,
     nguoiDungTen,
+    coTaiKhoanNhanNhacNo,
     loaiPhieu: invoice.loaiPhieu as LoaiPhieu,
     kyThang: invoice.kyThang,
     trangThai: invoice.trangThai as TrangThaiPhieuBaoPhi,
@@ -252,7 +263,9 @@ export function serializeInvoiceSummary(invoice: FullInvoiceRow, daDieuChinh: bo
     khoanThieuChiSo: missingNames,
     daDieuChinh,
     coTheSuaDaPhatHanh:
-      invoice.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH && amounts.soDaTra === 0,
+      invoice.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH &&
+      amounts.soDaTra === 0 &&
+      !(invoice.loaiPhieu === LoaiPhieu.THANH_LY && amounts.tongTien <= 0),
   };
 }
 
@@ -273,33 +286,68 @@ export async function serializeFullInvoiceDetail(
   const summary = serializeInvoiceSummary(invoice, logs.length > 0);
   const startMonth = dateToIsoDateOnly(invoice.hopDong.ngayBatDau).slice(0, 7);
 
+  let dichVuCongToKySau: string[] = [];
+  if (invoice.loaiPhieu === LoaiPhieu.DINH_KY && invoice.kyThang <= startMonth) {
+    const meteredLinks = await tx.dichVuHopDong.findMany({
+      where: {
+        maHopDong: invoice.maHopDong,
+        dichVu: {
+          trangThai: TrangThaiDichVu.DANG_DUNG,
+          cachTinh: CachTinhDichVu.THEO_CHI_SO,
+        },
+      },
+      include: { dichVu: { select: { tenDichVu: true } } },
+      orderBy: { maDichVu: 'asc' },
+    });
+    dichVuCongToKySau = meteredLinks.map((link) => link.dichVu.tenDichVu);
+  }
+
+  const latestReminder =
+    vaiTroXem === 'CHU_TRO' && invoice.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH
+      ? await tx.thongBao.findFirst({
+          where: {
+            loaiThongBao: LoaiThongBao.NHAC_NO,
+            maDoiTuong: invoice.maPhieu,
+          },
+          orderBy: [{ thoiDiemGui: 'desc' }, { maThongBao: 'desc' }],
+          select: { thoiDiemGui: true },
+        })
+      : null;
+
   return {
     vaiTroXem,
     ...summary,
     ngayBatDauHopDong: dateToIsoDateOnly(invoice.hopDong.ngayBatDau),
-    chiTietPhieu: invoice.chiTietPhieu.map((ct) => ({
-      maChiTiet: ct.maChiTiet,
-      maDichVu: ct.maDichVu,
-      maSuCo: ct.maSuCo,
-      maChiSo: ct.maChiSo,
-      chiSoCu: ct.chiSoCu,
-      chiSoMoi: ct.chiSoMoi,
-      loaiKhoan: ct.loaiKhoan as LoaiKhoan,
-      cachTinh: ct.dichVu?.cachTinh ?? null,
-      loaiDichVu: ct.dichVu?.loaiDichVu ?? null,
-      donViTinh: ct.dichVu?.donViTinh ?? null,
-      noiDung: ct.noiDung,
-      soLuong: Number(ct.soLuong.toString()),
-      donGia: toVnd(ct.donGia),
-      soTien: toVnd(ct.soTien),
-      lyDoDieuChinh: ct.lyDoDieuChinh,
-      thieuChiSo: isMissingMeterLine(ct, startMonth, invoice.kyThang),
-      hinhAnhCongTo: ct.chiSoDienNuoc
-        ? ct.dichVu?.loaiDichVu === 'DIEN'
-          ? ct.chiSoDienNuoc.hinhAnhDien
-          : ct.chiSoDienNuoc.hinhAnhNuoc
-        : null,
-    })),
+    dichVuCongToKySau,
+    lanNhacNoGanNhat: latestReminder ? latestReminder.thoiDiemGui.toISOString() : null,
+    chiTietPhieu: invoice.chiTietPhieu.map((ct) => {
+      const resolvedLoai = inferLineLoaiDichVu(ct);
+      return {
+        maChiTiet: ct.maChiTiet,
+        maDichVu: ct.maDichVu,
+        maSuCo: ct.maSuCo,
+        maChiSo: ct.maChiSo,
+        chiSoCu: ct.chiSoCu,
+        chiSoMoi: ct.chiSoMoi,
+        loaiKhoan: ct.loaiKhoan as LoaiKhoan,
+        cachTinh: ct.dichVu?.cachTinh ?? null,
+        loaiDichVu: resolvedLoai,
+        donViTinh: ct.dichVu?.donViTinh ?? null,
+        noiDung: ct.noiDung,
+        soLuong: Number(ct.soLuong.toString()),
+        donGia: toVnd(ct.donGia),
+        soTien: toVnd(ct.soTien),
+        lyDoDieuChinh: ct.lyDoDieuChinh,
+        thieuChiSo: isMissingMeterLine(ct, startMonth, invoice.kyThang),
+        hinhAnhCongTo: ct.chiSoDienNuoc
+          ? normalizeMeterImages(
+              resolvedLoai === LoaiDichVu.DIEN
+                ? ct.chiSoDienNuoc.hinhAnhDien
+                : ct.chiSoDienNuoc.hinhAnhNuoc,
+            )
+          : [],
+      };
+    }),
     thanhToan: invoice.thanhToan.map((tt) => ({
       maThanhToan: tt.maThanhToan,
       hinhThuc: tt.hinhThuc,
@@ -329,7 +377,7 @@ export async function generatePeriodicDraftInTx(
   tx: DbClient,
   maHopDong: number,
   kyThang: string,
-  options: { allowRecoverDaBo: boolean },
+  options: { allowRecoverDaBo: boolean; referenceNow?: Date },
 ): Promise<{ maPhieu: number; restoredFromDaBo: boolean }> {
   await tx.$queryRaw`SELECT maHopDong FROM HOPDONG WHERE maHopDong = ${maHopDong} FOR UPDATE`;
 
@@ -365,14 +413,25 @@ export async function generatePeriodicDraftInTx(
     throw new AppError(
       400,
       'KY_PHIEU_TRUOC_BAT_DAU',
-      `Không thể lập phiếu cho kỳ ${kyThang} vì hợp đồng bắt đầu từ ${startMonth}.`,
+      `Không thể lập phiếu cho ${formatKyThangVi(kyThang)} vì hợp đồng bắt đầu từ ${formatKyThangVi(startMonth)}.`,
     );
   }
   if (startMonth < entryMonth && kyThang <= entryMonth) {
     throw new AppError(
       400,
       'KY_PHIEU_TRUOC_THANG_NHAP',
-      `Hợp đồng bắt đầu trước khi dùng ứng dụng (${startMonth}), phiếu đầu tiên bắt đầu từ tháng sau tháng nhập.`,
+      `Hợp đồng bắt đầu trước khi dùng ứng dụng (${formatKyThangVi(startMonth)}), phiếu đầu tiên bắt đầu từ tháng sau tháng nhập.`,
+    );
+  }
+  const maxAllowedKy = addMonthsKyThang(
+    todayVietnamDateOnly(options.referenceNow ?? new Date()).slice(0, 7),
+    1,
+  );
+  if (kyThang > maxAllowedKy) {
+    throw new AppError(
+      400,
+      'KY_PHIEU_TUONG_LAI',
+      `Chỉ được lập phiếu báo phí tối đa đến kỳ kế tiếp (${formatKyThangVi(maxAllowedKy)}).`,
     );
   }
 
@@ -385,14 +444,14 @@ export async function generatePeriodicDraftInTx(
       throw new AppError(
         409,
         'PHIEU_KY_DA_TON_TAI',
-        `Hợp đồng này đã có phiếu báo phí kỳ ${kyThang}.`,
+        `Hợp đồng này đã có phiếu báo phí ${formatKyThangVi(kyThang)}.`,
       );
     }
     if (!options.allowRecoverDaBo) {
       throw new AppError(
         409,
         'PHIEU_KY_DA_BO',
-        `Phiếu kỳ ${kyThang} đã bị Chủ trọ xóa bỏ trước đó.`,
+        `Phiếu ${formatKyThangVi(kyThang)} đã bị Chủ trọ xóa bỏ trước đó.`,
       );
     }
   }
@@ -446,7 +505,7 @@ export async function generatePeriodicDraftInTx(
           maPhieu: phieu.maPhieu,
           maDichVu: dv.maDichVu,
           loaiKhoan: LoaiKhoan.DICH_VU,
-          noiDung: `${dv.tenDichVu} kỳ ${kyThang}`,
+          noiDung: `${dv.tenDichVu} - ${formatKyThangVi(kyThang)}`,
           soLuong: 0,
           donGia: toVnd(dv.donGia),
           soTien: 0,
@@ -550,6 +609,77 @@ async function getAuditModifiedSet(phieuIds: number[]): Promise<Set<number>> {
   return new Set(rows.map((r) => r.maDoiTuong));
 }
 
+export async function listPhieuByHopDong(maHopDong: number, maTaiKhoan: number) {
+  const hd = await prisma.hopDong.findUnique({
+    where: { maHopDong },
+    include: {
+      phong: { include: { nhaTro: { select: { maTaiKhoan: true } } } },
+      dichVuHopDong: { include: { dichVu: true } },
+    },
+  });
+  if (!hd) {
+    throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
+  }
+  if (hd.phong.nhaTro.maTaiKhoan !== maTaiKhoan) {
+    throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền xem phiếu báo phí của hợp đồng này.');
+  }
+
+  const todayVN = todayVietnamDateOnly();
+  const kyThangHienTai = todayVN.slice(0, 7);
+
+  const draftRows = await prisma.phieuBaoPhi.findMany({
+    where: { maHopDong, trangThai: TrangThaiPhieuBaoPhi.NHAP },
+    select: { maPhieu: true, loaiPhieu: true },
+  });
+  for (const d of draftRows) {
+    if (d.loaiPhieu === LoaiPhieu.DINH_KY) {
+      await prisma.$transaction((tx) => recalculateDraftMetersInTx(tx, d.maPhieu));
+    } else if (d.loaiPhieu === LoaiPhieu.THANH_LY) {
+      await prisma.$transaction((tx) => syncLiquidationOldDebtInTx(tx, maHopDong, d.maPhieu));
+    }
+  }
+
+  const rows = await prisma.phieuBaoPhi.findMany({
+    where: {
+      maHopDong,
+      trangThai: { not: TrangThaiPhieuBaoPhi.DA_BO },
+    },
+    include: INVOICE_SUMMARY_INCLUDE,
+    orderBy: [{ kyThang: 'desc' }, { maPhieu: 'desc' }],
+  });
+
+  const modifiedSet = await getAuditModifiedSet(rows.map((r) => r.maPhieu));
+  const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
+  const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
+  const hasLiquidation = rows.some((r) => r.loaiPhieu === LoaiPhieu.THANH_LY);
+  const hasCurrentMonthPeriodic = rows.some(
+    (r) => r.loaiPhieu === LoaiPhieu.DINH_KY && r.kyThang === kyThangHienTai,
+  );
+  const coTheLapPhieuKyHienTai =
+    hd.trangThai === TrangThaiHopDong.DANG_HIEU_LUC &&
+    !hasLiquidation &&
+    !hasCurrentMonthPeriodic &&
+    kyThangHienTai >= startMonth &&
+    !(startMonth < entryMonth && kyThangHienTai <= entryMonth);
+  const canChotChiSo =
+    hd.trangThai === TrangThaiHopDong.DANG_HIEU_LUC &&
+    !hasLiquidation &&
+    kyThangHienTai >= startMonth &&
+    hd.dichVuHopDong.some(
+      (dv) =>
+        dv.dichVu.trangThai === TrangThaiDichVu.DANG_DUNG &&
+        dv.dichVu.cachTinh === CachTinhDichVu.THEO_CHI_SO &&
+        (dv.dichVu.loaiDichVu === LoaiDichVu.DIEN || dv.dichVu.loaiDichVu === LoaiDichVu.NUOC),
+    );
+
+  return {
+    kyThangHienTai,
+    coTheLapPhieuKyHienTai,
+    canChotChiSo,
+    danhSach: rows.map((r) => serializeInvoiceSummary(r, modifiedSet.has(r.maPhieu), todayVN)),
+  };
+}
+
 export async function listPhieuByNhaTro(
   maNhaTro: number,
   maTaiKhoan: number,
@@ -563,30 +693,36 @@ export async function listPhieuByNhaTro(
   const kyThang = query.kyThang ?? todayVietnamDateOnly().slice(0, 7);
 
   // Tái tính nhanh các phiếu NHAP thuộc nhà trọ để danh sách hiển thị đúng chỉ số mới nhất
-  const draftRows = await prisma.phieuBaoPhi.findMany({
-    where: {
-      hopDong: { phong: { maNhaTro } },
-      kyThang,
-      trangThai: TrangThaiPhieuBaoPhi.NHAP,
-      loaiPhieu: LoaiPhieu.DINH_KY,
-    },
-    select: { maPhieu: true },
-  });
-  for (const d of draftRows) {
-    await prisma.$transaction((tx) => recalculateDraftMetersInTx(tx, d.maPhieu));
-  }
+  if (!query.trangThai || query.trangThai === TrangThaiPhieuBaoPhi.NHAP) {
+    if (!query.loaiPhieu || query.loaiPhieu === LoaiPhieu.DINH_KY) {
+      const draftRows = await prisma.phieuBaoPhi.findMany({
+        where: {
+          hopDong: { phong: { maNhaTro } },
+          kyThang,
+          trangThai: TrangThaiPhieuBaoPhi.NHAP,
+          loaiPhieu: LoaiPhieu.DINH_KY,
+        },
+        select: { maPhieu: true },
+      });
+      for (const d of draftRows) {
+        await prisma.$transaction((tx) => recalculateDraftMetersInTx(tx, d.maPhieu));
+      }
+    }
 
-  const liquidationDrafts = await prisma.phieuBaoPhi.findMany({
-    where: {
-      hopDong: { phong: { maNhaTro } },
-      kyThang,
-      trangThai: TrangThaiPhieuBaoPhi.NHAP,
-      loaiPhieu: LoaiPhieu.THANH_LY,
-    },
-    select: { maPhieu: true, maHopDong: true },
-  });
-  for (const d of liquidationDrafts) {
-    await prisma.$transaction((tx) => syncLiquidationOldDebtInTx(tx, d.maHopDong, d.maPhieu));
+    if (!query.loaiPhieu || query.loaiPhieu === LoaiPhieu.THANH_LY) {
+      const liquidationDrafts = await prisma.phieuBaoPhi.findMany({
+        where: {
+          hopDong: { phong: { maNhaTro } },
+          kyThang,
+          trangThai: TrangThaiPhieuBaoPhi.NHAP,
+          loaiPhieu: LoaiPhieu.THANH_LY,
+        },
+        select: { maPhieu: true, maHopDong: true },
+      });
+      for (const d of liquidationDrafts) {
+        await prisma.$transaction((tx) => syncLiquidationOldDebtInTx(tx, d.maHopDong, d.maPhieu));
+      }
+    }
   }
 
   const rows = await prisma.phieuBaoPhi.findMany({
@@ -596,42 +732,7 @@ export async function listPhieuByNhaTro(
       ...(query.kyThang ? { kyThang: query.kyThang } : { kyThang }),
       ...(query.loaiPhieu ? { loaiPhieu: query.loaiPhieu } : {}),
     },
-    include: {
-      hopDong: {
-        include: {
-          phong: {
-            include: {
-              nhaTro: {
-                select: {
-                  maNhaTro: true,
-                  maTaiKhoan: true,
-                  tenNhaTro: true,
-                  soNgayHanThanhToan: true,
-                },
-              },
-            },
-          },
-          thanhVien: {
-            where: { ngayRoi: null },
-            include: { taiKhoan: { select: { soDienThoai: true } } },
-          },
-        },
-      },
-      chiTietPhieu: {
-        include: {
-          dichVu: true,
-          chiSoDienNuoc: {
-            select: {
-              maChiSo: true,
-              ngayGhi: true,
-              hinhAnhDien: true,
-              hinhAnhNuoc: true,
-            },
-          },
-        },
-      },
-      thanhToan: true,
-    },
+    include: INVOICE_SUMMARY_INCLUDE,
     orderBy: [{ trangThai: 'asc' }, { maPhieu: 'desc' }],
   });
 
@@ -666,7 +767,9 @@ export async function listPhieuByNhaTro(
     },
   });
 
+  const maxAllowedKy = addMonthsKyThang(todayVN.slice(0, 7), 1);
   const eligibleContracts = activeContracts.filter((hd) => {
+    if (kyThang > maxAllowedKy) return false;
     const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
     const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
     if (kyThang < startMonth) return false;
@@ -702,42 +805,7 @@ export async function listPhieuKhachThue(maTaiKhoan: number) {
         },
       },
     },
-    include: {
-      hopDong: {
-        include: {
-          phong: {
-            include: {
-              nhaTro: {
-                select: {
-                  maNhaTro: true,
-                  maTaiKhoan: true,
-                  tenNhaTro: true,
-                  soNgayHanThanhToan: true,
-                },
-              },
-            },
-          },
-          thanhVien: {
-            where: { ngayRoi: null },
-            include: { taiKhoan: { select: { soDienThoai: true } } },
-          },
-        },
-      },
-      chiTietPhieu: {
-        include: {
-          dichVu: true,
-          chiSoDienNuoc: {
-            select: {
-              maChiSo: true,
-              ngayGhi: true,
-              hinhAnhDien: true,
-              hinhAnhNuoc: true,
-            },
-          },
-        },
-      },
-      thanhToan: true,
-    },
+    include: INVOICE_SUMMARY_INCLUDE,
     orderBy: [{ kyThang: 'desc' }, { maPhieu: 'desc' }],
   });
 
@@ -837,7 +905,17 @@ export async function updateDraftPhieu(
       );
     }
 
+    const dieuChinhXoaIds = new Set(input.dieuChinhXoa ?? []);
+    if ((input.dieuChinhCapNhat ?? []).some((upd) => dieuChinhXoaIds.has(upd.maChiTiet))) {
+      throw new AppError(
+        400,
+        'DONG_PHIEU_TRUNG_LAP',
+        'Không thể vừa cập nhật vừa xóa cùng một dòng điều chỉnh.',
+      );
+    }
+
     const lineById = new Map(invoice.chiTietPhieu.map((ct) => [ct.maChiTiet, ct]));
+    const startMonth = dateToIsoDateOnly(invoice.hopDong.ngayBatDau).slice(0, 7);
 
     if (input.ghiChu !== undefined) {
       await tx.phieuBaoPhi.update({
@@ -874,6 +952,16 @@ export async function updateDraftPhieu(
           invoice.loaiPhieu === LoaiPhieu.THANH_LY
             ? 'Chỉ được điều chỉnh các dòng tiền phòng hoặc dịch vụ thuộc phiếu thanh lý.'
             : 'Chỉ được điều chỉnh các dòng dịch vụ thuộc phiếu này.',
+        );
+      }
+      if (
+        isMissingMeterLine(line, startMonth, invoice.kyThang) &&
+        upd.soTien !== toVnd(line.soTien)
+      ) {
+        throw new AppError(
+          400,
+          'THIEU_CHI_SO_CHOT',
+          `Khoản "${line.noiDung}" chưa có chỉ số chốt nên chưa thể sửa thành tiền.`,
         );
       }
       // Giữ nguyên soLuong và donGia mặc định để đối chiếu (2.3.1.19)
@@ -991,7 +1079,10 @@ export async function deleteDraftPhieu(maPhieu: number, maTaiKhoan: number) {
       });
       const filesToDelete: Array<string | null> = [
         ...handoverImages.map((img) => img.duongDan),
-        ...finalReadings.flatMap((cs) => [cs.hinhAnhDien, cs.hinhAnhNuoc]),
+        ...finalReadings.flatMap((cs) => [
+          ...normalizeMeterImages(cs.hinhAnhDien),
+          ...normalizeMeterImages(cs.hinhAnhNuoc),
+        ]),
       ];
 
       await tx.chiTietPhieu.deleteMany({ where: { maPhieu } });
@@ -1055,7 +1146,23 @@ export async function publishPhieu(
     const dueStr = addDaysDateOnly(todayVN, dueDays);
 
     if (invoice.loaiPhieu === LoaiPhieu.THANH_LY) {
-      if (invoice.hopDong.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
+      await tx.$queryRaw`
+        SELECT maHopDong FROM HOPDONG WHERE maHopDong = ${invoice.maHopDong} FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT maPhieu
+        FROM PHIEUBAOPHI
+        WHERE maHopDong = ${invoice.maHopDong}
+          AND trangThai <> ${TrangThaiPhieuBaoPhi.DA_BO}
+        ORDER BY maPhieu ASC
+        FOR UPDATE
+      `;
+
+      const currentContract = await tx.hopDong.findUnique({
+        where: { maHopDong: invoice.maHopDong },
+        select: { trangThai: true },
+      });
+      if (!currentContract || currentContract.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
         throw new AppError(
           409,
           'HOP_DONG_DA_THANH_LY',
@@ -1092,12 +1199,16 @@ export async function publishPhieu(
         });
       }
 
+      const prePublishInvoice = await fetchInvoiceWithRelations(tx, maPhieu);
+      const preSummary = computeInvoiceAmounts(prePublishInvoice!, todayVN);
+
       await tx.phieuBaoPhi.update({
         where: { maPhieu },
         data: {
           trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
           ngayPhatHanh: isoDateOnlyToDate(todayVN),
-          hanThanhToan: isoDateOnlyToDate(dueStr),
+          // Quyết định 4A: phiếu thanh lý tổng <= 0 tất toán ngay, không đặt hạn thanh toán
+          hanThanhToan: preSummary.tongTien <= 0 ? null : isoDateOnlyToDate(dueStr),
         },
       });
 
@@ -1122,18 +1233,21 @@ export async function publishPhieu(
 
       const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n);
       const tenPhong = refreshed!.hopDong.phong.tenPhong;
+      const phongUpper = formatTenPhongDisplay(tenPhong, true);
+      const phongLower = formatTenPhongDisplay(tenPhong, false);
+      const kyVi = formatKyThangVi(refreshed!.kyThang);
       const dueVi = dueStr.split('-').reverse().join('/');
       const noiDung =
         summary.tongTien > 0
-          ? `Phòng ${tenPhong} đã chốt thanh lý hợp đồng. Số tiền cần thanh toán thêm: ${fmtVnd(summary.tongTien)} đ, hạn thanh toán ${dueVi}.`
+          ? `${phongUpper} đã chốt thanh lý hợp đồng. Số tiền cần thanh toán thêm: ${fmtVnd(summary.tongTien)} đ, hạn thanh toán ${dueVi}.`
           : summary.tongTien < 0
-            ? `Phòng ${tenPhong} đã chốt thanh lý hợp đồng. Chủ trọ cần hoàn lại cho khách ${fmtVnd(Math.abs(summary.tongTien))} đ (phiếu đã tất toán).`
-            : `Phòng ${tenPhong} đã chốt thanh lý hợp đồng. Tổng công nợ sau khấu trừ cọc bằng 0 đ (đã tất toán).`;
+            ? `${phongUpper} đã chốt thanh lý hợp đồng. Chủ trọ cần hoàn lại cho khách ${fmtVnd(Math.abs(summary.tongTien))} đ (phiếu đã tất toán).`
+            : `${phongUpper} đã chốt thanh lý hợp đồng. Tổng công nợ sau khấu trừ cọc bằng 0 đ (đã tất toán).`;
 
       await createNotificationInTx(tx, {
         maNhaTro: refreshed!.hopDong.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.PHIEU_BAO_PHI,
-        tieuDe: `Phiếu thanh lý phòng ${tenPhong} kỳ ${refreshed!.kyThang}`,
+        tieuDe: `Phiếu thanh lý ${phongLower} (${kyVi})`,
         noiDung,
         maDoiTuong: maPhieu,
         recipientAccountIds: activeAccountIds,
@@ -1168,11 +1282,15 @@ export async function publishPhieu(
       .filter((tv) => tv.maTaiKhoan !== null)
       .map((tv) => tv.maTaiKhoan as number);
 
+    const phongUpper = formatTenPhongDisplay(refreshed!.hopDong.phong.tenPhong, true);
+    const phongLower = formatTenPhongDisplay(refreshed!.hopDong.phong.tenPhong, false);
+    const kyVi = formatKyThangVi(refreshed!.kyThang);
+
     await createNotificationInTx(tx, {
       maNhaTro: refreshed!.hopDong.phong.maNhaTro,
       loaiThongBao: LoaiThongBao.PHIEU_BAO_PHI,
-      tieuDe: `Phiếu báo phí phòng ${refreshed!.hopDong.phong.tenPhong} kỳ ${refreshed!.kyThang}`,
-      noiDung: `Phòng ${refreshed!.hopDong.phong.tenPhong} có phiếu báo phí kỳ ${refreshed!.kyThang} tổng tiền ${new Intl.NumberFormat('vi-VN').format(summary.tongTien)} đ, hạn thanh toán ${dueStr.split('-').reverse().join('/')}.`,
+      tieuDe: `Phiếu báo phí ${phongLower} (${kyVi})`,
+      noiDung: `${phongUpper} có phiếu báo phí ${kyVi} tổng tiền ${new Intl.NumberFormat('vi-VN').format(summary.tongTien)} đ, hạn thanh toán ${dueStr.split('-').reverse().join('/')}.`,
       maDoiTuong: maPhieu,
       recipientAccountIds: activeAccountIds,
     });
@@ -1196,6 +1314,15 @@ export async function adjustIssuedPhieu(
       );
     }
 
+    const beforeAmounts = computeInvoiceAmounts(beforeInvoice);
+    if (beforeInvoice.loaiPhieu === LoaiPhieu.THANH_LY && beforeAmounts.tongTien <= 0) {
+      throw new AppError(
+        409,
+        'PHIEU_DA_TAT_TOAN',
+        'Phiếu thanh lý có tổng tiền nhỏ hơn hoặc bằng 0 đ đã tất toán ngay khi phát hành nên không thể chỉnh sửa.',
+      );
+    }
+
     const confirmedCount = await tx.thanhToan.count({
       where: { maPhieu, trangThai: TrangThaiThanhToan.DA_XAC_NHAN },
     });
@@ -1204,6 +1331,15 @@ export async function adjustIssuedPhieu(
         409,
         'PHIEU_DA_CO_THANH_TOAN',
         'Phiếu đã có khoản thanh toán được xác nhận nên không thể chỉnh sửa hoặc hủy. Vui lòng tạo dòng điều chỉnh ở phiếu kỳ sau.',
+      );
+    }
+
+    const dieuChinhXoaIds = new Set(input.dieuChinhXoa ?? []);
+    if ((input.capNhatDong ?? []).some((upd) => dieuChinhXoaIds.has(upd.maChiTiet))) {
+      throw new AppError(
+        400,
+        'DONG_PHIEU_TRUNG_LAP',
+        'Không thể vừa cập nhật vừa xóa cùng một dòng điều chỉnh.',
       );
     }
 
@@ -1237,6 +1373,13 @@ export async function adjustIssuedPhieu(
           400,
           'SO_TIEN_KHONG_HOP_LE',
           'Dòng tiền phòng, dịch vụ và sự cố không được âm; để giảm tiền hãy thêm dòng Điều chỉnh âm.',
+        );
+      }
+      if (line.loaiKhoan === LoaiKhoan.DIEU_CHINH && upd.soTien === 0) {
+        throw new AppError(
+          400,
+          'SO_TIEN_KHONG_HOP_LE',
+          'Số tiền dòng điều chỉnh phải khác 0.',
         );
       }
       await tx.chiTietPhieu.update({
@@ -1273,6 +1416,13 @@ export async function adjustIssuedPhieu(
 
     const afterInvoice = await fetchInvoiceWithRelations(tx, maPhieu);
     const duLieuSau = buildInvoiceAuditSnapshot(afterInvoice!);
+    if (JSON.stringify(duLieuTruoc) === JSON.stringify(duLieuSau)) {
+      throw new AppError(
+        400,
+        'KHONG_CO_THAY_DOI',
+        'Không có thay đổi nào so với phiếu hiện tại.',
+      );
+    }
 
     await tx.nhatKyThayDoi.create({
       data: {
@@ -1289,11 +1439,13 @@ export async function adjustIssuedPhieu(
       .filter((tv) => tv.maTaiKhoan !== null)
       .map((tv) => tv.maTaiKhoan as number);
 
+    const phongLower = formatTenPhongDisplay(afterInvoice!.hopDong.phong.tenPhong, false);
+    const kyVi = formatKyThangVi(afterInvoice!.kyThang);
     await createNotificationInTx(tx, {
       maNhaTro: afterInvoice!.hopDong.phong.maNhaTro,
       loaiThongBao: LoaiThongBao.PHIEU_BAO_PHI,
-      tieuDe: `Điều chỉnh phiếu báo phí ${afterInvoice!.hopDong.phong.tenPhong} kỳ ${afterInvoice!.kyThang}`,
-      noiDung: `Phiếu báo phí phòng ${afterInvoice!.hopDong.phong.tenPhong} kỳ ${afterInvoice!.kyThang} đã được điều chỉnh. Lý do: ${input.lyDo}.`,
+      tieuDe: `Điều chỉnh phiếu báo phí ${phongLower} (${kyVi})`,
+      noiDung: `Phiếu báo phí ${phongLower} (${kyVi}) đã được điều chỉnh. Lý do: ${input.lyDo}.`,
       maDoiTuong: maPhieu,
       recipientAccountIds: activeAccountIds,
     });

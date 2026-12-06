@@ -35,6 +35,28 @@ interface ReAuthResult {
   hetHanSauGiay: number;
 }
 
+export interface DeleteAccountPreview {
+  cheDoXoa: 'XOA_TAI_KHOAN' | 'XOA_VAI_TRO_CHU_TRO';
+  giuTaiKhoanKhachThue: boolean;
+  coTheXoa: boolean;
+  lyDoChan: string | null;
+  thongKe: {
+    soNhaTro: number;
+    soPhong: number;
+    soPhongDangThue: number;
+    soPhongGiuCho: number;
+    soHopDongHieuLuc: number;
+    soHopDongCu: number;
+    soGiaoDichNganHang: number;
+  };
+}
+
+export interface DeleteAccountResult {
+  ok: true;
+  hanhDong: 'DA_XOA_TAI_KHOAN' | 'CHUYEN_KHACH_THUE';
+  session: Session | null;
+}
+
 export interface OtpTiming {
   guiLaiSauGiay: number;
   hetHanSauGiay: number;
@@ -210,8 +232,8 @@ export function createSessionClient(persist: (session: Session | null) => Promis
   let generation = 0;
 
   async function save(next: Session | null) {
-    await persist(next);
     session = next;
+    await persist(next);
   }
 
   async function setSession(next: Session | null) {
@@ -270,8 +292,11 @@ export function createSessionClient(persist: (session: Session | null) => Promis
     uploadImage(asset: PickedImageAsset, folder: UploadFolder = 'hop-dong') {
       return authenticated((current) => apiUploadImage(asset, folder, current.accessToken));
     },
-    getAccount() {
-      return authenticated((current) => apiRequest<Account>('/api/account/me', undefined, current.accessToken));
+    refreshMe() {
+      return updateSession(async (current) => {
+        const taiKhoan = await apiRequest<Account>('/api/account/me', undefined, current.accessToken, 'GET');
+        return { ...current, taiKhoan };
+      });
     },
     updateProfile(hoTen: string) {
       return updateSession(async (current) => {
@@ -292,18 +317,40 @@ export function createSessionClient(persist: (session: Session | null) => Promis
         matKhauHienTai,
       }, current.accessToken));
     },
+    getDeleteAccountPreview() {
+      return authenticated((current) =>
+        apiRequest<DeleteAccountPreview>('/api/account/delete-preview', undefined, current.accessToken, 'GET'),
+      );
+    },
+    async deleteLandlordAccount(reAuthToken: string): Promise<DeleteAccountResult> {
+      const startedAt = generation;
+      const result = await authenticated((current) =>
+        apiRequest<DeleteAccountResult>('/api/account/delete', {
+          reAuthToken,
+        }, current.accessToken, 'POST'),
+      );
+      if (startedAt === generation) {
+        await setSession(result.session);
+      }
+      return result;
+    },
     switchRole(vaiTro: VaiTro) {
       return updateSession((current) => apiRequest<Session>('/api/auth/switch-role', {
         vaiTro, refreshToken: current.refreshToken,
       }, current.accessToken));
     },
-    signOut() {
-      return updateSession(async (current) => {
-        await apiRequest('/api/auth/logout', {
-          refreshToken: current.refreshToken,
-        }, current.accessToken);
-        return null;
-      });
+    async signOut() {
+      const current = session;
+      generation++;
+      try {
+        if (current) {
+          await apiRequest('/api/auth/logout', {}, current.accessToken);
+        }
+      } catch {
+        // Luôn đăng xuất được trên thiết bị ngay cả khi mất mạng hoặc phiên đã hết hạn.
+      } finally {
+        await save(null);
+      }
     },
   };
 }

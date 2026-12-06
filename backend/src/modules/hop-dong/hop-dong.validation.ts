@@ -1,4 +1,4 @@
-import { HOP_DONG_CONFIG, TrangThaiHopDong } from '@lvtn/shared';
+import { BILLING_CONFIG, HOP_DONG_CONFIG, TrangThaiHopDong } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly } from '../../lib/date.js';
 import { isValidUploadPath } from '../../lib/upload.js';
@@ -93,7 +93,7 @@ export const nonNegativeIntSchema = (label: string) =>
     .number({ error: `${label} phải là số nguyên.` })
     .int(`${label} phải là số nguyên.`)
     .min(0, `${label} không được âm.`)
-    .max(999_999_999, `${label} vượt quá giới hạn.`);
+    .max(99_999_999, `${label} vượt quá giới hạn.`);
 
 const positiveIdSchema = (label: string) =>
   z
@@ -108,26 +108,20 @@ const uploadPathSchema = z
     message: 'Đường dẫn hình ảnh không hợp lệ.',
   });
 
-export const optionalUploadPathSchema = z
-  .union([z.string({ error: 'Đường dẫn hình ảnh phải là chuỗi.' }), z.null()])
-  .optional()
-  .transform((val, ctx) => {
-    if (val === undefined || val === null) {
-      return val;
-    }
-    const trimmed = val.trim();
-    if (trimmed.length === 0) {
-      return null;
-    }
-    if (!isValidUploadPath(trimmed)) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Đường dẫn hình ảnh không hợp lệ.',
-      });
-      return z.NEVER;
-    }
-    return trimmed;
-  });
+export function optionalMeterImagesSchema(label: string) {
+  return z
+    .union([
+      z
+        .array(uploadPathSchema, { error: `${label} phải là danh sách đường dẫn ảnh.` })
+        .max(
+          BILLING_CONFIG.METER_MAX_IMAGES,
+          `${label} chỉ được đính kèm tối đa ${BILLING_CONFIG.METER_MAX_IMAGES} ảnh.`,
+        ),
+      z.null(),
+    ])
+    .optional()
+    .transform((val) => (val === null ? [] : val));
+}
 
 export const imageListSchema = (label: string) =>
   z
@@ -167,8 +161,8 @@ const dichVuListSchema = z
 const chiSoBanDauSchema = z.object({
   chiSoDien: nonNegativeIntSchema('Chỉ số điện ban đầu').nullable().optional(),
   chiSoNuoc: nonNegativeIntSchema('Chỉ số nước ban đầu').nullable().optional(),
-  hinhAnhDien: optionalUploadPathSchema,
-  hinhAnhNuoc: optionalUploadPathSchema,
+  hinhAnhDien: optionalMeterImagesSchema('Ảnh công tơ điện ban đầu'),
+  hinhAnhNuoc: optionalMeterImagesSchema('Ảnh công tơ nước ban đầu'),
 });
 
 const createMemberSchema = z.object({

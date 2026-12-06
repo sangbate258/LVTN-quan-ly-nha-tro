@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type PropsWithChildren,
 } from 'react';
@@ -20,6 +21,9 @@ interface NhaTroContextValue {
   selectedHouseId: number | null;
   loading: boolean;
   error: string;
+  switcherVisible: boolean;
+  openSwitcher: () => void;
+  closeSwitcher: () => void;
   refreshHouses: (preferHouseId?: number) => Promise<void>;
   selectHouse: (maNhaTro: number) => Promise<void>;
 }
@@ -30,6 +34,9 @@ const DEFAULT_VALUE: NhaTroContextValue = {
   selectedHouseId: null,
   loading: false,
   error: '',
+  switcherVisible: false,
+  openSwitcher: () => undefined,
+  closeSwitcher: () => undefined,
   refreshHouses: async () => undefined,
   selectHouse: async () => undefined,
 };
@@ -56,37 +63,54 @@ function NhaTroSessionProvider({
   const [selectedHouseId, setSelectedHouseId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [switcherVisible, setSwitcherVisible] = useState(false);
+  const seqRef = useRef(0);
+  const selectedIdRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      seqRef.current += 1;
+    };
+  }, []);
 
   const fetchHouseState = useCallback(
     async (preferHouseId?: number) => {
-      const storedId = preferHouseId ?? (await readSelectedHouseId(userId));
+      const seq = ++seqRef.current;
       const res = await listNhaTro(request);
-      const nextId = pickSelectedHouseId(res.danhSach, storedId);
+      if (!mountedRef.current || seq !== seqRef.current) return null;
+
+      // Đọc ưu tiên nhà hiện tại SAU khi API về để thao tác selectHouse giữa lúc đang tải không bị ghi đè ngược.
+      const preferred =
+        preferHouseId ?? selectedIdRef.current ?? (await readSelectedHouseId(userId));
+      if (!mountedRef.current || seq !== seqRef.current) return null;
+
+      const nextId = pickSelectedHouseId(res.danhSach, preferred);
+      selectedIdRef.current = nextId;
       await persistSelectedHouseId(userId, nextId);
+      if (!mountedRef.current || seq !== seqRef.current) return null;
+
       return { houses: res.danhSach, nextId };
     },
     [request, userId],
   );
 
   useEffect(() => {
-    let active = true;
     void fetchHouseState()
       .then((res) => {
-        if (!active) return;
+        if (!res) return;
         setHouses(res.houses);
         setSelectedHouseId(res.nextId);
         setError('');
       })
       .catch((err) => {
-        if (!active) return;
-        setError(errorMessage(err));
+        if (mountedRef.current) setError(errorMessage(err));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (mountedRef.current) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
   }, [fetchHouseState]);
 
   const refreshHouses = useCallback(
@@ -95,12 +119,13 @@ function NhaTroSessionProvider({
       setError('');
       try {
         const res = await fetchHouseState(preferHouseId);
+        if (!res) return;
         setHouses(res.houses);
         setSelectedHouseId(res.nextId);
       } catch (err) {
-        setError(errorMessage(err));
+        if (mountedRef.current) setError(errorMessage(err));
       } finally {
-        setLoading(false);
+        if (mountedRef.current) setLoading(false);
       }
     },
     [fetchHouseState],
@@ -108,6 +133,7 @@ function NhaTroSessionProvider({
 
   const selectHouse = useCallback(
     async (maNhaTro: number) => {
+      selectedIdRef.current = maNhaTro;
       setSelectedHouseId(maNhaTro);
       await persistSelectedHouseId(userId, maNhaTro);
     },
@@ -119,6 +145,9 @@ function NhaTroSessionProvider({
     [houses, selectedHouseId],
   );
 
+  const openSwitcher = useCallback(() => setSwitcherVisible(true), []);
+  const closeSwitcher = useCallback(() => setSwitcherVisible(false), []);
+
   const value = useMemo<NhaTroContextValue>(
     () => ({
       houses,
@@ -126,10 +155,24 @@ function NhaTroSessionProvider({
       selectedHouseId,
       loading,
       error,
+      switcherVisible,
+      openSwitcher,
+      closeSwitcher,
       refreshHouses,
       selectHouse,
     }),
-    [houses, selectedHouse, selectedHouseId, loading, error, refreshHouses, selectHouse],
+    [
+      houses,
+      selectedHouse,
+      selectedHouseId,
+      loading,
+      error,
+      switcherVisible,
+      openSwitcher,
+      closeSwitcher,
+      refreshHouses,
+      selectHouse,
+    ],
   );
 
   return <NhaTroContext.Provider value={value}>{children}</NhaTroContext.Provider>;

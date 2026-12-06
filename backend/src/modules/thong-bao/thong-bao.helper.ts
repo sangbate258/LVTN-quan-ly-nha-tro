@@ -1,5 +1,5 @@
 import type { LoaiThongBao } from '@lvtn/shared';
-import type { DbClient } from '../../lib/prisma.js';
+import { registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
 import { getPushSender, type PushPayload } from '../../lib/push.js';
 
 export interface CreateNotificationInput {
@@ -66,15 +66,17 @@ export async function createNotificationInTx(
     .map((row) => row.maThietBiNhanThongBao ?? '')
     .filter((token) => token.trim().length > 0);
 
-  // Quy ước triển khai §Log an toàn: đẩy thông báo ngoài thiết bị nếu lỗi không làm hỏng nghiệp vụ.
-  await dispatchPushBestEffort(tokens, {
-    maThongBao: created.maThongBao,
-    maNhaTro: input.maNhaTro,
-    loaiThongBao: input.loaiThongBao,
-    tieuDe: input.tieuDe,
-    noiDung: input.noiDung,
-    maDoiTuong: input.maDoiTuong ?? null,
-  });
+  // Chỉ đẩy thông báo sau khi transaction DB commit thành công để tránh push ma nếu rollback.
+  registerPostCommitHook(() =>
+    dispatchPushBestEffort(tokens, {
+      maThongBao: created.maThongBao,
+      maNhaTro: input.maNhaTro,
+      loaiThongBao: input.loaiThongBao,
+      tieuDe: input.tieuDe,
+      noiDung: input.noiDung,
+      maDoiTuong: input.maDoiTuong ?? null,
+    }),
+  );
 
   return created.maThongBao;
 }

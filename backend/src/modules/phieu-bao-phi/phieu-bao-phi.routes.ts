@@ -25,6 +25,12 @@ nhaTroPhieuRouter.get('/', async (req: Request<NhaTroParams>, res) => {
 export const hopDongPhieuRouter = Router({ mergeParams: true });
 hopDongPhieuRouter.use(requireAuth, requireLandlordAccount);
 
+hopDongPhieuRouter.get('/', async (req: Request<HopDongParams>, res) => {
+  const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
+  const result = await phieuService.listPhieuByHopDong(maHopDong, req.auth!.maTaiKhoan);
+  res.json(result);
+});
+
 hopDongPhieuRouter.post('/', async (req: Request<HopDongParams>, res) => {
   const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
   const input = createManualPhieuSchema.parse(req.body);

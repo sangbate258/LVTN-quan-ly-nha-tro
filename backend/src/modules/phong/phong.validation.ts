@@ -31,13 +31,20 @@ const tenPhongField = z
   .min(1, 'Tên phòng không được để trống.')
   .max(50, 'Tên phòng tối đa 50 ký tự.');
 
-const khuDayField = optionalTrimmedText(50, 'Khu hoặc dãy');
+const khuDayField = z
+  .string({ error: 'Vui lòng nhập khu hoặc dãy.' })
+  .trim()
+  .min(1, 'Khu hoặc dãy không được để trống.')
+  .max(50, 'Khu hoặc dãy tối đa 50 ký tự.');
 
 const dienTichField = z
   .number({ error: 'Diện tích phải là số.' })
   .finite('Diện tích không hợp lệ.')
   .positive('Diện tích phải lớn hơn 0.')
   .max(9999.99, 'Diện tích tối đa 9999.99 m².')
+  .refine((val) => Number(val.toFixed(2)) === val, {
+    message: 'Diện tích tối đa 2 chữ số thập phân.',
+  })
   .nullable()
   .optional();
 
@@ -104,7 +111,7 @@ export const createPhongSchema = z.object({
 const updatePhongBodySchema = z
   .object({
     tenPhong: tenPhongField.optional(),
-    khuDay: khuDayField,
+    khuDay: khuDayField.optional(),
     dienTich: dienTichField,
     soNguoiToiDa: soNguoiToiDaField.optional(),
     giaThueNiemYet: giaThueNiemYetField.optional(),

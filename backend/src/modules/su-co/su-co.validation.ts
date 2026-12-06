@@ -54,10 +54,13 @@ export const createSuCoSchema = z.object({
 
 export type CreateSuCoInput = z.infer<typeof createSuCoSchema>;
 
+const emptyToUndefined = (v: unknown) =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+
 export const listSuCoQuerySchema = z.object({
-  trangThai: z.enum(TrangThaiSuCo).optional(),
-  maPhong: z.coerce.number().int().min(1).optional(),
-  benChiuChiPhi: z.enum(BenChiuChiPhi).optional(),
+  trangThai: z.preprocess(emptyToUndefined, z.enum(TrangThaiSuCo).optional()),
+  maPhong: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
+  benChiuChiPhi: z.preprocess(emptyToUndefined, z.enum(BenChiuChiPhi).optional()),
 });
 
 export type ListSuCoQuery = z.infer<typeof listSuCoQuerySchema>;

@@ -1,6 +1,19 @@
+import { TrangThaiHopDong, TrangThaiPhong } from '@lvtn/shared';
 import { Prisma, type NhaTro } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
-import { prisma, type DbClient } from '../../lib/prisma.js';
+import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
+import { safeUnlinkUploadFiles } from '../../lib/upload.js';
+import { cascadeDeletePhongsInTx } from '../phong/phong.service.js';
+
+export interface NhaTroCounts {
+  phong: number;
+  dichVu: number;
+  khoanThuChi: number;
+  thongBao: number;
+  phongDangThue: number;
+  phongGiuCho: number;
+  hopDongHieuLuc: number;
+}
 
 export interface NhaTroDto {
   maNhaTro: number;
@@ -10,9 +23,15 @@ export interface NhaTroDto {
   ngayLapPhieu: number;
   soNgayHanThanhToan: number;
   soPhong: number;
+  soDichVu: number;
+  soKhoanThuChi: number;
+  soThongBao: number;
+  soPhongDangThue: number;
+  soPhongGiuCho: number;
+  coTheXoa: boolean;
 }
 
-function serializeNhaTro(item: NhaTro, soPhong: number): NhaTroDto {
+function serializeNhaTro(item: NhaTro, counts: NhaTroCounts): NhaTroDto {
   return {
     maNhaTro: item.maNhaTro,
     maTaiKhoan: item.maTaiKhoan,
@@ -20,7 +39,16 @@ function serializeNhaTro(item: NhaTro, soPhong: number): NhaTroDto {
     diaChi: item.diaChi,
     ngayLapPhieu: item.ngayLapPhieu,
     soNgayHanThanhToan: item.soNgayHanThanhToan,
-    soPhong,
+    soPhong: counts.phong,
+    soDichVu: counts.dichVu,
+    soKhoanThuChi: counts.khoanThuChi,
+    soThongBao: counts.thongBao,
+    soPhongDangThue: counts.phongDangThue,
+    soPhongGiuCho: counts.phongGiuCho,
+    coTheXoa:
+      counts.phongDangThue === 0 &&
+      counts.phongGiuCho === 0 &&
+      counts.hopDongHieuLuc === 0,
   };
 }
 
@@ -43,21 +71,103 @@ export async function assertNhaTroOwnership(
   return nhaTro;
 }
 
+const NHA_TRO_COUNT_INCLUDE = {
+  _count: { select: { phong: true, dichVu: true, khoanThuChi: true, thongBao: true } },
+} as const;
+
+export async function loadBlockingCountsByHouseIds(
+  houseIds: number[],
+  db: DbClient = prisma,
+): Promise<Map<number, { phongDangThue: number; phongGiuCho: number; hopDongHieuLuc: number }>> {
+  const map = new Map<
+    number,
+    { phongDangThue: number; phongGiuCho: number; hopDongHieuLuc: number }
+  >();
+  if (houseIds.length === 0) return map;
+
+  for (const id of houseIds) {
+    map.set(id, { phongDangThue: 0, phongGiuCho: 0, hopDongHieuLuc: 0 });
+  }
+
+  const [roomGroups, activeContracts] = await Promise.all([
+    db.phong.groupBy({
+      by: ['maNhaTro', 'trangThai'],
+      where: {
+        maNhaTro: { in: houseIds },
+        trangThai: { in: [TrangThaiPhong.DANG_THUE, TrangThaiPhong.DA_GIU_CHO] },
+      },
+      _count: { _all: true },
+    }),
+    db.hopDong.findMany({
+      where: {
+        trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+        phong: { maNhaTro: { in: houseIds } },
+      },
+      select: { phong: { select: { maNhaTro: true } } },
+    }),
+  ]);
+
+  for (const group of roomGroups) {
+    const entry = map.get(group.maNhaTro);
+    if (!entry) continue;
+    if (group.trangThai === TrangThaiPhong.DANG_THUE) {
+      entry.phongDangThue = group._count._all;
+    } else if (group.trangThai === TrangThaiPhong.DA_GIU_CHO) {
+      entry.phongGiuCho = group._count._all;
+    }
+  }
+
+  for (const hd of activeContracts) {
+    const entry = map.get(hd.phong.maNhaTro);
+    if (entry) entry.hopDongHieuLuc += 1;
+  }
+
+  return map;
+}
+
 export async function listNhaTro(maTaiKhoan: number) {
   const rows = await prisma.nhaTro.findMany({
     where: { maTaiKhoan },
     orderBy: { maNhaTro: 'asc' },
-    include: { _count: { select: { phong: true } } },
+    include: NHA_TRO_COUNT_INCLUDE,
   });
+  const blockingMap = await loadBlockingCountsByHouseIds(rows.map((r) => r.maNhaTro));
+
   return {
-    danhSach: rows.map((row) => serializeNhaTro(row, row._count.phong)),
+    danhSach: rows.map((row) =>
+      serializeNhaTro(row, {
+        ...row._count,
+        ...(blockingMap.get(row.maNhaTro) ?? {
+          phongDangThue: 0,
+          phongGiuCho: 0,
+          hopDongHieuLuc: 0,
+        }),
+      }),
+    ),
   };
 }
 
 export async function getNhaTroDetail(maNhaTro: number, maTaiKhoan: number): Promise<NhaTroDto> {
   const nhaTro = await assertNhaTroOwnership(maNhaTro, maTaiKhoan);
-  const soPhong = await prisma.phong.count({ where: { maNhaTro } });
-  return serializeNhaTro(nhaTro, soPhong);
+  const [phong, dichVu, khoanThuChi, thongBao, blockingMap] = await Promise.all([
+    prisma.phong.count({ where: { maNhaTro } }),
+    prisma.dichVu.count({ where: { maNhaTro } }),
+    prisma.khoanThuChi.count({ where: { maNhaTro } }),
+    prisma.thongBao.count({ where: { maNhaTro } }),
+    loadBlockingCountsByHouseIds([maNhaTro]),
+  ]);
+  const blocking = blockingMap.get(maNhaTro) ?? {
+    phongDangThue: 0,
+    phongGiuCho: 0,
+    hopDongHieuLuc: 0,
+  };
+  return serializeNhaTro(nhaTro, {
+    phong,
+    dichVu,
+    khoanThuChi,
+    thongBao,
+    ...blocking,
+  });
 }
 
 export async function createNhaTro(
@@ -87,7 +197,15 @@ export async function createNhaTro(
         soNgayHanThanhToan: input.soNgayHanThanhToan,
       },
     });
-    return serializeNhaTro(created, 0);
+    return serializeNhaTro(created, {
+      phong: 0,
+      dichVu: 0,
+      khoanThuChi: 0,
+      thongBao: 0,
+      phongDangThue: 0,
+      phongGiuCho: 0,
+      hopDongHieuLuc: 0,
+    });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       throwDuplicateNameError();
@@ -126,9 +244,17 @@ export async function updateNhaTro(
     const updated = await prisma.nhaTro.update({
       where: { maNhaTro },
       data: input,
-      include: { _count: { select: { phong: true } } },
+      include: NHA_TRO_COUNT_INCLUDE,
     });
-    return serializeNhaTro(updated, updated._count.phong);
+    const blockingMap = await loadBlockingCountsByHouseIds([maNhaTro]);
+    return serializeNhaTro(updated, {
+      ...updated._count,
+      ...(blockingMap.get(maNhaTro) ?? {
+        phongDangThue: 0,
+        phongGiuCho: 0,
+        hopDongHieuLuc: 0,
+      }),
+    });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       throwDuplicateNameError();
@@ -137,46 +263,67 @@ export async function updateNhaTro(
   }
 }
 
+export async function cascadeDeleteNhaTrosInTx(
+  tx: DbClient,
+  houseIds: number[],
+): Promise<string[]> {
+  if (houseIds.length === 0) return [];
+
+  const rooms = await tx.phong.findMany({
+    where: { maNhaTro: { in: houseIds } },
+    select: { maPhong: true },
+  });
+  const uploadPaths = await cascadeDeletePhongsInTx(
+    tx,
+    rooms.map((r) => r.maPhong),
+  );
+
+  await tx.dichVu.deleteMany({ where: { maNhaTro: { in: houseIds } } });
+  await tx.khoanThuChi.deleteMany({ where: { maNhaTro: { in: houseIds } } });
+  await tx.thongBaoNguoiNhan.deleteMany({ where: { thongBao: { maNhaTro: { in: houseIds } } } });
+  await tx.thongBao.deleteMany({ where: { maNhaTro: { in: houseIds } } });
+  await tx.nhaTro.deleteMany({ where: { maNhaTro: { in: houseIds } } });
+
+  return uploadPaths;
+}
+
 export async function deleteNhaTro(maNhaTro: number, maTaiKhoan: number) {
-  try {
-    return await prisma.$transaction(async (tx) => {
-      const nhaTro = await assertNhaTroOwnership(maNhaTro, maTaiKhoan, tx);
-      // Khóa dòng nhà trọ để tránh phòng/dịch vụ được thêm song song ngay trước khi xóa
-      await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE`;
+  return prisma.$transaction(async (tx) => {
+    const nhaTro = await assertNhaTroOwnership(maNhaTro, maTaiKhoan, tx);
+    // Khóa dòng nhà trọ để tránh phòng hoặc hợp đồng được thêm song song ngay trước khi xóa
+    await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE`;
 
-      const [phong, dichVu, khoanThuChi, thongBao] = await Promise.all([
-        tx.phong.count({ where: { maNhaTro } }),
-        tx.dichVu.count({ where: { maNhaTro } }),
-        tx.khoanThuChi.count({ where: { maNhaTro } }),
-        tx.thongBao.count({ where: { maNhaTro } }),
-      ]);
+    const blockingMap = await loadBlockingCountsByHouseIds([maNhaTro], tx);
+    const blocking = blockingMap.get(maNhaTro) ?? {
+      phongDangThue: 0,
+      phongGiuCho: 0,
+      hopDongHieuLuc: 0,
+    };
 
-      const reasons: string[] = [];
-      if (phong > 0) reasons.push(`${phong} phòng`);
-      if (dichVu > 0) reasons.push(`${dichVu} dịch vụ`);
-      if (khoanThuChi > 0) reasons.push(`${khoanThuChi} khoản thu chi`);
-      if (thongBao > 0) reasons.push(`${thongBao} thông báo`);
+    const blockingReasons: string[] = [];
+    if (blocking.phongDangThue > 0) {
+      blockingReasons.push(`${blocking.phongDangThue} phòng đang thuê`);
+    } else if (blocking.hopDongHieuLuc > 0) {
+      blockingReasons.push(`${blocking.hopDongHieuLuc} hợp đồng hiệu lực`);
+    }
+    if (blocking.phongGiuCho > 0) {
+      blockingReasons.push(`${blocking.phongGiuCho} phòng đang giữ chỗ`);
+    }
 
-      if (reasons.length > 0) {
-        throw new AppError(
-          409,
-          'NHA_TRO_DA_CO_DU_LIEU',
-          `Không thể xóa nhà trọ "${nhaTro.tenNhaTro}" vì đang có ${reasons.join(', ')}.`,
-          { counts: { phong, dichVu, khoanThuChi, thongBao } },
-        );
-      }
-
-      await tx.nhaTro.delete({ where: { maNhaTro } });
-      return { ok: true, maNhaTro };
-    });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+    if (blockingReasons.length > 0) {
       throw new AppError(
         409,
-        'NHA_TRO_DA_CO_DU_LIEU',
-        'Không thể xóa nhà trọ vì đang có dữ liệu liên quan.',
+        'NHA_TRO_CON_PHONG_HOAT_DONG',
+        `Không thể xóa nhà trọ "${nhaTro.tenNhaTro}" vì đang có ${blockingReasons.join(', ')}. Hãy thanh lý hợp đồng và bỏ giữ chỗ trước.`,
+        { blocking },
       );
     }
-    throw error;
-  }
+
+    const uploadPaths = await cascadeDeleteNhaTrosInTx(tx, [maNhaTro]);
+
+    if (uploadPaths.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(uploadPaths));
+    }
+    return { ok: true, maNhaTro };
+  });
 }

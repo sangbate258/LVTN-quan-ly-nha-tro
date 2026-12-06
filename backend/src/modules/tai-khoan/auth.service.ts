@@ -461,6 +461,15 @@ export async function refreshSession(input: { refreshToken: string; vaiTro?: Vai
     throw new AppError(401, 'PHIEN_HET_HAN', 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
   }
 
+  // Khi tự làm mới phiên (không chuyển vai trò tường minh): tài khoản 2 vai trò vừa rời hết
+  // hợp đồng thuê thì rơi về giao diện Chủ trọ thay vì 403 đăng xuất.
+  if (input.vaiTro === undefined && claims.vaiTro === VaiTro.KHACH_THUE && tk.laChuTro) {
+    const laKhachThue = await hasKhachThueRole(tk);
+    if (!laKhachThue) {
+      return issueSession(tk, VaiTro.CHU_TRO);
+    }
+  }
+
   return checkRoleAndIssueSession(tk, input.vaiTro ?? claims.vaiTro);
 }
 

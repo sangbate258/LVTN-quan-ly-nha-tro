@@ -1,9 +1,10 @@
 // SCR-16
-import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { setStringAsync } from 'expo-clipboard';
+import { Link, useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Body, Button, FormError, FormStatus, Screen } from '@/components/auth-ui';
+import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
   Card,
@@ -12,8 +13,8 @@ import {
   InfoBanner,
   KeyValueRow,
   LoadingBox,
+  SectionHeader,
   StatusBadge,
-  copyText,
 } from '@/components/property-ui';
 import { ReAuthModal } from '@/components/re-auth-modal';
 import { useAuthAction } from '@/hooks/use-auth-action';
@@ -26,6 +27,45 @@ import {
   type WebhookConfigDto,
   type WebhookConnectDto,
 } from '@/lib/property-api';
+
+function WebhookCopyButton({
+  label,
+  value,
+  sensitive = false,
+}: {
+  label: string;
+  value: string;
+  sensitive?: boolean;
+}) {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+
+  useEffect(() => {
+    if (status !== 'copied') return;
+    const timer = setTimeout(() => setStatus('idle'), 1500);
+    return () => clearTimeout(timer);
+  }, [status]);
+
+  async function handleCopy() {
+    if (status === 'copied') return;
+    const copied = await setStringAsync(value, {
+      android: { isSensitive: sensitive },
+    }).catch(() => false);
+    setStatus(copied ? 'copied' : 'manual');
+  }
+
+  return (
+    <>
+      <Button
+        title={status === 'copied' ? 'Đã sao chép' : `Sao chép ${label}`}
+        variant={status === 'copied' ? 'success' : 'secondary'}
+        onPress={() => void handleCopy()}
+      />
+      {status === 'manual' ? (
+        <FormError message={`Hãy chọn nội dung ${label} để sao chép thủ công.`} />
+      ) : null}
+    </>
+  );
+}
 
 export default function WebhookScreen() {
   const router = useRouter();
@@ -90,9 +130,6 @@ export default function WebhookScreen() {
           daKetNoi: true,
           webhookUrl: res.webhookUrl,
         });
-        setStatusMessage(
-          'Đã tạo và kích hoạt kết nối Webhook. Hãy sao chép thông tin dưới đây rồi bấm Hoàn tất.',
-        );
       } else {
         await disconnectWebhook(request, reAuthToken);
         setCreatedSecret(null);
@@ -104,18 +141,9 @@ export default function WebhookScreen() {
     });
   }
 
-  async function handleCopy(label: string, text: string) {
-    const outcome = await copyText(text);
-    if (outcome === 'copied') {
-      setStatusMessage(`Đã sao chép ${label}.`);
-    } else if (outcome === 'manual') {
-      setStatusMessage(`Vui lòng chạm giữ vào ${label} để sao chép thủ công.`);
-    }
-  }
-
   if (loading) {
     return (
-      <Screen title="Biến động số dư">
+      <Screen title="Biến động số dư" hideTitle>
         <LoadingBox label="Đang tải cấu hình Webhook…" />
       </Screen>
     );
@@ -123,7 +151,7 @@ export default function WebhookScreen() {
 
   if (loadError || !config) {
     return (
-      <Screen title="Biến động số dư">
+      <Screen title="Biến động số dư" hideTitle>
         <ErrorRetryBox
           message={loadError || 'Không tải được cấu hình Webhook.'}
           onRetry={retryLoad}
@@ -133,8 +161,36 @@ export default function WebhookScreen() {
   }
 
   return (
-    <Screen title="Kết nối biến động số dư">
-      <InfoBanner message="Khi kết nối với dịch vụ thông báo biến động số dư bên ngoài, giao dịch chuyển khoản đúng mã tham chiếu sẽ được tự động khớp cho mọi nhà trọ của bạn. Ứng dụng không đăng nhập tài khoản ngân hàng của bạn." />
+    <Screen title="Kết nối biến động số dư" hideTitle>
+      <InfoBanner message="Kết nối biến động số dư để tự động gạch nợ khi khách chuyển khoản" />
+
+      <Card>
+        <SectionHeader title="Hướng dẫn SePay" />
+        <Link
+          href="https://docs.sepay.vn/dang-ky-sepay.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={styles.guideLink}
+        >
+          Đăng ký tài khoản SePay
+        </Link>
+        <Link
+          href="https://docs.sepay.vn/tich-hop-webhooks.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={styles.guideLink}
+        >
+          Cài đặt webhook trên SePay
+        </Link>
+        <Body>
+          Trong SePay, chọn Tiền vào, định dạng JSON và xác thực bằng API Key. Dán URL nhận Webhook
+          và API key Webhook do app cấp.
+        </Body>
+        <Body>
+          Sau khi lưu webhook trên SePay, mở menu ⋮ và chọn Gửi thử. Khi SePay báo thành công,
+          quay lại đây và bấm Hoàn tất.
+        </Body>
+      </Card>
 
       {!config.daThietLapNganHang ? (
         <View style={styles.gap}>
@@ -149,74 +205,69 @@ export default function WebhookScreen() {
         </View>
       ) : (
         <View style={styles.gap}>
-          <Card>
-            <StatusBadge
-              meta={
-                config.daKetNoi
-                  ? {
-                      label: 'Đã kết nối',
-                      bg: '#ECFDF5',
-                      border: '#047857',
-                      text: '#065F46',
-                    }
-                  : {
-                      label: 'Chưa kết nối',
-                      bg: '#F1F5F9',
-                      border: '#475569',
-                      text: '#334155',
-                    }
-              }
-            />
-            {config.daKetNoi && config.webhookUrl && !createdSecret ? (
-              <View style={styles.gap}>
-                <KeyValueRow
-                  label="Địa chỉ tiếp nhận (Webhook URL)"
-                  value={config.webhookUrl}
-                  selectable
-                />
+          {!createdSecret ? (
+            <Card>
+              <StatusBadge
+                meta={
+                  config.daKetNoi
+                    ? {
+                        label: 'Đã kết nối',
+                        bg: '#ECFDF5',
+                        border: '#A7F3D0',
+                        text: '#047857',
+                      }
+                    : {
+                        label: 'Chưa kết nối',
+                        bg: '#F1F5F9',
+                        border: '#CBD5E1',
+                        text: '#334155',
+                      }
+                }
+              />
+              {config.daKetNoi && config.webhookUrl ? (
+                <View style={styles.gap}>
+                  <KeyValueRow label="URL nhận Webhook" value={config.webhookUrl} selectable />
+                  <Body>
+                    API key Webhook chỉ hiển thị khi tạo khóa. Nếu làm mất khóa, hãy tạo lại khóa mới.
+                  </Body>
+                </View>
+              ) : !config.daKetNoi ? (
                 <Body>
-                  Vì lý do bảo mật, khóa xác thực không hiển thị lại sau khi rời màn hình này. Nếu bạn làm mất khóa, hãy tạo lại khóa mới.
+                  Hiện các khoản chuyển khoản của Khách thuê sẽ cần bạn xác nhận thủ công trên ứng
+                  dụng.
                 </Body>
-              </View>
-            ) : !config.daKetNoi ? (
-              <Body>
-                Hiện các khoản chuyển khoản của Khách thuê sẽ cần bạn xác nhận thủ công trên ứng dụng.
-              </Body>
-            ) : null}
-          </Card>
+              ) : null}
+            </Card>
+          ) : null}
 
           <FormStatus message={statusMessage} />
           <FormError message={actionError} />
 
           {createdSecret ? (
             <Card>
-              <InfoBanner
-                tone="warning"
-                message="Cấu hình đã được lưu ngay khi tạo khóa. Hãy sao chép cả Địa chỉ tiếp nhận và Khóa xác thực sang dịch vụ thông báo biến động số dư — khóa chỉ hiển thị một lần này."
-              />
               <KeyValueRow
-                label="Địa chỉ tiếp nhận (Webhook URL)"
+                label="URL nhận Webhook"
                 value={createdSecret.webhookUrl}
                 selectable
               />
-              <Button
-                title="Sao chép địa chỉ Webhook"
-                secondary
-                onPress={() => void handleCopy('địa chỉ Webhook', createdSecret.webhookUrl)}
-              />
+              <WebhookCopyButton label="URL nhận Webhook" value={createdSecret.webhookUrl} />
               <KeyValueRow
-                label="Khóa xác thực Webhook"
+                label="API key Webhook"
                 value={createdSecret.khoaXacThucWebhook}
                 selectable
               />
-              <Button
-                title="Sao chép khóa xác thực"
-                secondary
-                onPress={() =>
-                  void handleCopy('khóa xác thực', createdSecret.khoaXacThucWebhook)
-                }
+              <WebhookCopyButton
+                label="API key Webhook"
+                value={createdSecret.khoaXacThucWebhook}
+                sensitive
               />
-              <Button title="Hoàn tất" onPress={() => router.back()} />
+              <Button
+                title="Hoàn tất"
+                onPress={() => {
+                  setCreatedSecret(null);
+                  setStatusMessage('');
+                }}
+              />
             </Card>
           ) : null}
 
@@ -248,6 +299,7 @@ export default function WebhookScreen() {
 
       <ConfirmDialog
         visible={confirmDisconnect}
+        destructive
         message="Bạn có chắc muốn ngắt kết nối thông báo biến động số dư? Khóa xác thực hiện tại sẽ bị vô hiệu hóa ngay lập tức."
         confirmTitle="Tiếp tục ngắt kết nối"
         onCancel={() => setConfirmDisconnect(false)}
@@ -268,4 +320,11 @@ export default function WebhookScreen() {
 
 const styles = StyleSheet.create({
   gap: { gap: 12 },
+  guideLink: {
+    color: theme.color.primary,
+    fontSize: theme.font.body,
+    fontWeight: '600',
+    paddingVertical: theme.space.small,
+    textDecorationLine: 'underline',
+  },
 });

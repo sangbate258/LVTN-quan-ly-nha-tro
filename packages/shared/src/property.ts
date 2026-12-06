@@ -84,3 +84,37 @@ export function findVietQrBankByBin(bin: string): VietQrBank | undefined {
 export function isValidVietQrBankBin(bin: string): boolean {
   return VIETQR_BANK_BY_BIN.has(bin);
 }
+
+export function taoTenPhong(tenGoc: string, soLuong: number): string[] {
+  const trimmed = tenGoc.trim();
+  if (soLuong === 1) return [trimmed || '1'];
+
+  const cumSo = trimmed.match(/[0-9]+$/)?.[0];
+  if (!cumSo) {
+    const laMaDay = /^[A-Za-z]+$/.test(trimmed);
+    const coPhanTachCuoi = /[-_/.\s]$/.test(trimmed);
+    const tienTo = !trimmed || laMaDay || coPhanTachCuoi ? trimmed : `${trimmed} `;
+    return Array.from({ length: soLuong }, (_, i) => `${tienTo}${i + 1}`);
+  }
+
+  const tienTo = trimmed.slice(0, -cumSo.length);
+  const giaTri = BigInt(cumSo);
+  const batDau = giaTri === 0n ? 1n : giaTri;
+  const doDai = giaTri === 0n && tienTo ? cumSo.length + 1 : cumSo.length;
+
+  return Array.from({ length: soLuong }, (_, i) => {
+    const soPhong = String(batDau + BigInt(i)).padStart(doDai, '0');
+    return `${tienTo}${soPhong}`;
+  });
+}
+
+/** Hiển thị tên phòng tự nhiên, tránh lặp 'Phòng Phòng 1' khi tên đã bắt đầu bằng 'Phòng'. */
+export function formatTenPhongDisplay(tenPhong: string, capitalize = true): string {
+  const norm = tenPhong.trim().normalize('NFC');
+  if (!norm) return capitalize ? 'Phòng' : 'phòng';
+  if (/^phòng(?:\s|$|\d)/i.test(norm)) {
+    const rest = norm.slice(5);
+    return capitalize ? `Phòng${rest}` : `phòng${rest}`;
+  }
+  return capitalize ? `Phòng ${norm}` : `phòng ${norm}`;
+}

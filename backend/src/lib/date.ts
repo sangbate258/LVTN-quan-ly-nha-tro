@@ -69,6 +69,13 @@ export function daysInMonthKyThang(kyThang: string): number {
   return new Date(Date.UTC(y!, m!, 0)).getUTCDate();
 }
 
+/** Định dạng chuỗi kỳ tháng YYYY-MM sang 'Tháng MM/YYYY' để hiển thị cho người dùng. */
+export function formatKyThangVi(kyThang: string): string {
+  const [y, m] = kyThang.split('-');
+  if (!y || !m) return kyThang;
+  return `Tháng ${m}/${y}`;
+}
+
 /** Parse thời điểm giao dịch (ISO có offset hoặc 'YYYY-MM-DD HH:mm:ss' theo +07:00 của SePay). */
 export function parseVietnamDateTime(raw: string): Date | null {
   const trimmed = raw.trim();

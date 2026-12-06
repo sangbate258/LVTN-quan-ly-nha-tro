@@ -1,8 +1,8 @@
 // SCR-22, SCR-64
-import { TrangThaiPhong } from '@lvtn/shared';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { LoaiPhieu, TrangThaiHopDong, TrangThaiPhieuBaoPhi, TrangThaiPhong } from '@lvtn/shared';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AccessUnavailableView,
@@ -13,8 +13,8 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { HoldRoomModal } from '@/components/hold-room-modal';
 import {
   Card,
+  DangerButton,
   ErrorRetryBox,
-  InfoBanner,
   KeyValueRow,
   LoadingBox,
   SectionHeader,
@@ -23,11 +23,30 @@ import {
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { formatDateVi } from '@/lib/contract-api';
+import {
+  createManualPhieu,
+  currentKyThangVN,
+  formatKyThangVi,
+  getInvoiceRefundAmount,
+  getPhieuStatusMeta,
+  isLiquidationRefundInvoice,
+  isLiquidationZeroSettlement,
+  listPhieuByHopDong,
+  shiftKyThang,
+  type HopDongPhieuListResponse,
+} from '@/lib/billing-api';
+import {
+  HOP_DONG_STATUS_META,
+  formatDateVi,
+  listHopDongByNhaTro,
+  type HopDongSummaryDto,
+} from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   PHONG_STATUS_META,
   boGiuChoPhong,
+  deletePhong,
+  formatTenPhongDisplay,
   formatVnd,
   getPhongDetail,
   moLaiPhong,
@@ -44,30 +63,45 @@ export default function PhongDetailScreen() {
   const { busy, error: actionError, run, setError: setActionError } = useAuthAction();
 
   const [room, setRoom] = useState<PhongDetailDto | null>(null);
+  const [pastContracts, setPastContracts] = useState<HopDongSummaryDto[]>([]);
+  const [roomBilling, setRoomBilling] = useState<HopDongPhieuListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
-  const [holdVisible, setHoldVisible] = useState(false);
+  const [holdMode, setHoldMode] = useState<'create' | 'edit' | null>(null);
   const [confirmAction, setConfirmAction] = useState<
-    'boGiuCho' | 'tamNgung' | 'moLai' | null
+    'boGiuCho' | 'tamNgung' | 'moLai' | 'xoaPhong' | null
   >(null);
 
   const invalidId = !Number.isInteger(maPhong) || maPhong <= 0;
 
   const fetchDetail = useCallback(async () => {
-    return getPhongDetail(request, maPhong);
+    const detail = await getPhongDetail(request, maPhong);
+    const [historyRes, billingRes] = await Promise.all([
+      listHopDongByNhaTro(request, detail.maNhaTro, {
+        maPhong: detail.maPhong,
+        trangThai: TrangThaiHopDong.DA_THANH_LY,
+      }).catch(() => ({ danhSach: [] as HopDongSummaryDto[] })),
+      detail.hopDongHienTai
+        ? listPhieuByHopDong(request, detail.hopDongHienTai.maHopDong).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    return { detail, pastContracts: historyRes.danhSach, roomBilling: billingRes };
   }, [request, maPhong]);
 
   useFocusEffect(
     useCallback(() => {
       if (invalidId) return;
       let active = true;
+      setStatusMessage('');
       void fetchDetail()
         .then((res) => {
           if (!active) return;
-          setRoom(res);
+          setRoom(res.detail);
+          setPastContracts(res.pastContracts);
+          setRoomBilling(res.roomBilling);
           setLoadError('');
           setAccessDenied(false);
         })
@@ -92,7 +126,9 @@ export default function PhongDetailScreen() {
     setAccessDenied(false);
     void fetchDetail()
       .then((res) => {
-        setRoom(res);
+        setRoom(res.detail);
+        setPastContracts(res.pastContracts);
+        setRoomBilling(res.roomBilling);
         setAccessDenied(false);
       })
       .catch((err) => {
@@ -102,6 +138,17 @@ export default function PhongDetailScreen() {
       .finally(() => setLoading(false));
   }
 
+  function handleCreateCurrentInvoice(targetKy: string) {
+    if (!room?.hopDongHienTai) return;
+    const maHopDong = room.hopDongHienTai.maHopDong;
+    void run(async () => {
+      setActionError('');
+      setStatusMessage('');
+      const created = await createManualPhieu(request, maHopDong, targetKy);
+      router.push(`/thu-phi/phieu/${created.maPhieu}`);
+    });
+  }
+
   function runStatusAction() {
     const mode = confirmAction;
     setConfirmAction(null);
@@ -109,7 +156,11 @@ export default function PhongDetailScreen() {
 
     void run(async () => {
       setStatusMessage('');
-      if (mode === 'boGiuCho') {
+      if (mode === 'xoaPhong') {
+        await deletePhong(request, room.maPhong);
+        await refreshHouses(room.maNhaTro);
+        router.back();
+      } else if (mode === 'boGiuCho') {
         const updated = await boGiuChoPhong(request, room.maPhong);
         setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
         setStatusMessage('Đã bỏ giữ chỗ; phòng đã trở về trạng thái Trống.');
@@ -122,13 +173,12 @@ export default function PhongDetailScreen() {
         setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
         setStatusMessage('Đã mở lại phòng về trạng thái Trống.');
       }
-      await refreshHouses(room.maNhaTro);
     });
   }
 
   if (invalidId) {
     return (
-      <Screen title="Chi tiết phòng">
+      <Screen title="Chi tiết phòng" hideTitle>
         <AccessUnavailableView message="Mã phòng không hợp lệ." />
       </Screen>
     );
@@ -136,7 +186,7 @@ export default function PhongDetailScreen() {
 
   if (loading && !room) {
     return (
-      <Screen title="Chi tiết phòng">
+      <Screen title="Chi tiết phòng" hideTitle>
         <LoadingBox label="Đang tải thông tin phòng…" />
       </Screen>
     );
@@ -144,7 +194,7 @@ export default function PhongDetailScreen() {
 
   if (loadError && !room) {
     return (
-      <Screen title="Chi tiết phòng">
+      <Screen title="Chi tiết phòng" hideTitle>
         {accessDenied ? (
           <AccessUnavailableView message={loadError} />
         ) : (
@@ -156,17 +206,20 @@ export default function PhongDetailScreen() {
 
   if (!room) {
     return (
-      <Screen title="Chi tiết phòng">
+      <Screen title="Chi tiết phòng" hideTitle>
         <AccessUnavailableView message="Không tìm thấy phòng." />
       </Screen>
     );
   }
 
+  const roomDisplay = formatTenPhongDisplay(room.tenPhong);
+
   return (
-    <Screen title={room.tenPhong}>
+    <Screen title={roomDisplay} hideTitle>
+      <Stack.Screen options={{ title: roomDisplay }} />
       <Card>
         <View style={styles.headerRow}>
-          <Text style={styles.roomTitle}>{room.tenPhong}</Text>
+          <Text style={styles.roomTitle}>{roomDisplay}</Text>
           <StatusBadge meta={PHONG_STATUS_META[room.trangThai]} />
         </View>
         {room.khuDay ? <KeyValueRow label="Khu / dãy" value={room.khuDay} /> : null}
@@ -223,12 +276,136 @@ export default function PhongDetailScreen() {
         </Card>
       ) : null}
 
+      {room.hopDongHienTai
+        ? (() => {
+            const kyThangHienTai = roomBilling?.kyThangHienTai ?? currentKyThangVN();
+            const draftLiquidation =
+              roomBilling?.danhSach.find(
+                (p) =>
+                  p.loaiPhieu === LoaiPhieu.THANH_LY &&
+                  p.trangThai === TrangThaiPhieuBaoPhi.NHAP,
+              ) ?? null;
+            const currentMonthInvoice =
+              roomBilling?.danhSach.find(
+                (p) => p.loaiPhieu === LoaiPhieu.DINH_KY && p.kyThang === kyThangHienTai,
+              ) ?? null;
+            const meterKyThang =
+              currentMonthInvoice &&
+              currentMonthInvoice.trangThai === TrangThaiPhieuBaoPhi.NHAP &&
+              currentMonthInvoice.thieuChiSo
+                ? shiftKyThang(currentMonthInvoice.kyThang, -1)
+                : kyThangHienTai;
+            const recentInvoices = (roomBilling?.danhSach ?? []).slice(0, 3);
+
+            return (
+              <Card>
+                <SectionHeader title="Thu phí & chỉ số phòng này" />
+                {draftLiquidation ? (
+                  <Button
+                    title="Mở phiếu thanh lý (Nháp)"
+                    disabled={busy}
+                    onPress={() => router.push(`/thu-phi/phieu/${draftLiquidation.maPhieu}`)}
+                  />
+                ) : currentMonthInvoice ? (
+                  <Button
+                    title={`Mở phiếu ${formatKyThangVi(kyThangHienTai)} (${getPhieuStatusMeta(currentMonthInvoice).label})`}
+                    disabled={busy}
+                    onPress={() => router.push(`/thu-phi/phieu/${currentMonthInvoice.maPhieu}`)}
+                  />
+                ) : roomBilling?.coTheLapPhieuKyHienTai ? (
+                  <Button
+                    title={`Lập phiếu báo phí ${formatKyThangVi(kyThangHienTai)}`}
+                    disabled={busy}
+                    onPress={() => handleCreateCurrentInvoice(kyThangHienTai)}
+                  />
+                ) : roomBilling ? (
+                  <Body>
+                    Kỳ {formatKyThangVi(kyThangHienTai)} chưa đến lịch lập phiếu định kỳ của hợp đồng
+                    này.
+                  </Body>
+                ) : null}
+
+                {roomBilling?.canChotChiSo ? (
+                  <Button
+                    title={
+                      currentMonthInvoice?.thieuChiSo
+                        ? `Chốt chỉ số thiếu (${formatKyThangVi(meterKyThang)})`
+                        : `Chốt chỉ số điện nước (${formatKyThangVi(meterKyThang)})`
+                    }
+                    secondary
+                    disabled={busy}
+                    onPress={() =>
+                      router.push(`/thu-phi/chi-so/${room.maPhong}?kyThang=${meterKyThang}`)
+                    }
+                  />
+                ) : null}
+
+                {recentInvoices.length > 0 ? (
+                  <View style={styles.recentWrap}>
+                    <Text style={styles.subHeading}>Phiếu báo phí gần đây</Text>
+                    {recentInvoices.map((inv) => {
+                      const amountLine = isLiquidationRefundInvoice(inv)
+                        ? `Hoàn lại cho khách ${formatVnd(getInvoiceRefundAmount(inv))}`
+                        : isLiquidationZeroSettlement(inv)
+                          ? 'Quyết toán 0 đ (bù trừ cọc)'
+                          : `Tổng ${formatVnd(inv.tongTien)}${
+                              inv.soConThieu > 0 ? ` · Còn thiếu ${formatVnd(inv.soConThieu)}` : ''
+                            }`;
+                      return (
+                        <Pressable
+                          key={inv.maPhieu}
+                          accessibilityRole="button"
+                          onPress={() => router.push(`/thu-phi/phieu/${inv.maPhieu}`)}
+                          style={({ pressed }) => [
+                            styles.invoiceRow,
+                            pressed && styles.invoiceRowPressed,
+                          ]}
+                        >
+                          <View style={styles.invoiceInfo}>
+                            <Text style={styles.invoiceTitle}>
+                              {inv.loaiPhieu === LoaiPhieu.THANH_LY
+                                ? `Phiếu thanh lý · ${formatKyThangVi(inv.kyThang)}`
+                                : formatKyThangVi(inv.kyThang)}
+                            </Text>
+                            <Text style={styles.invoiceMeta}>{amountLine}</Text>
+                          </View>
+                          <StatusBadge meta={getPhieuStatusMeta(inv)} />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </Card>
+            );
+          })()
+        : null}
+
+      {pastContracts.length > 0 ? (
+        <>
+          <SectionHeader title={`Lịch sử hợp đồng đã thanh lý (${pastContracts.length})`} />
+          {pastContracts.map((hd) => (
+            <Card key={hd.maHopDong} onPress={() => router.push(`/hop-dong/${hd.maHopDong}`)}>
+              <View style={styles.headerRow}>
+                <Text style={styles.historyTitle}>
+                  {hd.nguoiDungTen || 'Hợp đồng cũ'}
+                </Text>
+                <StatusBadge meta={HOP_DONG_STATUS_META[hd.trangThai]} />
+              </View>
+              <Body>
+                {formatDateVi(hd.ngayBatDau)} – {formatDateVi(hd.ngayChamDut ?? hd.ngayKetThuc)} ·{' '}
+                {formatVnd(hd.giaThue)} / tháng
+              </Body>
+            </Card>
+          ))}
+        </>
+      ) : null}
+
       <FormStatus message={statusMessage} />
       <FormError message={actionError} />
 
       <SectionHeader title="Thao tác" />
       <Button
-        title="Chỉnh sửa thông tin"
+        title="Chỉnh sửa thông tin phòng"
         secondary
         disabled={busy}
         onPress={() => router.push(`/phong/${room.maPhong}/sua`)}
@@ -248,7 +425,7 @@ export default function PhongDetailScreen() {
             onPress={() => {
               setActionError('');
               setStatusMessage('');
-              setHoldVisible(true);
+              setHoldMode('create');
             }}
           />
           <Button
@@ -272,6 +449,16 @@ export default function PhongDetailScreen() {
             onPress={() => router.push(`/phong/${room.maPhong}/lap-hop-dong`)}
           />
           <Button
+            title="Sửa ghi chú giữ chỗ"
+            secondary
+            disabled={busy}
+            onPress={() => {
+              setActionError('');
+              setStatusMessage('');
+              setHoldMode('edit');
+            }}
+          />
+          <Button
             title="Bỏ giữ chỗ"
             secondary
             disabled={busy}
@@ -282,10 +469,6 @@ export default function PhongDetailScreen() {
             }}
           />
         </View>
-      ) : null}
-
-      {room.trangThai === TrangThaiPhong.DANG_THUE ? (
-        <InfoBanner message="Phòng đang có hợp đồng còn hiệu lực. Trạng thái Đang thuê chỉ chuyển về Trống sau khi phát hành phiếu thanh lý hợp đồng." />
       ) : null}
 
       {room.trangThai === TrangThaiPhong.TAM_NGUNG ? (
@@ -300,37 +483,76 @@ export default function PhongDetailScreen() {
         />
       ) : null}
 
+      {room.coTheXoa ? (
+        <DangerButton
+          title="Xóa phòng"
+          disabled={busy}
+          onPress={() => {
+            setActionError('');
+            setStatusMessage('');
+            setConfirmAction('xoaPhong');
+          }}
+        />
+      ) : null}
+
       <HoldRoomModal
-        visible={holdVisible}
+        visible={holdMode !== null}
+        mode={holdMode ?? 'create'}
         maPhong={room.maPhong}
         tenPhong={room.tenPhong}
-        onCancel={() => setHoldVisible(false)}
+        initialNote={holdMode === 'edit' ? (room.ghiChuGiuCho ?? '') : ''}
+        onCancel={() => setHoldMode(null)}
         onSaved={(updated) => {
-          setHoldVisible(false);
+          const isEdit = holdMode === 'edit';
+          setHoldMode(null);
           setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
-          setStatusMessage('Đã đánh dấu giữ chỗ phòng.');
-          void refreshHouses(room.maNhaTro);
+          setStatusMessage(
+            isEdit ? 'Đã cập nhật ghi chú giữ chỗ.' : 'Đã đánh dấu giữ chỗ phòng.',
+          );
         }}
       />
 
       <ConfirmDialog
         visible={confirmAction !== null}
+        destructive={confirmAction === 'xoaPhong' || confirmAction === 'tamNgung'}
         message={
-          confirmAction === 'boGiuCho'
-            ? `Bỏ giữ chỗ phòng "${room.tenPhong}"? Ghi chú giữ chỗ sẽ bị xóa, ghi chú phòng được giữ nguyên và phòng trở về trạng thái Trống.`
-            : confirmAction === 'tamNgung'
-              ? `Tạm ngừng sử dụng phòng "${room.tenPhong}"? Trong thời gian tạm ngừng, phòng sẽ không nhận hợp đồng mới.`
-              : confirmAction === 'moLai'
-                ? `Mở lại phòng "${room.tenPhong}" về trạng thái Trống?`
-                : ''
+          confirmAction === 'xoaPhong'
+            ? room.coDuLieuLichSu
+              ? (() => {
+                  const historyParts = [
+                    room.thongKeDuLieuLichSu.hopDong > 0
+                      ? `${room.thongKeDuLieuLichSu.hopDong} hợp đồng cũ`
+                      : '',
+                    room.thongKeDuLieuLichSu.chiSo > 0
+                      ? `${room.thongKeDuLieuLichSu.chiSo} bản ghi chỉ số`
+                      : '',
+                    room.thongKeDuLieuLichSu.suCo > 0
+                      ? `${room.thongKeDuLieuLichSu.suCo} sự cố`
+                      : '',
+                  ].filter(Boolean);
+                  return `Cảnh báo: ${roomDisplay} từng có ${historyParts.join(', ')}. Xóa vĩnh viễn sẽ làm mất toàn bộ lịch sử hợp đồng, hóa đơn và doanh thu của phòng này trong báo cáo.\n\nNếu bạn muốn giữ lại lịch sử cũ, hãy chọn Tạm ngừng sử dụng thay vì xóa.`;
+                })()
+              : `Bạn có chắc muốn xóa vĩnh viễn ${roomDisplay}? Thao tác này không thể hoàn tác.`
+            : confirmAction === 'boGiuCho'
+              ? `Bỏ giữ chỗ ${roomDisplay}? Ghi chú giữ chỗ sẽ bị xóa, ghi chú phòng được giữ nguyên và phòng trở về trạng thái Trống.`
+              : confirmAction === 'tamNgung'
+                ? `Tạm ngừng sử dụng ${roomDisplay}? Trong thời gian tạm ngừng, phòng sẽ không nhận hợp đồng mới.`
+                : confirmAction === 'moLai'
+                  ? `Mở lại ${roomDisplay} về trạng thái Trống?`
+                  : ''
         }
         confirmTitle={
-          confirmAction === 'boGiuCho'
-            ? 'Xác nhận bỏ giữ chỗ'
-            : confirmAction === 'tamNgung'
-              ? 'Xác nhận tạm ngừng'
-              : 'Mở lại phòng'
+          busy
+            ? 'Đang xử lý…'
+            : confirmAction === 'xoaPhong'
+              ? 'Xóa phòng'
+              : confirmAction === 'boGiuCho'
+                ? 'Xác nhận bỏ giữ chỗ'
+                : confirmAction === 'tamNgung'
+                  ? 'Xác nhận tạm ngừng'
+                  : 'Mở lại phòng'
         }
+        busy={busy}
         onCancel={() => setConfirmAction(null)}
         onConfirm={runStatusAction}
       />
@@ -351,7 +573,51 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.color.text,
   },
+  historyTitle: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '700',
+    color: theme.color.text,
+  },
   actions: {
     gap: theme.space.medium,
+  },
+  recentWrap: {
+    gap: theme.space.small,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: theme.color.divider,
+  },
+  subHeading: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.color.muted,
+  },
+  invoiceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space.small,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: theme.radius.sm,
+    backgroundColor: theme.color.surfaceMuted,
+  },
+  invoiceRowPressed: {
+    opacity: 0.78,
+  },
+  invoiceInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  invoiceTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: theme.color.text,
+  },
+  invoiceMeta: {
+    fontSize: 13,
+    color: theme.color.muted,
+    fontVariant: ['tabular-nums'],
   },
 });

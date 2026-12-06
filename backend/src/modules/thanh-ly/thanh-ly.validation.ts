@@ -5,8 +5,8 @@ import {
   isoDateOnlySchema,
   nonNegativeIntSchema,
   optionalIsoDateOnlySchema,
+  optionalMeterImagesSchema,
   optionalTrimmedText,
-  optionalUploadPathSchema,
 } from '../hop-dong/hop-dong.validation.js';
 
 export const yeuCauTraPhongSchema = z.object({
@@ -28,8 +28,8 @@ export const createThanhLySchema = z.object({
     .default([]),
   chiSoDienCuoi: nonNegativeIntSchema('Chỉ số điện cuối kỳ').nullable().optional(),
   chiSoNuocCuoi: nonNegativeIntSchema('Chỉ số nước cuối kỳ').nullable().optional(),
-  hinhAnhDienCuoi: optionalUploadPathSchema,
-  hinhAnhNuocCuoi: optionalUploadPathSchema,
+  hinhAnhDienCuoi: optionalMeterImagesSchema('Ảnh công tơ điện cuối kỳ'),
+  hinhAnhNuocCuoi: optionalMeterImagesSchema('Ảnh công tơ nước cuối kỳ'),
 });
 
 export type CreateThanhLyInput = z.infer<typeof createThanhLySchema>;

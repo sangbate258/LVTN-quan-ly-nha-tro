@@ -5,6 +5,7 @@ import * as dichVuService from './dich-vu.service.js';
 import {
   createDichVuSchema,
   listDichVuQuerySchema,
+  updateDichVuSchema,
   updateDonGiaSchema,
 } from './dich-vu.validation.js';
 
@@ -39,8 +40,27 @@ dichVuRouter.patch('/:maDichVu/don-gia', async (req, res) => {
   res.json(result);
 });
 
+dichVuRouter.patch('/:maDichVu', async (req, res) => {
+  const maDichVu = parsePositiveIntParam(req.params.maDichVu, 'Mã dịch vụ');
+  const input = updateDichVuSchema.parse(req.body);
+  const result = await dichVuService.updateDichVu(maDichVu, req.auth!.maTaiKhoan, input);
+  res.json(result);
+});
+
 dichVuRouter.post('/:maDichVu/ngung', async (req, res) => {
   const maDichVu = parsePositiveIntParam(req.params.maDichVu, 'Mã dịch vụ');
   const result = await dichVuService.ngungDichVu(maDichVu, req.auth!.maTaiKhoan);
+  res.json(result);
+});
+
+dichVuRouter.post('/:maDichVu/mo-lai', async (req, res) => {
+  const maDichVu = parsePositiveIntParam(req.params.maDichVu, 'Mã dịch vụ');
+  const result = await dichVuService.moLaiDichVu(maDichVu, req.auth!.maTaiKhoan);
+  res.json(result);
+});
+
+dichVuRouter.delete('/:maDichVu', async (req, res) => {
+  const maDichVu = parsePositiveIntParam(req.params.maDichVu, 'Mã dịch vụ');
+  const result = await dichVuService.deleteDichVu(maDichVu, req.auth!.maTaiKhoan);
   res.json(result);
 });

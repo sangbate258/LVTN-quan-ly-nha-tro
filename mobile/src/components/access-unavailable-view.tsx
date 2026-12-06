@@ -29,7 +29,7 @@ export function AccessUnavailableView({
         <View style={styles.iconWrap}>
           <SymbolView
             name={{ ios: 'lock.shield', android: 'lock', web: 'lock' }}
-            size={32}
+            size={28}
             tintColor={color.error}
           />
         </View>
@@ -56,15 +56,15 @@ const styles = StyleSheet.create({
     paddingVertical: space.small,
   },
   iconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#FEF2F2',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: color.errorSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: '700',
     color: color.text,
     textAlign: 'center',

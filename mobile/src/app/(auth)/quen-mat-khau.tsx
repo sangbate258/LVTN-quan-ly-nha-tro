@@ -1,9 +1,10 @@
 // SCR-06
 import { AUTH_LIMITS } from '@lvtn/shared';
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { Stack, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 
-import { Body, Button, FormError, Screen, TextField } from '@/components/auth-ui';
+import { Button, FormError, Screen, TextField } from '@/components/auth-ui';
+import { Card } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { authRequest, type OtpRequired } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -15,6 +16,10 @@ export default function ForgotPasswordScreen() {
   const [soDienThoai, setPhone] = useState('');
   const [matKhauMoi, setPassword] = useState('');
   const [xacNhanMatKhauMoi, setConfirmation] = useState('');
+
+  useEffect(() => {
+    return () => setResetToken(null);
+  }, [setResetToken]);
 
   function submit() {
     void run(async () => {
@@ -32,32 +37,65 @@ export default function ForgotPasswordScreen() {
     });
   }
 
+  const screenTitle = resetToken ? 'Đặt lại mật khẩu' : 'Quên mật khẩu';
   return (
-    <Screen title={resetToken ? 'Đặt lại mật khẩu' : 'Quên mật khẩu'}>
-      {resetToken ? (
-        <>
-          <Body>Mật khẩu mới từ {AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến {AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.</Body>
-          <TextField label="Mật khẩu mới" secureTextEntry autoComplete="new-password"
-            value={matKhauMoi} onChangeText={setPassword} editable={!busy} />
-          <TextField label="Nhập lại mật khẩu mới" secureTextEntry autoComplete="new-password"
-            value={xacNhanMatKhauMoi} onChangeText={setConfirmation} editable={!busy} onSubmitEditing={submit} />
-        </>
-      ) : (
-        <TextField label="Số điện thoại đã đăng ký" autoComplete="tel" keyboardType="phone-pad"
-          value={soDienThoai} onChangeText={setPhone} editable={!busy} onSubmitEditing={submit} />
-      )}
-      <FormError message={error} />
-      <Button title={busy ? 'Đang xử lý…' : resetToken ? 'Đặt lại mật khẩu' : 'Gửi mã OTP'}
-        disabled={busy} onPress={submit} />
-      {resetToken && (
-        <Button title="Quay lại bước nhập số điện thoại" secondary disabled={busy} onPress={() => {
-          setResetToken(null);
-          setOtp(null);
-          setPassword('');
-          setConfirmation('');
-          setError('');
-        }} />
-      )}
+    <Screen title={screenTitle} hideTitle>
+      <Stack.Screen options={{ title: screenTitle }} />
+      <Card>
+        {resetToken ? (
+          <>
+            <TextField
+              label="Mật khẩu mới"
+              secureTextEntry
+              autoComplete="new-password"
+              helper={`Mật khẩu mới từ ${AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến ${AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.`}
+              value={matKhauMoi}
+              onChangeText={setPassword}
+              editable={!busy}
+            />
+            <TextField
+              label="Nhập lại mật khẩu mới"
+              secureTextEntry
+              autoComplete="new-password"
+              value={xacNhanMatKhauMoi}
+              onChangeText={setConfirmation}
+              editable={!busy}
+              onSubmitEditing={submit}
+            />
+          </>
+        ) : (
+          <TextField
+            label="Số điện thoại đã đăng ký"
+            placeholder="Nhập số điện thoại"
+            autoComplete="tel"
+            keyboardType="phone-pad"
+            value={soDienThoai}
+            onChangeText={setPhone}
+            editable={!busy}
+            onSubmitEditing={submit}
+          />
+        )}
+        <FormError message={error} />
+        <Button
+          title={busy ? 'Đang xử lý…' : resetToken ? 'Đặt lại mật khẩu' : 'Gửi mã OTP'}
+          disabled={busy}
+          onPress={submit}
+        />
+        {resetToken ? (
+          <Button
+            title="Quay lại bước nhập số điện thoại"
+            secondary
+            disabled={busy}
+            onPress={() => {
+              setResetToken(null);
+              setOtp(null);
+              setPassword('');
+              setConfirmation('');
+              setError('');
+            }}
+          />
+        ) : null}
+      </Card>
     </Screen>
   );
 }

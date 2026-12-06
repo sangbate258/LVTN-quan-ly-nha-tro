@@ -1,9 +1,12 @@
 // SCR-47
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { VaiTro } from '@lvtn/shared';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
+import { AccessUnavailableView } from '@/components/access-unavailable-view';
+import { Button, FormError, Screen, theme } from '@/components/auth-ui';
+import { DateInput } from '@/components/date-input';
 import {
   Card,
   Chip,
@@ -38,8 +41,21 @@ function monthBoundsFromOffset(offsetMonths: number): { tuNgay: string; denNgay:
 }
 
 export default function ThongKeScreen() {
+  const { session } = useAuth();
+  if (session && session.vaiTro !== VaiTro.CHU_TRO) {
+    return (
+      <Screen title="Thống kê thu chi" hideTitle>
+        <AccessUnavailableView message="Mục Thống kê thu chi chỉ dành cho tài khoản Chủ trọ." />
+      </Screen>
+    );
+  }
+  return <LandlordThongKeScreen />;
+}
+
+function LandlordThongKeScreen() {
+  const router = useRouter();
   const { request } = useAuth();
-  const { houses, selectedHouse, selectedHouseId } = useNhaTro();
+  const { houses, selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
 
   const [scope, setScope] = useState<'SELECTED' | 'ALL'>('ALL');
   const [preset, setPreset] = useState<PeriodPreset>('THIS_MONTH');
@@ -54,11 +70,23 @@ export default function ThongKeScreen() {
   );
 
   const [data, setData] = useState<ThongKeResponseDto | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [settledKey, setSettledKey] = useState('');
   const [filterError, setFilterError] = useState('');
+  const reqIdRef = useRef(0);
 
   const effectiveHouseId = scope === 'SELECTED' && selectedHouseId !== null ? selectedHouseId : null;
+  const scopeKey = `${effectiveHouseId ?? 'ALL'}:${range.tuNgay ?? ''}:${range.denNgay ?? ''}`;
+  const isStale = houses.length > 0 && settledKey !== scopeKey;
+  const effectiveLoading =
+    houseLoading && houses.length === 0
+      ? true
+      : houses.length === 0
+        ? false
+        : loading || isStale;
+  const visibleData = isStale ? null : data;
+  const visibleError = isStale ? '' : loadError;
 
   const fetchStats = useCallback(async () => {
     return getThongKe(request, {
@@ -69,32 +97,52 @@ export default function ThongKeScreen() {
   }, [effectiveHouseId, range.denNgay, range.tuNgay, request]);
 
   const reload = useCallback(() => {
+    if (houses.length === 0) return;
+    const reqId = ++reqIdRef.current;
+    const targetKey = scopeKey;
     setLoadError('');
+    setLoading(true);
     void fetchStats()
-      .then((res) => setData(res))
-      .catch((err) => setLoadError(errorMessage(err)))
-      .finally(() => setLoading(false));
-  }, [fetchStats]);
+      .then((res) => {
+        if (reqId !== reqIdRef.current) return;
+        setData(res);
+        setSettledKey(targetKey);
+      })
+      .catch((err) => {
+        if (reqId !== reqIdRef.current) return;
+        setLoadError(errorMessage(err));
+        setSettledKey(targetKey);
+      })
+      .finally(() => {
+        if (reqId === reqIdRef.current) setLoading(false);
+      });
+  }, [fetchStats, houses.length, scopeKey]);
 
   useFocusEffect(
     useCallback(() => {
+      if (houseLoading || houses.length === 0) return;
       let active = true;
+      const reqId = ++reqIdRef.current;
+      const targetKey = scopeKey;
       void fetchStats()
         .then((res) => {
-          if (!active) return;
+          if (!active || reqId !== reqIdRef.current) return;
           setData(res);
           setLoadError('');
+          setSettledKey(targetKey);
         })
         .catch((err) => {
-          if (active) setLoadError(errorMessage(err));
+          if (!active || reqId !== reqIdRef.current) return;
+          setLoadError(errorMessage(err));
+          setSettledKey(targetKey);
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && reqId === reqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
       };
-    }, [fetchStats]),
+    }, [fetchStats, houseLoading, houses.length, scopeKey]),
   );
 
   function selectPreset(next: PeriodPreset) {
@@ -141,7 +189,11 @@ export default function ThongKeScreen() {
       setFilterError('Từ ngày không được sau đến ngày.');
       return;
     }
-    setPreset('CUSTOM');
+    if (!tuNgay && !denNgay) {
+      setPreset('ALL');
+    } else {
+      setPreset('CUSTOM');
+    }
     setRange({ tuNgay, denNgay });
   }
 
@@ -151,11 +203,14 @@ export default function ThongKeScreen() {
       : 'Toàn bộ thời gian';
 
   return (
-    <Screen title="Thống kê thu chi">
-      {houses.length === 0 && !loading ? (
+    <Screen title="Thống kê thu chi" hideTitle>
+      {houseLoading && houses.length === 0 ? <LoadingBox label="Đang tải danh sách nhà trọ…" /> : null}
+      {!houseLoading && houses.length === 0 ? (
         <EmptyBox
           title="Chưa có nhà trọ"
           description="Tạo nhà trọ đầu tiên để theo dõi doanh thu và tình trạng phòng."
+          actionTitle="Tạo nhà trọ"
+          onAction={() => router.push('/nha-tro/them')}
         />
       ) : null}
 
@@ -199,19 +254,21 @@ export default function ThongKeScreen() {
 
             <View style={styles.dateRow}>
               <View style={styles.dateCol}>
-                <TextField
+                <DateInput
                   label="Từ ngày"
                   value={tuNgayText}
                   onChangeText={setTuNgayText}
-                  placeholder="DD/MM/YYYY"
+                  clearable
+                  maxDate={parseDateViToIso(denNgayText) ?? undefined}
                 />
               </View>
               <View style={styles.dateCol}>
-                <TextField
+                <DateInput
                   label="Đến ngày"
                   value={denNgayText}
                   onChangeText={setDenNgayText}
-                  placeholder="DD/MM/YYYY"
+                  clearable
+                  minDate={parseDateViToIso(tuNgayText) ?? undefined}
                 />
               </View>
             </View>
@@ -219,39 +276,80 @@ export default function ThongKeScreen() {
             <FormError message={filterError} />
           </Card>
 
-          {loading ? <LoadingBox /> : null}
-          {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
+          {effectiveLoading ? <LoadingBox /> : null}
+          {!effectiveLoading && visibleError ? (
+            <ErrorRetryBox message={visibleError} onRetry={reload} />
+          ) : null}
 
-          {!loading && !loadError && data ? (
+          {!effectiveLoading && !visibleError && visibleData ? (
             <>
+              <View style={styles.kpiGrid}>
+                <View style={styles.kpiTile}>
+                  <Text style={styles.kpiLabel}>Tổng thu</Text>
+                  <Text style={[styles.kpiValue, { color: color.success }]}>
+                    {formatVnd(visibleData.trongKy.tongThu)}
+                  </Text>
+                </View>
+                <View style={styles.kpiTile}>
+                  <Text style={styles.kpiLabel}>Tổng chi</Text>
+                  <Text style={[styles.kpiValue, { color: color.warning }]}>
+                    {formatVnd(visibleData.trongKy.tongChi)}
+                  </Text>
+                </View>
+                <View style={styles.kpiTile}>
+                  <Text style={styles.kpiLabel}>Chênh lệch</Text>
+                  <Text
+                    style={[
+                      styles.kpiValue,
+                      {
+                        color:
+                          visibleData.trongKy.chenhLech >= 0 ? color.primary : color.error,
+                      },
+                    ]}
+                  >
+                    {formatVnd(visibleData.trongKy.chenhLech)}
+                  </Text>
+                </View>
+                <View style={styles.kpiTile}>
+                  <Text style={styles.kpiLabel}>Công nợ phải thu</Text>
+                  <Text
+                    style={[
+                      styles.kpiValue,
+                      {
+                        color:
+                          visibleData.hienTai.tongCongNo > 0 ? color.error : color.text,
+                      },
+                    ]}
+                  >
+                    {formatVnd(visibleData.hienTai.tongCongNo)}
+                  </Text>
+                </View>
+              </View>
+
               <Card>
                 <SectionHeader
                   title="Thu chi trong kỳ"
-                  subtitle={`${data.boLoc.tenNhaTro ?? 'Tất cả nhà trọ'} • ${periodLabel}`}
+                  subtitle={`${visibleData.boLoc.tenNhaTro ?? 'Tất cả nhà trọ'} · ${periodLabel}`}
                 />
                 <KeyValueRow
                   label="Thực thu phiếu báo phí"
-                  value={formatVnd(data.trongKy.thucThuPhieu)}
+                  value={formatVnd(visibleData.trongKy.thucThuPhieu)}
                 />
                 <KeyValueRow
-                  label="• Tiền mặt / Chuyển khoản"
-                  value={`${formatVnd(data.trongKy.thucThuTienMat)} / ${formatVnd(data.trongKy.thucThuChuyenKhoan)}`}
+                  label="Tiền mặt / Chuyển khoản"
+                  value={`${formatVnd(visibleData.trongKy.thucThuTienMat)} / ${formatVnd(visibleData.trongKy.thucThuChuyenKhoan)}`}
                 />
                 <KeyValueRow
                   label="Tiền cọc đã dùng (thanh lý)"
-                  value={formatVnd(data.trongKy.tienCocDaDung)}
+                  value={formatVnd(visibleData.trongKy.tienCocDaDung)}
                 />
-                <KeyValueRow label="Thu khác" value={formatVnd(data.trongKy.thuKhac)} />
-                <KeyValueRow label="Chi khác" value={formatVnd(data.trongKy.chiKhac)} />
+                <KeyValueRow label="Thu khác" value={formatVnd(visibleData.trongKy.thuKhac)} />
+                <KeyValueRow label="Chi khác" value={formatVnd(visibleData.trongKy.chiKhac)} />
                 <KeyValueRow
                   label="Chi phí sự cố (Chủ trọ chịu)"
-                  value={formatVnd(data.trongKy.chiPhiSuCo)}
+                  value={formatVnd(visibleData.trongKy.chiPhiSuCo)}
                 />
-                <View style={styles.divider} />
-                <KeyValueRow label="Tổng thu" value={formatVnd(data.trongKy.tongThu)} />
-                <KeyValueRow label="Tổng chi" value={formatVnd(data.trongKy.tongChi)} />
-                <KeyValueRow label="Chênh lệch thu chi" value={formatVnd(data.trongKy.chenhLech)} />
-                {data.trongKy.tienCocDaDung < 0 ? (
+                {visibleData.trongKy.tienCocDaDung < 0 ? (
                   <InfoBanner message="Tiền cọc đã dùng âm do kỳ này có phiếu thanh lý hoàn thêm tiền phòng/chi trả cho khách." />
                 ) : null}
               </Card>
@@ -261,35 +359,34 @@ export default function ThongKeScreen() {
                   title="Tình hình hiện tại"
                   subtitle="Số liệu tức thời, không thay đổi theo bộ lọc ngày"
                 />
-                <KeyValueRow label="Công nợ phải thu" value={formatVnd(data.hienTai.tongCongNo)} />
                 <KeyValueRow
                   label="Phiếu còn nợ / Quá hạn"
-                  value={`${data.hienTai.soPhieuConNo} phiếu (${data.hienTai.soPhieuQuaHan} quá hạn)`}
+                  value={`${visibleData.hienTai.soPhieuConNo} phiếu (${visibleData.hienTai.soPhieuQuaHan} quá hạn)`}
                 />
                 <KeyValueRow
                   label="Tiền cọc đang giữ"
-                  value={formatVnd(data.hienTai.tienCocDangGiu)}
+                  value={formatVnd(visibleData.hienTai.tienCocDangGiu)}
                 />
                 <KeyValueRow
                   label="Sự cố đang mở"
-                  value={`${data.hienTai.soSuCoDangMo} yêu cầu`}
+                  value={`${visibleData.hienTai.soSuCoDangMo} yêu cầu`}
                 />
                 <KeyValueRow
                   label="Tình trạng phòng"
-                  value={`${data.hienTai.thongKePhong.dangThue}/${data.hienTai.thongKePhong.tongSoPhong} đang thuê (${data.hienTai.thongKePhong.tyLeLapDay}%)`}
+                  value={`${visibleData.hienTai.thongKePhong.dangThue}/${visibleData.hienTai.thongKePhong.tongSoPhong} đang thuê (${visibleData.hienTai.thongKePhong.tyLeLapDay}%)`}
                 />
                 <Text style={styles.roomBreakdown}>
-                  Trống: {data.hienTai.thongKePhong.trong} • Giữ chỗ:{' '}
-                  {data.hienTai.thongKePhong.daGiuCho} • Đang thuê:{' '}
-                  {data.hienTai.thongKePhong.dangThue} • Tạm ngưng:{' '}
-                  {data.hienTai.thongKePhong.tamNgung}
+                  Trống: {visibleData.hienTai.thongKePhong.trong} · Giữ chỗ:{' '}
+                  {visibleData.hienTai.thongKePhong.daGiuCho} · Đang thuê:{' '}
+                  {visibleData.hienTai.thongKePhong.dangThue} · Tạm ngừng:{' '}
+                  {visibleData.hienTai.thongKePhong.tamNgung}
                 </Text>
               </Card>
 
-              {data.theoNhaTro.length > 1 ? (
+              {visibleData.theoNhaTro.length > 1 ? (
                 <>
                   <SectionHeader title="Chi tiết theo từng nhà trọ" />
-                  {data.theoNhaTro.map((h) => (
+                  {visibleData.theoNhaTro.map((h) => (
                     <Card key={h.maNhaTro}>
                       <Text style={styles.houseName}>{h.tenNhaTro}</Text>
                       <KeyValueRow label="Thu / Chi trong kỳ" value={`${formatVnd(h.tongThu)} / ${formatVnd(h.tongChi)}`} />
@@ -308,12 +405,36 @@ export default function ThongKeScreen() {
   );
 }
 
-const { color, space } = theme;
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
+  kpiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  kpiTile: {
+    flexBasis: '48%',
+    flexGrow: 1,
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: radius.lg,
+    padding: 14,
+    gap: 4,
+  },
+  kpiLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: color.subtle,
+  },
+  kpiValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
-  dateRow: { flexDirection: 'row', gap: space.small },
-  dateCol: { flex: 1 },
-  divider: { height: 1, backgroundColor: color.disabled, marginVertical: 4 },
+  dateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
+  dateCol: { flexBasis: 224, flexGrow: 1 },
   roomBreakdown: { fontSize: 14, color: color.muted, lineHeight: 20 },
   houseName: { fontSize: 17, fontWeight: '700', color: color.text },
 });

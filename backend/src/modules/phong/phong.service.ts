@@ -1,8 +1,14 @@
-import { TrangThaiPhong } from '@lvtn/shared';
+import {
+  LoaiDoiTuongNhatKy,
+  TrangThaiHopDong,
+  TrangThaiPhong,
+  taoTenPhong,
+} from '@lvtn/shared';
 import { Prisma, type Phong } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
-import { prisma, type DbClient } from '../../lib/prisma.js';
+import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
+import { normalizeMeterImages, safeUnlinkUploadFiles } from '../../lib/upload.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import type { UpdatePhongInput } from './phong.validation.js';
 
@@ -10,7 +16,7 @@ export interface PhongDto {
   maPhong: number;
   maNhaTro: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   dienTich: number | null;
   soNguoiToiDa: number;
   giaThueNiemYet: number;
@@ -39,12 +45,8 @@ function compareNatural(a: string, b: string): number {
 }
 
 function comparePhongNatural(a: Pick<Phong, 'khuDay' | 'tenPhong'>, b: Pick<Phong, 'khuDay' | 'tenPhong'>): number {
-  if (a.khuDay && !b.khuDay) return -1;
-  if (!a.khuDay && b.khuDay) return 1;
-  if (a.khuDay && b.khuDay) {
-    const cmpKhu = compareNatural(a.khuDay, b.khuDay);
-    if (cmpKhu !== 0) return cmpKhu;
-  }
+  const cmpKhu = compareNatural(a.khuDay, b.khuDay);
+  if (cmpKhu !== 0) return cmpKhu;
   return compareNatural(a.tenPhong, b.tenPhong);
 }
 
@@ -101,7 +103,7 @@ export async function listPhong(
       if (query.trangThai && room.trangThai !== query.trangThai) {
         return false;
       }
-      if (query.khuDay && (room.khuDay ?? '') !== query.khuDay) {
+      if (query.khuDay && room.khuDay !== query.khuDay) {
         return false;
       }
       if (keywordLower && !room.tenPhong.toLowerCase().includes(keywordLower)) {
@@ -124,7 +126,7 @@ export async function createPhong(
   maTaiKhoan: number,
   input: {
     tenPhong: string;
-    khuDay?: string | null;
+    khuDay: string;
     dienTich?: number | null;
     soNguoiToiDa: number;
     giaThueNiemYet: number;
@@ -134,10 +136,7 @@ export async function createPhong(
 ) {
   await assertNhaTroOwnership(maNhaTro, maTaiKhoan);
 
-  const names =
-    input.soLuong === 1
-      ? [input.tenPhong]
-      : Array.from({ length: input.soLuong }, (_, idx) => `${input.tenPhong} ${idx + 1}`);
+  const names = taoTenPhong(input.tenPhong, input.soLuong);
 
   const tooLong = names.find((name) => name.length > 50);
   if (tooLong) {
@@ -171,7 +170,7 @@ export async function createPhong(
         data: names.map((tenPhong) => ({
           maNhaTro,
           tenPhong,
-          khuDay: input.khuDay ?? null,
+          khuDay: input.khuDay,
           dienTich: input.dienTich ?? null,
           soNguoiToiDa: input.soNguoiToiDa,
           giaThueNiemYet: input.giaThueNiemYet,
@@ -206,34 +205,49 @@ export async function createPhong(
 export async function getPhongDetail(maPhong: number, maTaiKhoan: number) {
   const phong = await assertPhongOwnership(maPhong, maTaiKhoan);
 
-  const activeContract = await prisma.hopDong.findFirst({
-    where: { maPhong, trangThai: 'DANG_HIEU_LUC' },
-    include: {
-      thanhVien: {
-        where: { ngayRoi: null },
-        select: { hoTen: true, laNguoiDungTen: true },
+  const [activeContract, hopDongCount, chiSoCount, suCoCount] = await Promise.all([
+    prisma.hopDong.findFirst({
+      where: { maPhong, trangThai: 'DANG_HIEU_LUC' },
+      include: {
+        thanhVien: {
+          where: { ngayRoi: null },
+          select: { hoTen: true, laNguoiDungTen: true },
+        },
       },
-    },
-  });
+    }),
+    prisma.hopDong.count({ where: { maPhong } }),
+    prisma.chiSoDienNuoc.count({ where: { maPhong } }),
+    prisma.suCo.count({ where: { maPhong } }),
+  ]);
 
   const hopDongHienTai = activeContract
     ? {
-        maHopDong: activeContract.maHopDong,
-        ngayBatDau: activeContract.ngayBatDau,
-        ngayKetThuc: activeContract.ngayKetThuc,
-        ngayChamDut: activeContract.ngayChamDut,
-        giaThue: toVnd(activeContract.giaThue),
-        tienCoc: toVnd(activeContract.tienCoc),
-        trangThai: activeContract.trangThai,
-        nguoiDungTen:
-          activeContract.thanhVien.find((tv) => tv.laNguoiDungTen)?.hoTen ?? null,
-        soThanhVien: activeContract.thanhVien.length,
-      }
+      maHopDong: activeContract.maHopDong,
+      ngayBatDau: activeContract.ngayBatDau,
+      ngayKetThuc: activeContract.ngayKetThuc,
+      ngayChamDut: activeContract.ngayChamDut,
+      giaThue: toVnd(activeContract.giaThue),
+      tienCoc: toVnd(activeContract.tienCoc),
+      trangThai: activeContract.trangThai,
+      nguoiDungTen:
+        activeContract.thanhVien.find((tv) => tv.laNguoiDungTen)?.hoTen ?? null,
+      soThanhVien: activeContract.thanhVien.length,
+    }
     : null;
 
   return {
     ...serializePhong(phong),
     hopDongHienTai,
+    coTheXoa:
+      (phong.trangThai === TrangThaiPhong.TRONG ||
+        phong.trangThai === TrangThaiPhong.TAM_NGUNG) &&
+      activeContract === null,
+    coDuLieuLichSu: hopDongCount > 0 || chiSoCount > 0 || suCoCount > 0,
+    thongKeDuLieuLichSu: {
+      hopDong: hopDongCount,
+      chiSo: chiSoCount,
+      suCo: suCoCount,
+    },
   };
 }
 
@@ -418,4 +432,204 @@ export async function moLaiPhong(maPhong: number, maTaiKhoan: number): Promise<P
         'Chỉ có thể mở lại phòng đang ở trạng thái Tạm ngừng sử dụng.',
       ),
   );
+}
+
+export async function updateGhiChuGiuCho(
+  maPhong: number,
+  maTaiKhoan: number,
+  input: { ghiChuGiuCho?: string | null },
+): Promise<PhongDto> {
+  return transitionPhongStatus(
+    maPhong,
+    maTaiKhoan,
+    TrangThaiPhong.DA_GIU_CHO,
+    {
+      trangThai: TrangThaiPhong.DA_GIU_CHO,
+      ghiChuGiuCho: input.ghiChuGiuCho ?? null,
+    },
+    () =>
+      new AppError(
+        409,
+        'PHONG_KHONG_GIU_CHO',
+        'Chỉ có thể sửa ghi chú giữ chỗ khi phòng đang ở trạng thái Đã giữ chỗ.',
+      ),
+  );
+}
+
+/**
+ * Xóa toàn bộ dữ liệu phụ thuộc của danh sách phòng trong transaction theo thứ tự ngược khóa ngoại.
+ * Giữ lại GIAODICHNGANHANG nhưng gỡ liên kết `maThanhToan = null` để không mất lịch sử đối soát ngân hàng.
+ */
+export async function cascadeDeletePhongsInTx(
+  tx: DbClient,
+  phongIds: number[],
+): Promise<string[]> {
+  if (phongIds.length === 0) return [];
+
+  const hopDongs = await tx.hopDong.findMany({
+    where: { maPhong: { in: phongIds } },
+    select: { maHopDong: true },
+  });
+  const hopDongIds = hopDongs.map((h) => h.maHopDong);
+
+  const [chiSos, suCos, hinhAnhHopDongs, phieus] = await Promise.all([
+    tx.chiSoDienNuoc.findMany({
+      where: {
+        OR: [
+          { maPhong: { in: phongIds } },
+          ...(hopDongIds.length > 0 ? [{ maHopDong: { in: hopDongIds } }] : []),
+        ],
+      },
+      select: { maChiSo: true, hinhAnhDien: true, hinhAnhNuoc: true },
+    }),
+    tx.suCo.findMany({
+      where: {
+        OR: [
+          { maPhong: { in: phongIds } },
+          ...(hopDongIds.length > 0 ? [{ maHopDong: { in: hopDongIds } }] : []),
+        ],
+      },
+      select: { maSuCo: true },
+    }),
+    hopDongIds.length > 0
+      ? tx.hinhAnhHopDong.findMany({
+          where: { maHopDong: { in: hopDongIds } },
+          select: { duongDan: true },
+        })
+      : Promise.resolve([]),
+    hopDongIds.length > 0
+      ? tx.phieuBaoPhi.findMany({
+          where: { maHopDong: { in: hopDongIds } },
+          select: { maPhieu: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const chiSoIds = chiSos.map((cs) => cs.maChiSo);
+  const suCoIds = suCos.map((sc) => sc.maSuCo);
+  const phieuIds = phieus.map((p) => p.maPhieu);
+
+  const [hinhAnhSuCos, thanhToans] = await Promise.all([
+    suCoIds.length > 0
+      ? tx.hinhAnhSuCo.findMany({
+          where: { maSuCo: { in: suCoIds } },
+          select: { duongDan: true },
+        })
+      : Promise.resolve([]),
+    phieuIds.length > 0
+      ? tx.thanhToan.findMany({
+          where: { maPhieu: { in: phieuIds } },
+          select: { maThanhToan: true, hinhAnhChungTu: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const thanhToanIds = thanhToans.map((tt) => tt.maThanhToan);
+  const uploadPaths: string[] = [];
+  for (const tt of thanhToans) {
+    if (tt.hinhAnhChungTu) uploadPaths.push(tt.hinhAnhChungTu);
+  }
+  for (const img of hinhAnhSuCos) uploadPaths.push(img.duongDan);
+  for (const img of hinhAnhHopDongs) uploadPaths.push(img.duongDan);
+  for (const cs of chiSos) {
+    uploadPaths.push(...normalizeMeterImages(cs.hinhAnhDien));
+    uploadPaths.push(...normalizeMeterImages(cs.hinhAnhNuoc));
+  }
+
+  if (thanhToanIds.length > 0) {
+    await tx.giaoDichNganHang.updateMany({
+      where: { maThanhToan: { in: thanhToanIds } },
+      data: { maThanhToan: null },
+    });
+  }
+
+  const lineOrConditions: Prisma.ChiTietPhieuWhereInput[] = [];
+  if (phieuIds.length > 0) lineOrConditions.push({ maPhieu: { in: phieuIds } });
+  if (suCoIds.length > 0) lineOrConditions.push({ maSuCo: { in: suCoIds } });
+  if (chiSoIds.length > 0) lineOrConditions.push({ maChiSo: { in: chiSoIds } });
+  if (lineOrConditions.length > 0) {
+    await tx.chiTietPhieu.deleteMany({ where: { OR: lineOrConditions } });
+  }
+
+  if (thanhToanIds.length > 0) {
+    await tx.thanhToan.deleteMany({ where: { maThanhToan: { in: thanhToanIds } } });
+  }
+  if (phieuIds.length > 0) {
+    await tx.phieuBaoPhi.deleteMany({ where: { maPhieu: { in: phieuIds } } });
+  }
+  if (suCoIds.length > 0) {
+    await tx.hinhAnhSuCo.deleteMany({ where: { maSuCo: { in: suCoIds } } });
+    await tx.suCo.deleteMany({ where: { maSuCo: { in: suCoIds } } });
+  }
+  if (chiSoIds.length > 0) {
+    await tx.chiSoDienNuoc.deleteMany({ where: { maChiSo: { in: chiSoIds } } });
+  }
+  if (hopDongIds.length > 0) {
+    await tx.hinhAnhHopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
+    await tx.dichVuHopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
+    await tx.thanhVienHopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
+    await tx.hopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
+  }
+
+  const auditOrConditions: Prisma.NhatKyThayDoiWhereInput[] = [];
+  if (hopDongIds.length > 0) {
+    auditOrConditions.push({
+      loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
+      maDoiTuong: { in: hopDongIds },
+    });
+  }
+  if (phieuIds.length > 0) {
+    auditOrConditions.push({
+      loaiDoiTuong: LoaiDoiTuongNhatKy.PHIEU_BAO_PHI,
+      maDoiTuong: { in: phieuIds },
+    });
+  }
+  if (chiSoIds.length > 0) {
+    auditOrConditions.push({
+      loaiDoiTuong: LoaiDoiTuongNhatKy.CHI_SO,
+      maDoiTuong: { in: chiSoIds },
+    });
+  }
+  if (auditOrConditions.length > 0) {
+    await tx.nhatKyThayDoi.deleteMany({ where: { OR: auditOrConditions } });
+  }
+
+  await tx.phong.deleteMany({ where: { maPhong: { in: phongIds } } });
+  return uploadPaths;
+}
+
+export async function deletePhong(
+  maPhong: number,
+  maTaiKhoan: number,
+): Promise<{ ok: true; maPhong: number }> {
+  return prisma.$transaction(async (tx) => {
+    const current = await assertPhongOwnership(maPhong, maTaiKhoan, tx);
+    await tx.$queryRaw`SELECT maPhong FROM PHONG WHERE maPhong = ${maPhong} FOR UPDATE`;
+
+    const activeContracts = await tx.hopDong.count({
+      where: { maPhong, trangThai: TrangThaiHopDong.DANG_HIEU_LUC },
+    });
+
+    if (current.trangThai === TrangThaiPhong.DANG_THUE || activeContracts > 0) {
+      throw new AppError(
+        409,
+        'PHONG_DANG_THUE',
+        `Phòng "${current.tenPhong}" đang có hợp đồng thuê hiệu lực, hãy thanh lý hợp đồng trước khi xóa phòng.`,
+      );
+    }
+
+    if (current.trangThai === TrangThaiPhong.DA_GIU_CHO) {
+      throw new AppError(
+        409,
+        'PHONG_DA_GIU_CHO',
+        `Phòng "${current.tenPhong}" đang được giữ chỗ, hãy bỏ giữ chỗ trước khi xóa phòng.`,
+      );
+    }
+
+    const uploadPaths = await cascadeDeletePhongsInTx(tx, [maPhong]);
+    if (uploadPaths.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(uploadPaths));
+    }
+    return { ok: true as const, maPhong };
+  });
 }

@@ -329,6 +329,7 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
     giaThue?: number;
     tienCoc?: number;
     ngayBatDauIso?: string;
+    ngayTaoIso?: string;
     ngayLapPhieu?: number;
     withMetersAndFixed?: boolean;
   }) {
@@ -423,6 +424,7 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
         maPhong: phong.maPhong,
         ngayBatDau: isoDateOnlyToDate(ngayBatDauIso),
         ngayKetThuc: isoDateOnlyToDate(endIso),
+        ngayTao: isoDateOnlyToDate(options?.ngayTaoIso ?? ngayBatDauIso),
         giaThue: options?.giaThue ?? 3_000_000,
         tienCoc: options?.tienCoc ?? 3_000_000,
         ngayNhanCoc: isoDateOnlyToDate(ngayBatDauIso),
@@ -463,21 +465,40 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
     return { landlord, tenant, nhaTro, phong, hopDong, dienDv, nuocDv, wifiDv, todayVN };
   }
 
-  it('tính tiền phòng trả phòng đúng ngày thực tế và không vượt giá thuê tháng kể cả 31/12', () => {
-    // 31 ngày * 3_000_000 / 30 = 3_100_000 -> chặn trần đúng bằng 3_000_000
+  it('tính tiền phòng trả phòng đúng ngày thực tế và chia theo số ngày thực tế của tháng (28/29/30/31)', () => {
+    // Ở trọn tháng 31 ngày (đến 31/12) -> đúng bằng giá thuê tháng, giữ nhãn tháng đầy đủ
     const dec31 = computeLiquidationRoomRentLine('2026-10-01', '2026-12-31', 3_000_000);
     assert.equal(dec31.soTien, 3_000_000);
-    assert.match(dec31.noiDung, /12\/2026/);
+    assert.equal(dec31.noiDung, 'Tiền phòng tháng 12/2026');
 
-    // Bắt đầu tháng trước, trả ngày 10 -> 10 * 3_000_000 / 30 = 1_000_000
+    // Ở trọn tháng 28 ngày (đến 28/02/2026) và năm nhuận 29 ngày (29/02/2028) -> đúng bằng giá thuê tháng
+    const feb28 = computeLiquidationRoomRentLine('2026-01-01', '2026-02-28', 3_000_000);
+    assert.equal(feb28.soTien, 3_000_000);
+    assert.equal(feb28.noiDung, 'Tiền phòng tháng 02/2026');
+
+    const feb29 = computeLiquidationRoomRentLine('2028-01-01', '2028-02-29', 3_000_000);
+    assert.equal(feb29.soTien, 3_000_000);
+    assert.equal(feb29.noiDung, 'Tiền phòng tháng 02/2028');
+
+    // Tháng 31 ngày: trả 15/12 -> Math.round(15 * 3_000_000 / 31 / 1000) * 1000 = 1_452_000
+    const dec15 = computeLiquidationRoomRentLine('2026-10-01', '2026-12-15', 3_000_000);
+    assert.equal(dec15.soTien, 1_452_000);
+    assert.match(dec15.noiDung, /15 ngày .* \/ 31/);
+
+    // Tháng 28 ngày: trả 14/02 -> 14 * 3_000_000 / 28 = 1_500_000
+    const feb14 = computeLiquidationRoomRentLine('2026-01-01', '2026-02-14', 3_000_000);
+    assert.equal(feb14.soTien, 1_500_000);
+    assert.match(feb14.noiDung, /14 ngày .* \/ 28/);
+
+    // Bắt đầu tháng trước, trả ngày 10 tháng 30 ngày -> 10 * 3_000_000 / 30 = 1_000_000
     const day10 = computeLiquidationRoomRentLine('2026-10-15', '2026-11-10', 3_000_000);
     assert.equal(day10.soTien, 1_000_000);
-    assert.match(day10.noiDung, /10 ngày/);
+    assert.match(day10.noiDung, /10 ngày .* \/ 30/);
 
-    // Bắt đầu ngày 11 và trả ngày 20 cùng tháng -> 10 ngày -> 1_000_000
+    // Bắt đầu ngày 11 và trả ngày 20 cùng tháng 30 ngày -> 10 ngày -> 1_000_000
     const sameMonth = computeLiquidationRoomRentLine('2026-11-11', '2026-11-20', 3_000_000);
     assert.equal(sameMonth.soTien, 1_000_000);
-    assert.match(sameMonth.noiDung, /10 ngày/);
+    assert.match(sameMonth.noiDung, /10 ngày .* \/ 30/);
   });
 
   it('2.3.1.31 & 4.1.11 TC 2: khách báo trả, chủ trọ xác nhận/hủy, chặn thanh lý trước hạn và nhắc đúng ngày', async () => {
@@ -703,7 +724,7 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
           hinhAnhBanGiaoTra: [handoverImg],
           chiSoDienCuoi: 120,
           chiSoNuocCuoi: 25,
-          hinhAnhDienCuoi: meterImg,
+          hinhAnhDienCuoi: [meterImg],
         },
       ),
       api<{ maPhieu?: number; code?: string }>(
@@ -716,7 +737,7 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
           hinhAnhBanGiaoTra: [handoverImg],
           chiSoDienCuoi: 120,
           chiSoNuocCuoi: 25,
-          hinhAnhDienCuoi: meterImg,
+          hinhAnhDienCuoi: [meterImg],
         },
       ),
     ]);
@@ -750,7 +771,10 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
     const suCoLine = detail.data.chiTietPhieu.find((l) => l.loaiKhoan === LoaiKhoan.SU_CO);
     assert.equal(depositLine?.soTien, -3_000_000);
     assert.equal(oldDebtLine?.soTien, 2_100_000);
-    assert.ok(rentLine && rentLine.soTien <= 3_000_000 && rentLine.soTien > 0);
+    assert.ok(
+      rentLine && rentLine.soTien <= 3_000_000 && rentLine.soTien > 0,
+      'Phiếu thanh lý phải có dòng tiền phòng kỳ cuối hợp lệ',
+    );
     assert.equal(suCoLine?.soTien, 250_000);
 
     // Cron lập phiếu định kỳ phải bỏ qua hợp đồng đã có phiếu thanh lý
@@ -1038,6 +1062,225 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
     assert.equal(debtList.status, 200);
     assert.equal(debtList.data.danhSach.length, 0);
     assert.equal(debtList.data.tongCongNo, 0);
-    assert.ok(nhaTro.maNhaTro > 0);
+    assert.ok(nhaTro.maNhaTro > 0, 'NhaTro fixture phải tồn tại');
+  });
+
+  it('Quyết định 4A, 5A & biên/cô lập thanh lý: khóa phiếu <= 0, bỏ tháng nhập hợp đồng cũ, cô lập chỉ số phòng cũ, chuyển sự cố và khóa mốc chấm dứt', async () => {
+    const todayVN = todayVietnamDateOnly();
+    const curMonth = todayVN.slice(0, 7);
+    const prevMonth = addMonthsKyThang(curMonth, -1);
+
+    // 1) Hợp đồng cũ (ngayBatDau tháng trước, ngayTao trong tháng hiện tại) -> Quyết định 5A
+    const f5a = await setupContractFixture({
+      landlordPhone: '0977770001',
+      tenantPhone: '0977770002',
+      ngayBatDauIso: `${prevMonth}-01`,
+      ngayTaoIso: todayVN,
+      giaThue: 3_000_000,
+      tienCoc: 3_000_000,
+    });
+
+    await api('POST', `/api/hop-dong/${f5a.hopDong.maHopDong}/ngay-cham-dut`, f5a.landlord.token, {
+      ngayChamDut: todayVN,
+    });
+
+    // Khách không được tự sửa ngày dự kiến trả sau khi chủ đã chốt ngày chấm dứt
+    const lockedTenantReq = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${f5a.hopDong.maHopDong}/yeu-cau-tra-phong`,
+      f5a.tenant.token,
+      { ngayDuKienTra: todayVN },
+    );
+    assert.equal(lockedTenantReq.status, 409);
+    assert.equal(lockedTenantReq.data.code, 'DA_XAC_NHAN_NGAY_CHAM_DUT');
+
+    // Có phiếu định kỳ nháp + 1 sự cố khách chịu gắn trên nháp đó -> thanh lý phải kéo sự cố sang
+    const draftPeriodic = await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: f5a.hopDong.maHopDong,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        kyThang: curMonth,
+        trangThai: TrangThaiPhieuBaoPhi.NHAP,
+      },
+    });
+    const suCoOnDraft = await prisma.suCo.create({
+      data: {
+        maPhong: f5a.phong.maPhong,
+        maHopDong: f5a.hopDong.maHopDong,
+        maTaiKhoan: f5a.landlord.tk.maTaiKhoan,
+        moTa: 'Hỏng khóa cửa',
+        trangThai: TrangThaiSuCo.HOAN_TAT,
+        benChiuChiPhi: BenChiuChiPhi.KHACH_THUE,
+        chiPhi: 180_000,
+        ngayHoanTat: new Date(),
+      },
+    });
+    await prisma.chiTietPhieu.create({
+      data: {
+        maPhieu: draftPeriodic.maPhieu,
+        maSuCo: suCoOnDraft.maSuCo,
+        loaiKhoan: LoaiKhoan.SU_CO,
+        noiDung: 'Sự cố #on-draft',
+        soLuong: 1,
+        donGia: 180_000,
+        soTien: 180_000,
+      },
+    });
+
+    const prep5a = await api<{
+      boQuaThangNhapLieu: boolean;
+      tienPhongDuKien: unknown;
+      dichVuCoDinhDuKien: unknown[];
+      suCoChuaTinh: Array<{ maSuCo: number }>;
+    }>('GET', `/api/hop-dong/${f5a.hopDong.maHopDong}/thanh-ly/chuan-bi`, f5a.landlord.token);
+    assert.equal(prep5a.status, 200);
+    assert.equal(prep5a.data.boQuaThangNhapLieu, true);
+    assert.equal(prep5a.data.tienPhongDuKien, null);
+    assert.equal(prep5a.data.dichVuCoDinhDuKien.length, 0);
+    assert.ok(prep5a.data.suCoChuaTinh.some((sc) => sc.maSuCo === suCoOnDraft.maSuCo));
+
+    // Lập phiếu thanh lý nháp 5A -> chỉ có công tơ điện/nước + sự cố + khấu trừ cọc (-3.000.000), tổng âm -> Quyết định 4A
+    const liq5a = await api<{
+      maPhieu: number;
+      chiTietPhieu: Array<{ loaiKhoan: LoaiKhoan; maSuCo: number | null }>;
+    }>('POST', `/api/hop-dong/${f5a.hopDong.maHopDong}/thanh-ly`, f5a.landlord.token, {
+      chiSoDienCuoi: 110,
+      chiSoNuocCuoi: 22,
+    });
+    assert.equal(liq5a.status, 201);
+    assert.equal(liq5a.data.chiTietPhieu.some((l) => l.loaiKhoan === LoaiKhoan.TIEN_PHONG), false);
+    assert.equal(
+      liq5a.data.chiTietPhieu.filter((l) => l.loaiKhoan === LoaiKhoan.DICH_VU).length,
+      2,
+    );
+    assert.ok(liq5a.data.chiTietPhieu.some((l) => l.maSuCo === suCoOnDraft.maSuCo));
+
+    const pub4a = await api<{
+      tongTien: number;
+      hanThanhToan: string | null;
+      coTheSuaDaPhatHanh: boolean;
+    }>('POST', `/api/phieu-bao-phi/${liq5a.data.maPhieu}/phat-hanh`, f5a.landlord.token);
+    assert.equal(pub4a.status, 200);
+    assert.ok(pub4a.data.tongTien <= 0, 'Phiếu thanh lý 5A có tổng <= 0đ');
+    assert.equal(pub4a.data.hanThanhToan, null);
+    assert.equal(pub4a.data.coTheSuaDaPhatHanh, false);
+
+    // Quyết định 4A: chặn chỉnh sửa phiếu thanh lý đã tất toán (409 PHIEU_DA_TAT_TOAN)
+    const adjustLocked = await api<{ code: string }>(
+      'PATCH',
+      `/api/phieu-bao-phi/${liq5a.data.maPhieu}/dieu-chinh`,
+      f5a.landlord.token,
+      {
+        lyDo: 'Thử sửa phiếu đã tất toán',
+        dieuChinhThem: [{ noiDung: 'Thử thêm', soTien: 50_000, lyDoDieuChinh: 'Thử' }],
+      },
+    );
+    assert.equal(adjustLocked.status, 409);
+    assert.equal(adjustLocked.data.code, 'PHIEU_DA_TAT_TOAN');
+
+    // 2) Cô lập chỉ số giữa các hợp đồng trên cùng một phòng: HĐ trước chốt 5000 không ảnh hưởng HĐ sau đặt từ 100
+    await prisma.chiSoDienNuoc.create({
+      data: {
+        maPhong: f5a.phong.maPhong,
+        loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
+        kyThang: prevMonth,
+        ngayGhi: isoDateOnlyToDate(`${prevMonth}-28`),
+        chiSoDien: 5000,
+        chiSoNuoc: 900,
+      },
+    });
+    const tenant2 = await createAccountWithToken('0977770003', 'Khách mới cùng phòng', VaiTro.KHACH_THUE);
+    await prisma.phong.update({
+      where: { maPhong: f5a.phong.maPhong },
+      data: { trangThai: TrangThaiPhong.DANG_THUE },
+    });
+    const hd2 = await prisma.hopDong.create({
+      data: {
+        maPhong: f5a.phong.maPhong,
+        ngayBatDau: isoDateOnlyToDate(`${curMonth}-01`),
+        ngayKetThuc: isoDateOnlyToDate(`${addMonthsKyThang(curMonth, 6)}-01`),
+        ngayTao: isoDateOnlyToDate(`${curMonth}-01`),
+        giaThue: 3_000_000,
+        tienCoc: 500_000,
+        trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+        thanhVien: {
+          create: { hoTen: tenant2.tk.hoTen, maTaiKhoan: tenant2.tk.maTaiKhoan, laNguoiDungTen: true },
+        },
+        dichVuHopDong: {
+          create: [{ maDichVu: f5a.dienDv!.maDichVu, soSuat: 1 }],
+        },
+      },
+    });
+    await prisma.chiSoDienNuoc.create({
+      data: {
+        maPhong: f5a.phong.maPhong,
+        maHopDong: hd2.maHopDong,
+        loaiGhiNhan: LoaiGhiNhanChiSo.BAN_DAU,
+        ngayGhi: isoDateOnlyToDate(`${curMonth}-01`),
+        chiSoDien: 100,
+      },
+    });
+
+    // Không cho đặt ngày chấm dứt trước kỳ phiếu định kỳ đã phát hành gần nhất
+    await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: hd2.maHopDong,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        kyThang: curMonth,
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+      },
+    });
+    const earlyTermRes = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${hd2.maHopDong}/ngay-cham-dut`,
+      f5a.landlord.token,
+      { ngayChamDut: `${prevMonth}-15` },
+    );
+    assert.equal(earlyTermRes.status, 400);
+    assert.equal(earlyTermRes.data.code, 'NGAY_CHAM_DUT_KHONG_HOP_LE');
+
+    await prisma.phieuBaoPhi.updateMany({
+      where: { maHopDong: hd2.maHopDong },
+      data: { kyThang: addMonthsKyThang(curMonth, 1) },
+    });
+    const earlyTermIssued = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${hd2.maHopDong}/ngay-cham-dut`,
+      f5a.landlord.token,
+      { ngayChamDut: todayVN },
+    );
+    assert.equal(earlyTermIssued.status, 400);
+    assert.equal(earlyTermIssued.data.code, 'NGAY_CHAM_DUT_TRUOC_KY_DA_PHAT_HANH');
+
+    await prisma.phieuBaoPhi.deleteMany({ where: { maHopDong: hd2.maHopDong } });
+    await api('POST', `/api/hop-dong/${hd2.maHopDong}/ngay-cham-dut`, f5a.landlord.token, {
+      ngayChamDut: todayVN,
+    });
+    const prepHd2 = await api<{ congTo: { chiSoDienCuHopDong: number | null; chiSoDienToiThieu: number | null } }>(
+      'GET',
+      `/api/hop-dong/${hd2.maHopDong}/thanh-ly/chuan-bi`,
+      f5a.landlord.token,
+    );
+    assert.equal(prepHd2.status, 200);
+    assert.equal(prepHd2.data.congTo.chiSoDienCuHopDong, 100);
+    assert.equal(prepHd2.data.congTo.chiSoDienToiThieu, 100);
+
+    // Phiếu thanh lý dương (cọc thấp 500k < tiền phòng) -> có hạn thanh toán và cho phép chỉnh sửa sau phát hành
+    const liqPos = await api<{ maPhieu: number }>(
+      'POST',
+      `/api/hop-dong/${hd2.maHopDong}/thanh-ly`,
+      f5a.landlord.token,
+      { chiSoDienCuoi: 120 },
+    );
+    assert.equal(liqPos.status, 201);
+    const pubPos = await api<{
+      tongTien: number;
+      hanThanhToan: string | null;
+      coTheSuaDaPhatHanh: boolean;
+    }>('POST', `/api/phieu-bao-phi/${liqPos.data.maPhieu}/phat-hanh`, f5a.landlord.token);
+    if (pubPos.data.tongTien > 0) {
+      assert.notEqual(pubPos.data.hanThanhToan, null);
+      assert.equal(pubPos.data.coTheSuaDaPhatHanh, true);
+    }
   });
 });

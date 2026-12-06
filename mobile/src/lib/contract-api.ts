@@ -41,8 +41,8 @@ export interface ChiSoBanDauDto {
   ngayGhi: string;
   chiSoDien: number | null;
   chiSoNuoc: number | null;
-  hinhAnhDien: string | null;
-  hinhAnhNuoc: string | null;
+  hinhAnhDien: string[];
+  hinhAnhNuoc: string[];
 }
 
 export interface ThanhVienHopDongDto {
@@ -81,7 +81,7 @@ export interface HopDongDetailDto {
     maPhong: number;
     maNhaTro: number;
     tenPhong: string;
-    khuDay: string | null;
+    khuDay: string;
     soNguoiToiDa: number;
     trangThai: TrangThaiPhong;
     tenNhaTro: string;
@@ -101,6 +101,8 @@ export interface HopDongDetailDto {
   trangThai: TrangThaiHopDong;
   ngayTao: string;
   ngayCapNhat: string;
+  coTheSuaChiSoDienBanDau: boolean;
+  coTheSuaChiSoNuocBanDau: boolean;
   dichVu: ContractServiceItemDto[];
   chiSoBanDau: ChiSoBanDauDto | null;
   chiSoTraPhong: ChiSoBanDauDto | null;
@@ -121,7 +123,7 @@ export interface HopDongSummaryDto {
   maHopDong: number;
   maPhong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   tenNhaTro: string;
   ngayBatDau: string;
   ngayKetThuc: string;
@@ -138,14 +140,14 @@ export const HOP_DONG_STATUS_META: Record<TrangThaiHopDong, StatusMeta> = {
   [TrangThaiHopDong.DANG_HIEU_LUC]: {
     label: 'Đang hiệu lực',
     bg: '#ECFDF5',
-    border: '#10B981',
+    border: '#A7F3D0',
     text: '#047857',
   },
   [TrangThaiHopDong.DA_THANH_LY]: {
     label: 'Đã thanh lý',
     bg: '#F1F5F9',
-    border: '#94A3B8',
-    text: '#475569',
+    border: '#CBD5E1',
+    text: '#334155',
   },
 };
 
@@ -197,11 +199,23 @@ export function parseDateViToIso(raw: string): string | null {
 }
 
 export function todayIsoLocal(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const parts = formatter.formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback sang múi giờ UTC+7 khi thiết bị thiếu dữ liệu ICU.
+  }
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return vnNow.toISOString().slice(0, 10);
 }
 
 export function addMonthsIso(ymd: string, months: number): string {
@@ -216,6 +230,13 @@ export function addMonthsIso(ymd: string, months: number): string {
   return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
+export function addDaysIso(ymd: string, days: number): string {
+  const dt = new Date(`${ymd.slice(0, 10)}T00:00:00.000Z`);
+  if (Number.isNaN(dt.getTime())) return ymd;
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
 export function diffDaysIso(fromIso: string, toIso: string): number {
   const a = new Date(`${fromIso.slice(0, 10)}T00:00:00.000Z`).getTime();
   const b = new Date(`${toIso.slice(0, 10)}T00:00:00.000Z`).getTime();
@@ -227,6 +248,7 @@ export function toggleContractService(
   prev: Record<number, string>,
   target: DichVuDto,
   allServices: DichVuDto[],
+  defaultWaterSlots = 1,
 ): { next: Record<number, string>; notice: string } {
   const next = { ...prev };
   if (Object.prototype.hasOwnProperty.call(next, target.maDichVu)) {
@@ -249,14 +271,23 @@ export function toggleContractService(
   }
 
   if (target.loaiDichVu === LoaiDichVu.DIEN) {
-    for (const item of allServices) {
-      if (item.loaiDichVu === LoaiDichVu.DIEN && item.maDichVu !== target.maDichVu) {
-        delete next[item.maDichVu];
-      }
+    const prevElec = allServices.find(
+      (item) =>
+        item.loaiDichVu === LoaiDichVu.DIEN &&
+        item.maDichVu !== target.maDichVu &&
+        Object.prototype.hasOwnProperty.call(next, item.maDichVu),
+    );
+    if (prevElec) {
+      delete next[prevElec.maDichVu];
+      notice = `Mỗi hợp đồng chỉ chọn tối đa 1 dịch vụ điện nên đã bỏ chọn "${prevElec.tenDichVu}".`;
     }
   }
 
-  next[target.maDichVu] = '1';
+  const defaultSlots =
+    target.loaiDichVu === LoaiDichVu.NUOC && target.cachTinh === CachTinhDichVu.THEO_SO_SUAT
+      ? String(Math.max(1, defaultWaterSlots))
+      : '1';
+  next[target.maDichVu] = prev[target.maDichVu] ?? defaultSlots;
   return { next, notice };
 }
 
@@ -281,8 +312,8 @@ export interface CreateHopDongPayload {
   chiSoBanDau?: {
     chiSoDien?: number | null;
     chiSoNuoc?: number | null;
-    hinhAnhDien?: string | null;
-    hinhAnhNuoc?: string | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
   };
   thanhVien: CreateMemberPayload[];
   hinhAnhChungTu: string[];
@@ -308,8 +339,8 @@ export interface UpdateHopDongPayload {
   chiSoBanDau?: {
     chiSoDien?: number | null;
     chiSoNuoc?: number | null;
-    hinhAnhDien?: string | null;
-    hinhAnhNuoc?: string | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
   };
   thanhVienCapNhat?: UpdateMemberPayload[];
   thanhVienRoi?: number[];
@@ -381,9 +412,9 @@ export function updateBanGiaoNhan(
 }
 
 export function endOfCurrentMonthIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
+  const [yStr, mStr] = todayIsoLocal().split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 }
@@ -391,7 +422,7 @@ export function endOfCurrentMonthIso(): string {
 export interface ThanhLyChuanBiDto {
   maHopDong: number;
   tenPhong: string;
-  khuDay: string | null;
+  khuDay: string;
   tenNhaTro: string;
   ngayBatDau: string;
   ngayKetThuc: string;
@@ -428,6 +459,7 @@ export interface ThanhLyChuanBiDto {
   };
   kyThangThanhLy: string | null;
   thangChamDutDaCoPhieuThuong: boolean;
+  boQuaThangNhapLieu: boolean;
   tienPhongDuKien: {
     noiDung: string;
     donGia: number;
@@ -495,8 +527,8 @@ export function createThanhLyDraft(
     hinhAnhBanGiaoTra?: string[];
     chiSoDienCuoi?: number | null;
     chiSoNuocCuoi?: number | null;
-    hinhAnhDienCuoi?: string | null;
-    hinhAnhNuocCuoi?: string | null;
+    hinhAnhDienCuoi?: string[];
+    hinhAnhNuocCuoi?: string[];
   },
 ) {
   return request<PhieuDetailDto>(`/api/hop-dong/${maHopDong}/thanh-ly`, body);

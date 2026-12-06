@@ -83,6 +83,7 @@ export default function BankAccountScreen() {
 
   function handleReAuthSuccess(token: string) {
     setReAuthVisible(false);
+    setActionError('');
     setReAuthToken(token);
     if (step === 'view') {
       setSelectedBin(bankData?.maNganHang ?? '');
@@ -99,7 +100,7 @@ export default function BankAccountScreen() {
 
   function proceedToConfirm() {
     const cleanStk = soTaiKhoan.trim();
-    const cleanHolder = tenChuTaiKhoan.trim().replace(/\s+/g, ' ');
+    const cleanHolder = normalizeCardHolderPreview(tenChuTaiKhoan);
     if (!selectedBin) {
       setFormError('Vui lòng chọn ngân hàng nhận tiền từ danh sách.');
       return;
@@ -109,9 +110,7 @@ export default function BankAccountScreen() {
       return;
     }
     if (!/^[A-Z]+(?: [A-Z]+)*$/.test(cleanHolder) || cleanHolder.length < 2) {
-      setFormError(
-        'Tên chủ tài khoản phải viết hoa không dấu như trên thẻ ngân hàng (ví dụ: NGUYEN VAN A).',
-      );
+      setFormError('Vui lòng nhập tên chủ tài khoản như trên thẻ ngân hàng.');
       return;
     }
 
@@ -153,7 +152,7 @@ export default function BankAccountScreen() {
 
   if (loading) {
     return (
-      <Screen title="Tài khoản nhận tiền">
+      <Screen title="Tài khoản nhận tiền" hideTitle>
         <LoadingBox label="Đang tải thông tin ngân hàng…" />
       </Screen>
     );
@@ -161,7 +160,7 @@ export default function BankAccountScreen() {
 
   if (loadError || !bankData) {
     return (
-      <Screen title="Tài khoản nhận tiền">
+      <Screen title="Tài khoản nhận tiền" hideTitle>
         <ErrorRetryBox
           message={loadError || 'Không tải được thông tin ngân hàng.'}
           onRetry={retryLoad}
@@ -173,7 +172,7 @@ export default function BankAccountScreen() {
   const chosenBank = selectedBin ? findVietQrBankByBin(selectedBin) : undefined;
 
   return (
-    <Screen title="Tài khoản nhận tiền">
+    <Screen title="Tài khoản nhận tiền" hideTitle>
       <InfoBanner message="Mỗi Chủ trọ dùng chung một tài khoản nhận tiền cho mọi nhà trọ. Tiền thuê do Khách thuê chuyển trực tiếp vào tài khoản này qua mã VietQR." />
       <FormStatus message={statusMessage} />
 
@@ -234,20 +233,13 @@ export default function BankAccountScreen() {
           />
 
           <TextField
-            label="Tên chủ tài khoản (viết hoa không dấu)"
+            label="Tên chủ tài khoản"
             autoCapitalize="characters"
             maxLength={100}
-            placeholder="Ví dụ: NGUYEN VAN A"
+            placeholder="Ví dụ: NGUYỄN VĂN AN"
             value={tenChuTaiKhoan}
-            onChangeText={setTenChuTaiKhoan}
+            onChangeText={(value) => setTenChuTaiKhoan(value.toUpperCase())}
             editable={!busy}
-          />
-
-          <Button
-            title="Chuẩn hóa viết hoa không dấu"
-            secondary
-            disabled={busy}
-            onPress={() => setTenChuTaiKhoan((prev) => normalizeCardHolderPreview(prev))}
           />
 
           <FormError message={formError} />

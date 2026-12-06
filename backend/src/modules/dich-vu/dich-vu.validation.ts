@@ -24,7 +24,8 @@ export const createDichVuSchema = z
       .string({ error: 'Vui lòng nhập tên dịch vụ.' })
       .trim()
       .min(1, 'Tên dịch vụ không được để trống.')
-      .max(100, 'Tên dịch vụ tối đa 100 ký tự.'),
+      .max(100, 'Tên dịch vụ tối đa 100 ký tự.')
+      .optional(),
     loaiDichVu: z.enum([LoaiDichVu.DIEN, LoaiDichVu.NUOC, LoaiDichVu.KHAC], {
       error: 'Loại dịch vụ không hợp lệ.',
     }),
@@ -38,8 +39,12 @@ export const createDichVuSchema = z
       .min(1, 'Đơn vị tính không được để trống.')
       .max(30, 'Đơn vị tính tối đa 30 ký tự.'),
     donGia: donGiaField,
+    apDungMaHopDong: z.array(z.number().int().positive()).max(500).optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.loaiDichVu === LoaiDichVu.KHAC && !data.tenDichVu) {
+      ctx.addIssue({ code: 'custom', path: ['tenDichVu'], message: 'Vui lòng nhập tên dịch vụ.' });
+    }
     if (data.loaiDichVu === LoaiDichVu.DIEN && data.cachTinh !== CachTinhDichVu.THEO_CHI_SO) {
       ctx.addIssue({
         code: 'custom',
@@ -59,3 +64,33 @@ export const createDichVuSchema = z
 export const updateDonGiaSchema = z.object({
   donGia: donGiaField,
 });
+
+export const updateDichVuSchema = z
+  .object({
+    tenDichVu: z
+      .string({ error: 'Tên dịch vụ không hợp lệ.' })
+      .trim()
+      .min(1, 'Tên dịch vụ không được để trống.')
+      .max(100, 'Tên dịch vụ tối đa 100 ký tự.')
+      .optional(),
+    cachTinh: z
+      .enum(
+        [CachTinhDichVu.THEO_CHI_SO, CachTinhDichVu.THEO_SO_SUAT, CachTinhDichVu.CO_DINH_THANG],
+        { error: 'Cách tính dịch vụ không hợp lệ.' },
+      )
+      .optional(),
+    donViTinh: z
+      .string({ error: 'Đơn vị tính không hợp lệ.' })
+      .trim()
+      .min(1, 'Đơn vị tính không được để trống.')
+      .max(30, 'Đơn vị tính tối đa 30 ký tự.')
+      .optional(),
+    donGia: donGiaField.optional(),
+    apDungMaHopDong: z.array(z.number().int().positive()).max(500).optional(),
+  })
+  .strict()
+  .refine((d) => Object.values(d).some((v) => v !== undefined), {
+    message: 'Vui lòng cung cấp ít nhất một thông tin cần cập nhật.',
+  });
+
+export type UpdateDichVuInput = z.infer<typeof updateDichVuSchema>;

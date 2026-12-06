@@ -16,6 +16,7 @@ import {
   daysInMonthKyThang,
   todayVietnamDateOnly,
 } from '../../lib/date.js';
+import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import type { DbClient } from '../../lib/prisma.js';
 
@@ -34,10 +35,11 @@ export function computeRoomRentLine(
   if (startMonth === kyThang && startDay > 1) {
     const daysInMonth = daysInMonthKyThang(kyThang);
     const soNgay = daysInMonth - startDay + 1;
-    // Quy ước triển khai §6: Math.round((soNgay * giaThue) / 30 / 1000) * 1000
-    const amount = Math.round((soNgay * giaThue) / 30 / 1000) * 1000;
+    // Quy ước triển khai §6: chia theo số ngày thực tế của tháng (28/29/30/31), làm tròn đến 1.000đ và không vượt giá thuê tháng
+    const raw = Math.round((soNgay * giaThue) / daysInMonth / 1000) * 1000;
+    const amount = Math.min(giaThue, raw);
     return {
-      noiDung: `Tiền phòng kỳ lẻ (${soNgay} ngày × ${formatVndPlain(giaThue)} / 30)`,
+      noiDung: `Tiền phòng kỳ lẻ (${soNgay} ngày × ${formatVndPlain(giaThue)} / ${daysInMonth})`,
       donGia: amount,
       soTien: amount,
     };
@@ -50,6 +52,65 @@ export function computeRoomRentLine(
   };
 }
 
+/** Suy luận loại dịch vụ công tơ kể cả khi bản ghi DichVu đã bị xóa (maDichVu = null). */
+export function inferLineLoaiDichVu(line: {
+  noiDung: string;
+  chiSoMoi: number | null;
+  dichVu: { loaiDichVu: string } | null;
+  chiSoDienNuoc?: { chiSoDien: number | null; chiSoNuoc: number | null } | null;
+}): LoaiDichVu | null {
+  if (line.dichVu?.loaiDichVu) {
+    return line.dichVu.loaiDichVu as LoaiDichVu;
+  }
+
+  const cs = line.chiSoDienNuoc;
+  if (cs && line.chiSoMoi !== null) {
+    const dienMatch = cs.chiSoDien === line.chiSoMoi;
+    const nuocMatch = cs.chiSoNuoc === line.chiSoMoi;
+    if (dienMatch && !nuocMatch) return LoaiDichVu.DIEN;
+    if (nuocMatch && !dienMatch) return LoaiDichVu.NUOC;
+  }
+
+  const trimmed = line.noiDung.trim();
+  if (/^điện(?:\s|-|\(|$)/i.test(trimmed) || /\btiền điện\b/i.test(trimmed)) {
+    return LoaiDichVu.DIEN;
+  }
+  if (/^nước(?:\s|-|\(|$)/i.test(trimmed) || /\btiền nước\b/i.test(trimmed)) {
+    return LoaiDichVu.NUOC;
+  }
+
+  if (cs) {
+    if (cs.chiSoDien !== null && cs.chiSoNuoc === null) return LoaiDichVu.DIEN;
+    if (cs.chiSoNuoc !== null && cs.chiSoDien === null) return LoaiDichVu.NUOC;
+  }
+
+  return null;
+}
+
+/** Chỉ coi là dòng công tơ khi sinh theo phương pháp công tơ (tránh đè phiếu nháp cũ khi đổi cách tính). */
+export function isMeteredInvoiceLine(line: {
+  loaiKhoan: string;
+  maChiSo: number | null;
+  chiSoCu: number | null;
+  chiSoMoi: number | null;
+  noiDung: string;
+  dichVu: { cachTinh: string } | null;
+}): boolean {
+  if (
+    line.loaiKhoan !== LoaiKhoan.DICH_VU ||
+    !line.dichVu ||
+    line.dichVu.cachTinh !== CachTinhDichVu.THEO_CHI_SO
+  ) {
+    return false;
+  }
+  return (
+    line.maChiSo !== null ||
+    line.chiSoCu !== null ||
+    line.chiSoMoi !== null ||
+    / - Tháng \d{2}\/\d{4}$/.test(line.noiDung)
+  );
+}
+
 /** Tìm chỉ số cũ cho chính hợp đồng hiện tại theo QUY_UOC_TRIEN_KHAI §3. */
 export async function resolveContractOldMeterReadingInTx(
   tx: DbClient,
@@ -57,11 +118,10 @@ export async function resolveContractOldMeterReadingInTx(
   loaiDichVu: LoaiDichVu,
   excludeMaPhieu?: number,
 ): Promise<number | null> {
-  const lastLine = await tx.chiTietPhieu.findFirst({
+  const candidateLines = await tx.chiTietPhieu.findMany({
     where: {
       loaiKhoan: LoaiKhoan.DICH_VU,
       chiSoMoi: { not: null },
-      dichVu: { loaiDichVu },
       phieuBaoPhi: {
         maHopDong,
         ...(excludeMaPhieu ? { maPhieu: { not: excludeMaPhieu } } : {}),
@@ -74,10 +134,14 @@ export async function resolveContractOldMeterReadingInTx(
       },
     },
     include: {
+      dichVu: { select: { loaiDichVu: true } },
+      chiSoDienNuoc: { select: { chiSoDien: true, chiSoNuoc: true } },
       phieuBaoPhi: { select: { kyThang: true } },
     },
     orderBy: [{ phieuBaoPhi: { kyThang: 'desc' } }, { maChiTiet: 'desc' }],
   });
+
+  const lastLine = candidateLines.find((line) => inferLineLoaiDichVu(line) === loaiDichVu);
 
   if (lastLine && lastLine.chiSoMoi !== null) {
     return lastLine.chiSoMoi;
@@ -133,7 +197,7 @@ export async function recalculateDraftMetersInTx(
   const missingLabels: string[] = [];
 
   for (const line of phieu.chiTietPhieu) {
-    if (!line.dichVu || line.dichVu.cachTinh !== CachTinhDichVu.THEO_CHI_SO) {
+    if (!isMeteredInvoiceLine(line) || !line.dichVu) {
       continue;
     }
 
@@ -176,6 +240,13 @@ export async function recalculateDraftMetersInTx(
     const consumed = newVal - oldVal;
     const unitPrice = toVnd(line.donGia);
     const amount = consumed * unitPrice;
+    if (amount > 999_999_999_999) {
+      throw new AppError(
+        400,
+        'SO_TIEN_VUOT_GIOI_HAN',
+        `Số tiền tính từ chỉ số công tơ của "${line.dichVu.tenDichVu}" vượt quá giới hạn tối đa.`,
+      );
+    }
 
     await tx.chiTietPhieu.update({
       where: { maChiTiet: line.maChiTiet },
@@ -185,6 +256,7 @@ export async function recalculateDraftMetersInTx(
         chiSoMoi: newVal,
         soLuong: consumed,
         soTien: amount,
+        lyDoDieuChinh: null,
       },
     });
   }

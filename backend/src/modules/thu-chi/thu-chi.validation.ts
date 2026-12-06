@@ -29,9 +29,12 @@ const isoDateRequired = (label: string) =>
       message: `${label} phải có định dạng YYYY-MM-DD hợp lệ.`,
     });
 
+const emptyToUndefined = (v: unknown) =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+
 export const createThuChiSchema = z.object({
   loai: z.enum(LoaiKhoanThuChi, {
-    error: 'Loại khoản thu chi phải là THU hoặc CHI.',
+    error: 'Loại khoản chỉ nhận Khoản thu hoặc Khoản chi.',
   }),
   noiDung: z
     .string({ error: 'Vui lòng nhập nội dung khoản thu chi.' })
@@ -54,7 +57,11 @@ export type CreateThuChiInput = z.infer<typeof createThuChiSchema>;
 
 export const updateThuChiSchema = z
   .object({
-    loai: z.enum(LoaiKhoanThuChi).optional(),
+    loai: z
+      .enum(LoaiKhoanThuChi, {
+        error: 'Loại khoản chỉ nhận Khoản thu hoặc Khoản chi.',
+      })
+      .optional(),
     noiDung: z
       .string({ error: 'Nội dung phải là chuỗi.' })
       .trim()
@@ -81,17 +88,23 @@ export const updateThuChiSchema = z
 export type UpdateThuChiInput = z.infer<typeof updateThuChiSchema>;
 
 export const listThuChiQuerySchema = z.object({
-  loai: z.enum(LoaiKhoanThuChi).optional(),
-  tuNgay: z
-    .string()
-    .trim()
-    .refine(isValidIsoDateOnly, { message: 'Từ ngày phải có định dạng YYYY-MM-DD.' })
-    .optional(),
-  denNgay: z
-    .string()
-    .trim()
-    .refine(isValidIsoDateOnly, { message: 'Đến ngày phải có định dạng YYYY-MM-DD.' })
-    .optional(),
+  loai: z.preprocess(emptyToUndefined, z.enum(LoaiKhoanThuChi).optional()),
+  tuNgay: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .refine(isValidIsoDateOnly, { message: 'Từ ngày không hợp lệ.' })
+      .optional(),
+  ),
+  denNgay: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .refine(isValidIsoDateOnly, { message: 'Đến ngày không hợp lệ.' })
+      .optional(),
+  ),
 });
 
 export type ListThuChiQuery = z.infer<typeof listThuChiQuerySchema>;

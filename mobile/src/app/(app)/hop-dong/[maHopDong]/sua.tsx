@@ -1,14 +1,17 @@
 // SCR-28
 import {
+  BILLING_CONFIG,
   CachTinhDichVu,
   LoaiDichVu,
   TrangThaiDichVu,
   TrangThaiHopDong,
+  VaiTro,
 } from '@lvtn/shared';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { DateInput } from '@/components/date-input';
@@ -27,10 +30,12 @@ import { useAuthAction } from '@/hooks/use-auth-action';
 import { ApiError, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
+  addDaysIso,
   addMonthsIso,
   formatDateVi,
   getHopDongDetail,
   parseDateViToIso,
+  todayIsoLocal,
   toggleContractService,
   updateHopDong,
   type HopDongDetailDto,
@@ -39,9 +44,12 @@ import {
 } from '@/lib/contract-api';
 import {
   CACH_TINH_LABEL,
+  formatTenPhongDisplay,
+  formatUnitDisplay,
   formatVnd,
   listDichVu,
   parseNonNegativeInt,
+  parseStrictNonNegativeInt,
   type DichVuDto,
 } from '@/lib/property-api';
 
@@ -73,7 +81,7 @@ export default function SuaHopDongScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ maHopDong: string }>();
   const maHopDong = Number(params.maHopDong);
-  const { request } = useAuth();
+  const { request, session } = useAuth();
 
   const [contract, setContract] = useState<HopDongDetailDto | null>(null);
   const [services, setServices] = useState<DichVuDto[]>([]);
@@ -81,6 +89,7 @@ export default function SuaHopDongScreen() {
   const [loadError, setLoadError] = useState('');
 
   const invalidId = !Number.isInteger(maHopDong) || maHopDong <= 0;
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
 
   const fetchInitial = useCallback(async () => {
     const detail = await getHopDongDetail(request, maHopDong);
@@ -89,7 +98,7 @@ export default function SuaHopDongScreen() {
   }, [request, maHopDong]);
 
   useEffect(() => {
-    if (invalidId) return;
+    if (invalidId || !isLandlord) return;
     let active = true;
     void fetchInitial()
       .then((res) => {
@@ -107,10 +116,10 @@ export default function SuaHopDongScreen() {
     return () => {
       active = false;
     };
-  }, [fetchInitial, invalidId]);
+  }, [fetchInitial, invalidId, isLandlord]);
 
   function retry() {
-    if (invalidId) return;
+    if (invalidId || !isLandlord) return;
     setLoading(true);
     setLoadError('');
     void fetchInitial()
@@ -122,9 +131,20 @@ export default function SuaHopDongScreen() {
       .finally(() => setLoading(false));
   }
 
+  if (!isLandlord) {
+    return (
+      <Screen title="Cập nhật hợp đồng" hideTitle>
+        <AccessUnavailableView
+          title="Chỉ dành cho chủ trọ"
+          message="Tài khoản khách thuê không có quyền cập nhật hợp đồng."
+        />
+      </Screen>
+    );
+  }
+
   if (invalidId) {
     return (
-      <Screen title="Cập nhật hợp đồng">
+      <Screen title="Cập nhật hợp đồng" hideTitle>
         <FormError message="Mã hợp đồng không hợp lệ." />
       </Screen>
     );
@@ -132,7 +152,7 @@ export default function SuaHopDongScreen() {
 
   if (loading) {
     return (
-      <Screen title="Cập nhật hợp đồng">
+      <Screen title="Cập nhật hợp đồng" hideTitle>
         <LoadingBox label="Đang tải thông tin hợp đồng…" />
       </Screen>
     );
@@ -140,7 +160,7 @@ export default function SuaHopDongScreen() {
 
   if (loadError || !contract) {
     return (
-      <Screen title="Cập nhật hợp đồng">
+      <Screen title="Cập nhật hợp đồng" hideTitle>
         <ErrorRetryBox message={loadError || 'Không tìm thấy hợp đồng.'} onRetry={retry} />
       </Screen>
     );
@@ -148,15 +168,17 @@ export default function SuaHopDongScreen() {
 
   if (contract.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
     return (
-      <Screen title="Cập nhật hợp đồng">
+      <Screen title="Cập nhật hợp đồng" hideTitle>
         <InfoBanner tone="warning" message="Hợp đồng đã thanh lý nên không thể chỉnh sửa." />
         <Button title="Quay lại" secondary onPress={() => router.back()} />
       </Screen>
     );
   }
 
+  const screenTitle = `Cập nhật · ${formatTenPhongDisplay(contract.phong.tenPhong)}`;
   return (
-    <Screen title={`Cập nhật · ${contract.phong.tenPhong}`}>
+    <Screen title={screenTitle} hideTitle>
+      <Stack.Screen options={{ title: screenTitle }} />
       <SuaHopDongForm
         key={`${contract.maHopDong}-${contract.ngayCapNhat}`}
         contract={contract}
@@ -181,6 +203,7 @@ function SuaHopDongForm({
 }) {
   const { request } = useAuth();
   const { busy, run } = useAuthAction();
+  const todayIso = todayIsoLocal();
 
   // Chỉ hiển thị dịch vụ DANG_DUNG hoặc dịch vụ NGUNG đang gắn sẵn trong hợp đồng
   const availableServices = useMemo(() => {
@@ -206,9 +229,18 @@ function SuaHopDongForm({
   const [chiSoDienText, setChiSoDienText] = useState(() =>
     contract.chiSoBanDau?.chiSoDien != null ? String(contract.chiSoBanDau.chiSoDien) : '',
   );
+  const [hinhAnhDienList, setHinhAnhDienList] = useState<string[]>(
+    () => contract.chiSoBanDau?.hinhAnhDien ?? [],
+  );
   const [chiSoNuocText, setChiSoNuocText] = useState(() =>
     contract.chiSoBanDau?.chiSoNuoc != null ? String(contract.chiSoBanDau.chiSoNuoc) : '',
   );
+  const [hinhAnhNuocList, setHinhAnhNuocList] = useState<string[]>(
+    () => contract.chiSoBanDau?.hinhAnhNuoc ?? [],
+  );
+  const [uploadingMap, setUploadingMap] = useState<Record<string, boolean>>({});
+  const setUploadingKey = (key: string, val: boolean) =>
+    setUploadingMap((prev) => (prev[key] === val ? prev : { ...prev, [key]: val }));
 
   const [existingMembers, setExistingMembers] = useState<ExistingMemberDraft[]>(() =>
     contract.thanhVien
@@ -248,17 +280,33 @@ function SuaHopDongForm({
     [availableServices, selectedServices],
   );
 
-  const needsInitialDien =
-    selectedServiceObjs.some(
-      (dv) => dv.loaiDichVu === LoaiDichVu.DIEN && dv.cachTinh === CachTinhDichVu.THEO_CHI_SO,
-    ) && contract.chiSoBanDau?.chiSoDien == null;
-  const needsInitialNuoc =
-    selectedServiceObjs.some(
-      (dv) => dv.loaiDichVu === LoaiDichVu.NUOC && dv.cachTinh === CachTinhDichVu.THEO_CHI_SO,
-    ) && contract.chiSoBanDau?.chiSoNuoc == null;
+  const hasMeteredDien = selectedServiceObjs.some(
+    (dv) => dv.loaiDichVu === LoaiDichVu.DIEN && dv.cachTinh === CachTinhDichVu.THEO_CHI_SO,
+  );
+  const hasMeteredNuoc = selectedServiceObjs.some(
+    (dv) => dv.loaiDichVu === LoaiDichVu.NUOC && dv.cachTinh === CachTinhDichVu.THEO_CHI_SO,
+  );
+  const canEditInitialDien =
+    hasMeteredDien &&
+    (contract.coTheSuaChiSoDienBanDau || contract.chiSoBanDau?.chiSoDien == null);
+  const canEditInitialNuoc =
+    hasMeteredNuoc &&
+    (contract.coTheSuaChiSoNuocBanDau || contract.chiSoBanDau?.chiSoNuoc == null);
+  const showLockedInitialDien =
+    hasMeteredDien && !canEditInitialDien && contract.chiSoBanDau?.chiSoDien != null;
+  const showLockedInitialNuoc =
+    hasMeteredNuoc && !canEditInitialNuoc && contract.chiSoBanDau?.chiSoNuoc != null;
+
+  const activeMemberCount =
+    existingMembers.filter((m) => !m.markingLeave).length + newMembers.length;
 
   function toggleService(dv: DichVuDto) {
-    const res = toggleContractService(selectedServices, dv, availableServices);
+    const res = toggleContractService(
+      selectedServices,
+      dv,
+      availableServices,
+      Math.max(1, activeMemberCount),
+    );
     setSelectedServices(res.next);
     setServiceNotice(res.notice);
   }
@@ -280,8 +328,8 @@ function SuaHopDongForm({
   }
 
   function toggleMemberLeave(maThanhVien: number) {
-    setExistingMembers((prev) =>
-      prev.map((m) => {
+    setExistingMembers((prev) => {
+      const next = prev.map((m) => {
         if (m.maThanhVien !== maThanhVien) return m;
         const nextLeave = !m.markingLeave;
         return {
@@ -289,8 +337,46 @@ function SuaHopDongForm({
           markingLeave: nextLeave,
           laNguoiDungTen: nextLeave ? false : m.laNguoiDungTen,
         };
-      }),
-    );
+      });
+      const activeSignerExists =
+        next.some((m) => !m.markingLeave && m.laNguoiDungTen) ||
+        newMembers.some((m) => m.laNguoiDungTen);
+      if (!activeSignerExists) {
+        const firstActiveExisting = next.find((m) => !m.markingLeave);
+        if (firstActiveExisting) {
+          return next.map((m) =>
+            m.maThanhVien === firstActiveExisting.maThanhVien ? { ...m, laNguoiDungTen: true } : m,
+          );
+        }
+        if (newMembers[0]) {
+          setNewMembers((nms) =>
+            nms.map((item, idx) => ({ ...item, laNguoiDungTen: idx === 0 })),
+          );
+        }
+      }
+      return next;
+    });
+  }
+
+  function removeNewMember(localKey: string) {
+    setNewMembers((prev) => {
+      const filtered = prev.filter((item) => item.localKey !== localKey);
+      const removedWasSigner = prev.find((item) => item.localKey === localKey)?.laNguoiDungTen;
+      if (removedWasSigner) {
+        const firstExisting = existingMembers.find((m) => !m.markingLeave);
+        if (firstExisting) {
+          setExistingMembers((ex) =>
+            ex.map((m) => ({
+              ...m,
+              laNguoiDungTen: m.maThanhVien === firstExisting.maThanhVien,
+            })),
+          );
+        } else if (filtered[0]) {
+          return filtered.map((item, idx) => ({ ...item, laNguoiDungTen: idx === 0 }));
+        }
+      }
+      return filtered;
+    });
   }
 
   function addNewMember() {
@@ -329,7 +415,7 @@ function SuaHopDongForm({
     const dichVuPayload: { maDichVu: number; soSuat?: number }[] = [];
     for (const dv of selectedServiceObjs) {
       if (dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT) {
-        const soSuat = parseNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
+        const soSuat = parseStrictNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
         if (soSuat === null || soSuat < 1 || soSuat > 999) {
           setFormError(`Số suất của dịch vụ "${dv.tenDichVu}" phải từ 1 đến 999.`);
           return null;
@@ -341,20 +427,32 @@ function SuaHopDongForm({
     }
 
     let chiSoBanDau: UpdateHopDongPayload['chiSoBanDau'];
-    if (needsInitialDien || needsInitialNuoc) {
-      const dienVal = needsInitialDien ? parseNonNegativeInt(chiSoDienText) : undefined;
-      if (needsInitialDien && dienVal === null) {
-        setFormError('Vui lòng nhập chỉ số điện ban đầu cho dịch vụ điện vừa thêm.');
-        return null;
+    if (canEditInitialDien || canEditInitialNuoc) {
+      let dienVal: number | undefined;
+      if (canEditInitialDien) {
+        const parsed = parseStrictNonNegativeInt(chiSoDienText);
+        if (parsed === null || parsed > 99_999_999) {
+          setFormError('Chỉ số điện ban đầu phải là số nguyên từ 0 đến 99.999.999.');
+          return null;
+        }
+        dienVal = parsed;
       }
-      const nuocVal = needsInitialNuoc ? parseNonNegativeInt(chiSoNuocText) : undefined;
-      if (needsInitialNuoc && nuocVal === null) {
-        setFormError('Vui lòng nhập chỉ số nước ban đầu cho dịch vụ nước vừa thêm.');
-        return null;
+      let nuocVal: number | undefined;
+      if (canEditInitialNuoc) {
+        const parsed = parseStrictNonNegativeInt(chiSoNuocText);
+        if (parsed === null || parsed > 99_999_999) {
+          setFormError('Chỉ số nước ban đầu phải là số nguyên từ 0 đến 99.999.999.');
+          return null;
+        }
+        nuocVal = parsed;
       }
       chiSoBanDau = {
-        ...(dienVal !== undefined ? { chiSoDien: dienVal } : {}),
-        ...(nuocVal !== undefined ? { chiSoNuoc: nuocVal } : {}),
+        ...(dienVal !== undefined
+          ? { chiSoDien: dienVal, hinhAnhDien: hinhAnhDienList }
+          : {}),
+        ...(nuocVal !== undefined
+          ? { chiSoNuoc: nuocVal, hinhAnhNuoc: hinhAnhNuocList }
+          : {}),
       };
     }
 
@@ -477,6 +575,7 @@ function SuaHopDongForm({
           value={ngayKetThucVi}
           onChangeText={setNgayKetThucVi}
           editable={!busy}
+          minDate={addDaysIso(contract.ngayBatDau, 1)}
           quickOptions={[
             {
               label: '+6 tháng',
@@ -496,7 +595,7 @@ function SuaHopDongForm({
         />
         <TextField
           label="Giá thuê tháng (đồng)"
-          keyboardType="number-pad"
+          money
           value={giaThueText}
           onChangeText={setGiaThueText}
           editable={!busy}
@@ -540,51 +639,106 @@ function SuaHopDongForm({
                       {dv.trangThai === TrangThaiDichVu.NGUNG ? ' (Đã ngừng)' : ''}
                     </Text>
                     <Text style={styles.serviceMeta}>
-                      {formatVnd(dv.donGia)} / {dv.donViTinh} · {CACH_TINH_LABEL[dv.cachTinh]}
+                      {formatVnd(dv.donGia)} / {formatUnitDisplay(dv.donViTinh)} · {CACH_TINH_LABEL[dv.cachTinh]}
                     </Text>
                   </View>
                 </Pressable>
-                {checked && dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT ? (
-                  <TextField
-                    label={`Số suất (${dv.donViTinh})`}
-                    keyboardType="number-pad"
-                    maxLength={3}
-                    value={selectedServices[dv.maDichVu] ?? '1'}
-                    onChangeText={(txt) =>
-                      setSelectedServices((prev) => ({ ...prev, [dv.maDichVu]: txt }))
-                    }
-                    editable={!busy}
-                  />
-                ) : null}
+                {checked && dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT ? (() => {
+                  const slotCount = parseStrictNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
+                  const showWaterMismatch =
+                    dv.loaiDichVu === LoaiDichVu.NUOC &&
+                    activeMemberCount > 0 &&
+                    slotCount !== null &&
+                    slotCount >= 1 &&
+                    slotCount !== activeMemberCount;
+                  return (
+                    <>
+                      <TextField
+                        label={`Số suất (${formatUnitDisplay(dv.donViTinh)})`}
+                        keyboardType="number-pad"
+                        maxLength={3}
+                        value={selectedServices[dv.maDichVu] ?? '1'}
+                        onChangeText={(txt) =>
+                          setSelectedServices((prev) => ({ ...prev, [dv.maDichVu]: txt }))
+                        }
+                        editable={!busy}
+                      />
+                      {showWaterMismatch ? (
+                        <InfoBanner
+                          tone="warning"
+                          message={`Hợp đồng đang có ${activeMemberCount} thành viên ở, nhưng dịch vụ nước đang tính ${slotCount} suất. Vẫn có thể lưu nếu hai bên thỏa thuận khác.`}
+                        />
+                      ) : null}
+                    </>
+                  );
+                })() : null}
               </View>
             );
           })
         )}
         {serviceNotice ? <InfoBanner message={serviceNotice} /> : null}
-        {needsInitialDien ? (
-          <TextField
-            label="Chỉ số điện ban đầu (kWh) *"
-            keyboardType="number-pad"
-            value={chiSoDienText}
-            onChangeText={setChiSoDienText}
-            editable={!busy}
+        {canEditInitialDien ? (
+          <View style={styles.extendedBox}>
+            <TextField
+              label="Chỉ số điện ban đầu (kWh) *"
+              keyboardType="number-pad"
+              value={chiSoDienText}
+              onChangeText={setChiSoDienText}
+              editable={!busy}
+            />
+            <ImageAttachmentList
+              label="Ảnh công tơ điện ban đầu (tùy chọn)"
+              folder="chi-so"
+              maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
+              paths={hinhAnhDienList}
+              onUploadingChange={(val) => setUploadingKey('dien', val)}
+              onChange={setHinhAnhDienList}
+              disabled={busy}
+              emptyText="Chưa đính kèm ảnh công tơ điện."
+            />
+          </View>
+        ) : showLockedInitialDien ? (
+          <InfoBanner
+            message={`Chỉ số điện ban đầu (${contract.chiSoBanDau?.chiSoDien} kWh) đã khóa vì hợp đồng đã có phiếu báo phí phát hành tính tiền điện hoặc phiếu thanh lý.`}
           />
         ) : null}
-        {needsInitialNuoc ? (
-          <TextField
-            label="Chỉ số nước ban đầu (m³) *"
-            keyboardType="number-pad"
-            value={chiSoNuocText}
-            onChangeText={setChiSoNuocText}
-            editable={!busy}
+        {canEditInitialNuoc ? (
+          <View style={styles.extendedBox}>
+            <TextField
+              label="Chỉ số nước ban đầu (m³) *"
+              keyboardType="number-pad"
+              value={chiSoNuocText}
+              onChangeText={setChiSoNuocText}
+              editable={!busy}
+            />
+            <ImageAttachmentList
+              label="Ảnh công tơ nước ban đầu (tùy chọn)"
+              folder="chi-so"
+              maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
+              paths={hinhAnhNuocList}
+              onUploadingChange={(val) => setUploadingKey('nuoc', val)}
+              onChange={setHinhAnhNuocList}
+              disabled={busy}
+              emptyText="Chưa đính kèm ảnh công tơ nước."
+            />
+          </View>
+        ) : showLockedInitialNuoc ? (
+          <InfoBanner
+            message={`Chỉ số nước ban đầu (${contract.chiSoBanDau?.chiSoNuoc} m³) đã khóa vì hợp đồng đã có phiếu báo phí phát hành tính tiền nước hoặc phiếu thanh lý.`}
           />
         ) : null}
       </Card>
 
       <SectionHeader
         title="Thành viên hợp đồng"
-        subtitle="Thành viên rời đi sẽ mất quyền xem hợp đồng; tiền cọc thuộc về hợp đồng, không chia hoàn riêng."
+        subtitle={`Phòng tối đa ${contract.phong.soNguoiToiDa} người · Còn ở ${activeMemberCount} người`}
       />
+      {activeMemberCount > contract.phong.soNguoiToiDa ? (
+        <InfoBanner
+          tone="warning"
+          message={`Số thành viên đang ở (${activeMemberCount}) vượt quá số người tối đa của phòng (${contract.phong.soNguoiToiDa}). Hệ thống sẽ hỏi xác nhận trước khi lưu.`}
+        />
+      ) : null}
       <View style={styles.stack}>
         {existingMembers.map((m) => (
           <Card key={m.maThanhVien}>
@@ -681,6 +835,8 @@ function SuaHopDongForm({
                         )
                       }
                       editable={!busy}
+                      clearable
+                      maxDate={todayIso}
                     />
                     <TextField
                       label="Số CCCD / Hộ chiếu"
@@ -757,13 +913,75 @@ function SuaHopDongForm({
               }
               editable={!busy}
             />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                setNewMembers((prev) =>
+                  prev.map((item) =>
+                    item.localKey === m.localKey
+                      ? { ...item, showExtended: !item.showExtended }
+                      : item,
+                  ),
+                )
+              }
+              style={styles.toggleLink}
+            >
+              <Text style={styles.toggleLinkText}>
+                {m.showExtended
+                  ? 'Ẩn ngày sinh / CCCD / quê quán'
+                  : 'Bổ sung ngày sinh, CCCD, quê quán (tùy chọn)'}
+              </Text>
+            </Pressable>
+            {m.showExtended ? (
+              <View style={styles.extendedBox}>
+                <DateInput
+                  label="Ngày sinh (DD/MM/YYYY)"
+                  value={m.ngaySinhVi}
+                  onChangeText={(txt) =>
+                    setNewMembers((prev) =>
+                      prev.map((item) =>
+                        item.localKey === m.localKey ? { ...item, ngaySinhVi: txt } : item,
+                      ),
+                    )
+                  }
+                  editable={!busy}
+                  clearable
+                  maxDate={todayIso}
+                />
+                <TextField
+                  label="Số CCCD / Hộ chiếu"
+                  maxLength={20}
+                  value={m.soGiayTo}
+                  onChangeText={(txt) =>
+                    setNewMembers((prev) =>
+                      prev.map((item) =>
+                        item.localKey === m.localKey ? { ...item, soGiayTo: txt } : item,
+                      ),
+                    )
+                  }
+                  editable={!busy}
+                />
+                <TextField
+                  label="Quê quán"
+                  autoCapitalize="sentences"
+                  maxLength={255}
+                  value={m.queQuan}
+                  onChangeText={(txt) =>
+                    setNewMembers((prev) =>
+                      prev.map((item) =>
+                        item.localKey === m.localKey ? { ...item, queQuan: txt } : item,
+                      ),
+                    )
+                  }
+                  editable={!busy}
+                />
+              </View>
+            ) : null}
             <Button
               title="Bỏ thành viên mới này"
               secondary
               disabled={busy}
-              onPress={() =>
-                setNewMembers((prev) => prev.filter((item) => item.localKey !== m.localKey))
-              }
+              onPress={() => removeNewMember(m.localKey)}
             />
           </Card>
         ))}
@@ -782,6 +1000,7 @@ function SuaHopDongForm({
           label="Hình ảnh chứng từ hợp đồng"
           folder="hop-dong"
           paths={hinhAnhChungTu}
+          onUploadingChange={(val) => setUploadingKey('chungTu', val)}
           onChange={setHinhAnhChungTu}
           disabled={busy}
         />
@@ -798,8 +1017,23 @@ function SuaHopDongForm({
 
       <FormError message={formError} />
       <Button
-        title={busy ? 'Đang lưu thay đổi…' : 'Lưu cập nhật hợp đồng'}
-        disabled={busy}
+        title={
+          busy
+            ? 'Đang lưu thay đổi…'
+            : uploadingMap.chungTu ||
+                (canEditInitialDien && uploadingMap.dien) ||
+                (canEditInitialNuoc && uploadingMap.nuoc)
+              ? 'Đang tải ảnh lên…'
+              : 'Lưu cập nhật hợp đồng'
+        }
+        disabled={
+          busy ||
+          Boolean(
+            uploadingMap.chungTu ||
+              (canEditInitialDien && uploadingMap.dien) ||
+              (canEditInitialNuoc && uploadingMap.nuoc),
+          )
+        }
         onPress={handleSave}
       />
       <Button title="Hủy" secondary disabled={busy} onPress={onCancel} />
@@ -807,7 +1041,8 @@ function SuaHopDongForm({
       <ConfirmDialog
         visible={overCapDialog !== null}
         message={overCapDialog?.message ?? ''}
-        confirmTitle="Vẫn lưu thay đổi"
+        confirmTitle={busy ? 'Đang lưu…' : 'Vẫn lưu thay đổi'}
+        busy={busy}
         onCancel={() => setOverCapDialog(null)}
         onConfirm={() => {
           const payload = overCapDialog?.payload;
@@ -822,6 +1057,7 @@ function SuaHopDongForm({
         visible={accountPopupItems !== null}
         items={accountPopupItems ?? []}
         roomName={contract.phong.tenPhong}
+        doneLabel="Hoàn tất"
         onClose={() => {
           setAccountPopupItems(null);
           onSaved();

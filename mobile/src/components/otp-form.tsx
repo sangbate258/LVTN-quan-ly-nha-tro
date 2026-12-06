@@ -2,6 +2,7 @@ import { AUTH_LIMITS } from '@lvtn/shared';
 import { useEffect, useState } from 'react';
 
 import { Body, Button, FormError, FormStatus, TextField } from '@/components/auth-ui';
+import { InfoBanner } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { ApiError, authRequest, isOtpSessionError, resendOtp, type OtpResult } from '@/lib/api';
 import { createOtpChallenge, type OtpChallenge } from '@/lib/auth';
@@ -82,7 +83,14 @@ export function OtpForm({ challenge, onChallengeChange, onVerified, onChangePhon
           setCode(value.replace(/\D/g, ''));
           setError('');
         }} editable={!busy} onSubmitEditing={submit} />
-      <FormStatus message={expired ? 'Mã OTP đã hết hạn, bấm Gửi lại mã để nhận mã mới' : notice} />
+      {expired ? (
+        <InfoBanner
+          tone="warning"
+          message="Mã OTP đã hết hạn, bấm Gửi lại mã để nhận mã mới."
+        />
+      ) : (
+        <FormStatus message={notice} />
+      )}
       <FormError message={error} />
       <Button title={busy ? 'Đang xử lý…' : submitTitle} onPress={submit} disabled={!canVerify} />
       <Button title={wait ? `Gửi lại mã (${wait} giây)` : 'Gửi lại mã'}
