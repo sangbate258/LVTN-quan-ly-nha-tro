@@ -80,6 +80,8 @@ describe('Billing cycles, signed amounts & invoice state meta', () => {
     expect(
       getPhieuStatusMeta({
         trangThai: TrangThaiPhieuBaoPhi.NHAP,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        tongTien: 0,
         thieuChiSo: true,
         soConThieu: 0,
         soTienDu: 0,
@@ -90,6 +92,8 @@ describe('Billing cycles, signed amounts & invoice state meta', () => {
     expect(
       getPhieuStatusMeta({
         trangThai: TrangThaiPhieuBaoPhi.NHAP,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        tongTien: 0,
         thieuChiSo: false,
         soConThieu: 0,
         soTienDu: 0,
@@ -100,6 +104,8 @@ describe('Billing cycles, signed amounts & invoice state meta', () => {
     expect(
       getPhieuStatusMeta({
         trangThai: TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        tongTien: 1500000,
         thieuChiSo: false,
         soConThieu: 1500000,
         soTienDu: 0,
@@ -107,7 +113,7 @@ describe('Billing cycles, signed amounts & invoice state meta', () => {
       }).label,
     ).toBe('Đã chuyển thanh lý');
 
-    // Quyết định 4A: THANH_LY đã phát hành có tongTien < 0 hoặc === 0
+    // Quyết định 4A: THANH_LY đã phát hành có tongTien < 0 hoặc === 0 (kèm trường hợp tongTien === 0 nhưng có soTienDu > 0)
     expect(
       getPhieuStatusMeta({
         trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
@@ -119,6 +125,30 @@ describe('Billing cycles, signed amounts & invoice state meta', () => {
         daQuaHan: false,
       }).label,
     ).toBe('Đã tất toán · Cần hoàn cọc');
+
+    expect(
+      getPhieuStatusMeta({
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+        loaiPhieu: LoaiPhieu.THANH_LY,
+        tongTien: -500000,
+        thieuChiSo: false,
+        soConThieu: 0,
+        soTienDu: 500000,
+        daQuaHan: false,
+      }).label,
+    ).toBe('Đã tất toán · Cần hoàn cọc');
+
+    expect(
+      getPhieuStatusMeta({
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+        loaiPhieu: LoaiPhieu.THANH_LY,
+        tongTien: 0,
+        thieuChiSo: false,
+        soConThieu: 0,
+        soTienDu: 500000,
+        daQuaHan: false,
+      }).label,
+    ).toBe('Đã tất toán · Cần hoàn tiền');
 
     expect(
       getPhieuStatusMeta({
@@ -203,11 +233,43 @@ describe('Billing cycles, signed amounts & invoice state meta', () => {
 
   test('phân biệt phiếu thanh lý hoàn cọc, tất toán 0 đ và tiền dư cần hoàn (2A)', () => {
     expect(isLiquidationRefundInvoice({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: -1500000 })).toBe(true);
-    expect(isLiquidationRefundInvoice({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 0 })).toBe(false);
+    expect(
+      isLiquidationRefundInvoice({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 0, soTienDu: 500000 }),
+    ).toBe(true);
+    expect(
+      isLiquidationRefundInvoice({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: -500000, soTienDu: 500000 }),
+    ).toBe(true);
+    expect(isLiquidationRefundInvoice({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 0, soTienDu: 0 })).toBe(false);
+    expect(
+      isLiquidationRefundInvoice({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 1000000, soTienDu: 500000 }),
+    ).toBe(false);
     expect(isLiquidationRefundInvoice({ loaiPhieu: LoaiPhieu.DINH_KY, tongTien: -100000 })).toBe(false);
 
-    expect(isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 0 })).toBe(true);
-    expect(isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: -1 })).toBe(true);
+    expect(isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 0, soTienDu: 0 })).toBe(true);
+    expect(
+      isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 0, soTienDu: 500000 }),
+    ).toBe(false);
+    expect(
+      isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 1000000, soTienDu: 500000 }),
+    ).toBe(false);
+    expect(
+      getPhieuStatusMeta({
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+        loaiPhieu: LoaiPhieu.THANH_LY,
+        tongTien: 1000000,
+        thieuChiSo: false,
+        soConThieu: 0,
+        soTienDu: 500000,
+        daQuaHan: false,
+      }).label,
+    ).toBe('Dư – cần hoàn');
+    expect(
+      getInvoiceRefundAmount({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 1000000, soTienDu: 500000 }),
+    ).toBe(500000);
+    expect(
+      isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: -500000, soTienDu: 500000 }),
+    ).toBe(false);
+    expect(isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: -1 })).toBe(false);
     expect(isLiquidationZeroSettlement({ loaiPhieu: LoaiPhieu.THANH_LY, tongTien: 50000 })).toBe(false);
 
     expect(

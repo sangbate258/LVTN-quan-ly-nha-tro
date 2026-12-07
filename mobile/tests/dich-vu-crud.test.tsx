@@ -6,6 +6,7 @@ import {
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import DichVuListScreen from '@/app/(app)/dich-vu/index';
+import { ApiError } from '@/lib/api';
 import type { ActiveRoomOptionDto, DichVuDto } from '@/lib/property-api';
 
 const mockListDichVu = jest.fn();
@@ -195,6 +196,47 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
 
     await waitFor(() => {
       expect(mockNgungDichVu).toHaveBeenCalledWith(mockRequest, 2);
+    });
+  });
+
+  test('hiển thị cảnh báo + nút thử lại khi tải lại danh sách dịch vụ thất bại sau thao tác', async () => {
+    mockListDichVu
+      .mockResolvedValueOnce({
+        danhSach: [WATER_ACTIVE, WIFI_STOPPED],
+        phongDangThue: ROOM_OPTIONS,
+      })
+      .mockRejectedValueOnce(new ApiError(500, 'SERVER_ERROR', 'Lỗi tải lại dịch vụ'))
+      .mockResolvedValueOnce({
+        danhSach: [{ ...WATER_ACTIVE, trangThai: TrangThaiDichVu.NGUNG }, WIFI_STOPPED],
+        phongDangThue: ROOM_OPTIONS,
+      });
+    mockNgungDichVu.mockResolvedValueOnce({ ...WATER_ACTIVE, trangThai: TrangThaiDichVu.NGUNG });
+
+    await render(<DichVuListScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Nước theo số suất')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('Tạm ngừng'));
+    const stopButtons = screen.getAllByText('Tạm ngừng');
+    await fireEvent.press(stopButtons[stopButtons.length - 1]!);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Đã tạm ngừng dịch vụ "Nước theo số suất", nhưng không thể tải lại danh sách mới nhất.',
+        ),
+      ).toBeTruthy();
+      expect(screen.getByText('Lỗi tải lại dịch vụ')).toBeTruthy();
+      expect(screen.getByText('Thử lại tải dịch vụ')).toBeTruthy();
+    });
+    expect(screen.getByText('Nước theo số suất')).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Thử lại tải dịch vụ'));
+    await waitFor(() => {
+      expect(mockListDichVu).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText('Thử lại tải dịch vụ')).toBeNull();
     });
   });
 });

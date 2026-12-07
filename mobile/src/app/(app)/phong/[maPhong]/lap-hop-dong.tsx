@@ -1,6 +1,5 @@
 // SCR-25
 import {
-  BILLING_CONFIG,
   CachTinhDichVu,
   LoaiDichVu,
   TrangThaiDichVu,
@@ -9,16 +8,21 @@ import {
 } from '@lvtn/shared';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import {
+  ContractMemberCard,
+  normalizeContractMemberDraft,
+  type ContractMemberDraft,
+} from '@/components/contract-member-card';
+import { ContractServicePicker } from '@/components/contract-service-picker';
 import { DateInput } from '@/components/date-input';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
 import {
   Card,
-  Chip,
   ErrorRetryBox,
   InfoBanner,
   LoadingBox,
@@ -41,10 +45,7 @@ import {
 } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
-  CACH_TINH_LABEL,
   formatTenPhongDisplay,
-  formatUnitDisplay,
-  formatVnd,
   getPhongDetail,
   listDichVu,
   parseNonNegativeInt,
@@ -53,15 +54,8 @@ import {
   type PhongDetailDto,
 } from '@/lib/property-api';
 
-interface MemberDraft {
+interface MemberDraft extends ContractMemberDraft {
   localKey: string;
-  hoTen: string;
-  soDienThoai: string;
-  ngaySinhVi: string;
-  soGiayTo: string;
-  queQuan: string;
-  laNguoiDungTen: boolean;
-  showExtended: boolean;
 }
 
 export default function LapHopDongScreen() {
@@ -434,27 +428,14 @@ function LapHopDongForm({
     const cleanMembers: CreateHopDongPayload['thanhVien'] = [];
     for (let i = 0; i < members.length; i += 1) {
       const m = members[i]!;
-      const hoTen = m.hoTen.trim();
-      if (!hoTen) {
-        setFormError(`Vui lòng nhập họ tên cho thành viên thứ ${i + 1}.`);
+      const normalized = normalizeContractMemberDraft(m, {
+        emptyNameError: `Vui lòng nhập họ tên cho thành viên thứ ${i + 1}.`,
+      });
+      if (!normalized.ok) {
+        setFormError(normalized.error);
         return null;
       }
-      let ngaySinh: string | null = null;
-      if (m.ngaySinhVi.trim()) {
-        ngaySinh = parseDateViToIso(m.ngaySinhVi);
-        if (!ngaySinh) {
-          setFormError(`Ngày sinh của thành viên "${hoTen}" không hợp lệ (DD/MM/YYYY).`);
-          return null;
-        }
-      }
-      cleanMembers.push({
-        hoTen,
-        soDienThoai: m.soDienThoai.trim() || null,
-        ngaySinh,
-        soGiayTo: m.soGiayTo.trim() || null,
-        queQuan: m.queQuan.trim() || null,
-        laNguoiDungTen: m.laNguoiDungTen,
-      });
+      cleanMembers.push(normalized.value);
     }
 
     if (cleanMembers.filter((m) => m.laNguoiDungTen).length !== 1) {
@@ -585,136 +566,46 @@ function LapHopDongForm({
             onChangeText={setNgayNhanCocVi}
             editable={!busy}
             clearable
+            maxDate={todayIso}
             helperText="Tiền cọc đang giữ được theo dõi riêng, không cộng vào doanh thu khi lập hợp đồng."
           />
         ) : null}
       </Card>
 
-      <SectionHeader
-        title="2. Dịch vụ áp dụng"
-        subtitle="Mỗi hợp đồng áp dụng tối đa 1 dịch vụ nước."
+      <ContractServicePicker
+        services={services}
+        selectedServices={selectedServices}
+        serviceNotice={serviceNotice}
+        memberCount={members.length}
+        disabled={busy}
+        sectionTitle="2. Dịch vụ áp dụng"
+        emptyMessage="Nhà trọ chưa có dịch vụ nào đang dùng. Bạn vẫn có thể lập hợp đồng hoặc tạo dịch vụ trước ở mục Dịch vụ."
+        waterMismatchText={(slots) =>
+          `Phòng đang có ${members.length} thành viên, nhưng bạn đang tính ${slots} suất nước. Vẫn có thể lưu nếu hai bên thỏa thuận khác.`
+        }
+        onToggleService={toggleService}
+        onChangeSlot={(maDichVu, txt) =>
+          setSelectedServices((prev) => ({ ...prev, [maDichVu]: txt }))
+        }
+        meterLayout="card"
+        meterSectionSubtitle={
+          isPastMonthStart
+            ? 'Hợp đồng khách ở sẵn: nhập chỉ số đọc vào ngày hôm nay.'
+            : 'Nhập chỉ số công tơ lúc khách nhận phòng.'
+        }
+        showDien={hasMeteredDien}
+        showNuoc={hasMeteredNuoc}
+        chiSoDienText={chiSoDienText}
+        onChangeChiSoDien={setChiSoDienText}
+        hinhAnhDienList={hinhAnhDienList}
+        onChangeHinhAnhDien={setHinhAnhDienList}
+        onUploadingDien={(val) => setUploadingKey('dien', val)}
+        chiSoNuocText={chiSoNuocText}
+        onChangeChiSoNuoc={setChiSoNuocText}
+        hinhAnhNuocList={hinhAnhNuocList}
+        onChangeHinhAnhNuoc={setHinhAnhNuocList}
+        onUploadingNuoc={(val) => setUploadingKey('nuoc', val)}
       />
-      <Card>
-        {services.length === 0 ? (
-          <InfoBanner
-            tone="warning"
-            message="Nhà trọ chưa có dịch vụ nào đang dùng. Bạn vẫn có thể lập hợp đồng hoặc tạo dịch vụ trước ở mục Dịch vụ."
-          />
-        ) : (
-          services.map((dv) => {
-            const checked = Object.prototype.hasOwnProperty.call(selectedServices, dv.maDichVu);
-            return (
-              <View key={dv.maDichVu} style={[styles.serviceCard, checked && styles.serviceCardActive]}>
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked }}
-                  disabled={busy}
-                  onPress={() => toggleService(dv)}
-                  style={styles.serviceRow}
-                >
-                  <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
-                    {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
-                  </View>
-                  <View style={styles.serviceTextWrap}>
-                    <Text style={styles.serviceName}>{dv.tenDichVu}</Text>
-                    <Text style={styles.serviceMeta}>
-                      {formatVnd(dv.donGia)} / {formatUnitDisplay(dv.donViTinh)} · {CACH_TINH_LABEL[dv.cachTinh]}
-                    </Text>
-                  </View>
-                </Pressable>
-                {checked && dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT ? (() => {
-                  const slotCount = parseStrictNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
-                  const showWaterMismatch =
-                    dv.loaiDichVu === LoaiDichVu.NUOC &&
-                    slotCount !== null &&
-                    slotCount >= 1 &&
-                    slotCount !== members.length;
-                  return (
-                    <>
-                      <TextField
-                        label={`Số suất (${formatUnitDisplay(dv.donViTinh)})`}
-                        keyboardType="number-pad"
-                        maxLength={3}
-                        value={selectedServices[dv.maDichVu] ?? '1'}
-                        onChangeText={(txt) =>
-                          setSelectedServices((prev) => ({ ...prev, [dv.maDichVu]: txt }))
-                        }
-                        editable={!busy}
-                      />
-                      {showWaterMismatch ? (
-                        <InfoBanner
-                          tone="warning"
-                          message={`Phòng đang có ${members.length} thành viên, nhưng bạn đang tính ${slotCount} suất nước. Vẫn có thể lưu nếu hai bên thỏa thuận khác.`}
-                        />
-                      ) : null}
-                    </>
-                  );
-                })() : null}
-              </View>
-            );
-          })
-        )}
-        {serviceNotice ? <InfoBanner message={serviceNotice} /> : null}
-      </Card>
-
-      {hasMeteredDien || hasMeteredNuoc ? (
-        <>
-          <SectionHeader
-            title="3. Chỉ số ban đầu"
-            subtitle={
-              isPastMonthStart
-                ? 'Hợp đồng khách ở sẵn: nhập chỉ số đọc vào ngày hôm nay.'
-                : 'Nhập chỉ số công tơ lúc khách nhận phòng.'
-            }
-          />
-          <Card>
-            {hasMeteredDien ? (
-              <View style={styles.meterBlock}>
-                <TextField
-                  label="Chỉ số điện ban đầu (kWh) *"
-                  keyboardType="number-pad"
-                  placeholder="Ví dụ: 1200"
-                  value={chiSoDienText}
-                  onChangeText={setChiSoDienText}
-                  editable={!busy}
-                />
-                <ImageAttachmentList
-                  label="Ảnh công tơ điện ban đầu (tùy chọn)"
-                  folder="chi-so"
-                  maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
-                  paths={hinhAnhDienList}
-                  onUploadingChange={(val) => setUploadingKey('dien', val)}
-                  onChange={setHinhAnhDienList}
-                  disabled={busy}
-                  emptyText="Chưa đính kèm ảnh công tơ điện."
-                />
-              </View>
-            ) : null}
-            {hasMeteredNuoc ? (
-              <View style={styles.meterBlock}>
-                <TextField
-                  label="Chỉ số nước ban đầu (m³) *"
-                  keyboardType="number-pad"
-                  placeholder="Ví dụ: 300"
-                  value={chiSoNuocText}
-                  onChangeText={setChiSoNuocText}
-                  editable={!busy}
-                />
-                <ImageAttachmentList
-                  label="Ảnh công tơ nước ban đầu (tùy chọn)"
-                  folder="chi-so"
-                  maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
-                  paths={hinhAnhNuocList}
-                  onUploadingChange={(val) => setUploadingKey('nuoc', val)}
-                  onChange={setHinhAnhNuocList}
-                  disabled={busy}
-                  emptyText="Chưa đính kèm ảnh công tơ nước."
-                />
-              </View>
-            ) : null}
-          </Card>
-        </>
-      ) : null}
 
       <SectionHeader
         title="4. Thành viên & người đứng tên"
@@ -728,81 +619,21 @@ function LapHopDongForm({
       ) : null}
       <View style={styles.memberList}>
         {members.map((m, idx) => (
-          <Card key={m.localKey}>
-            <View style={styles.memberHeader}>
-              <Text style={styles.memberTitle}>Thành viên {idx + 1}</Text>
-              <Chip
-                label={m.laNguoiDungTen ? 'Người đứng tên' : 'Chọn đứng tên'}
-                selected={m.laNguoiDungTen}
-                disabled={busy}
-                onPress={() => setSigner(m.localKey)}
-              />
-            </View>
-            <TextField
-              label="Họ và tên *"
-              autoCapitalize="words"
-              placeholder="Ví dụ: Nguyễn Văn An"
-              value={m.hoTen}
-              onChangeText={(txt) => updateMember(m.localKey, { hoTen: txt })}
-              editable={!busy}
-            />
-            <TextField
-              label="Số điện thoại (tùy chọn — để tạo/liên kết tài khoản)"
-              keyboardType="phone-pad"
-              placeholder="Bỏ trống nếu chỉ ghi người cư trú"
-              value={m.soDienThoai}
-              onChangeText={(txt) => updateMember(m.localKey, { soDienThoai: txt })}
-              editable={!busy}
-            />
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                updateMember(m.localKey, { showExtended: !m.showExtended })
-              }
-              style={styles.toggleLink}
-            >
-              <Text style={styles.toggleLinkText}>
-                {m.showExtended
-                  ? 'Ẩn ngày sinh / CCCD / quê quán'
-                  : 'Bổ sung ngày sinh, CCCD, quê quán (tùy chọn)'}
-              </Text>
-            </Pressable>
-            {m.showExtended ? (
-              <View style={styles.extendedBox}>
-                <DateInput
-                  label="Ngày sinh (DD/MM/YYYY)"
-                  value={m.ngaySinhVi}
-                  onChangeText={(txt) => updateMember(m.localKey, { ngaySinhVi: txt })}
-                  editable={!busy}
-                  clearable
-                  maxDate={todayIso}
-                />
-                <TextField
-                  label="Số CCCD / Hộ chiếu"
-                  maxLength={20}
-                  value={m.soGiayTo}
-                  onChangeText={(txt) => updateMember(m.localKey, { soGiayTo: txt })}
-                  editable={!busy}
-                />
-                <TextField
-                  label="Quê quán"
-                  autoCapitalize="sentences"
-                  maxLength={255}
-                  value={m.queQuan}
-                  onChangeText={(txt) => updateMember(m.localKey, { queQuan: txt })}
-                  editable={!busy}
-                />
-              </View>
-            ) : null}
-            {members.length > 1 ? (
-              <Button
-                title="Xóa thành viên này"
-                secondary
-                disabled={busy}
-                onPress={() => removeMember(m.localKey)}
-              />
-            ) : null}
-          </Card>
+          <ContractMemberCard
+            key={m.localKey}
+            title={`Thành viên ${idx + 1}`}
+            member={m}
+            todayIso={todayIso}
+            busy={busy}
+            namePlaceholder="Ví dụ: Nguyễn Văn An"
+            phoneLabel="Số điện thoại (tùy chọn — để tạo/liên kết tài khoản)"
+            phonePlaceholder="Bỏ trống nếu chỉ ghi người cư trú"
+            toggleClosedLabel="Bổ sung ngày sinh, CCCD, quê quán (tùy chọn)"
+            removeTitle={members.length > 1 ? 'Xóa thành viên này' : undefined}
+            onSelectSigner={() => setSigner(m.localKey)}
+            onChange={(patch) => updateMember(m.localKey, patch)}
+            onRemove={members.length > 1 ? () => removeMember(m.localKey) : undefined}
+          />
         ))}
         <Button
           title="+ Thêm thành viên"
@@ -906,55 +737,8 @@ function LapHopDongForm({
   );
 }
 
-const { color, font, space, touch } = theme;
+const { space } = theme;
 const styles = StyleSheet.create({
   formWrap: { gap: space.medium },
-  serviceCard: {
-    borderWidth: 1,
-    borderColor: color.border,
-    borderRadius: 8,
-    padding: 12,
-    gap: space.small,
-    backgroundColor: color.white,
-  },
-  serviceCardActive: {
-    borderColor: color.primary,
-    backgroundColor: '#F8FAFF',
-  },
-  serviceRow: {
-    minHeight: touch - 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: color.border,
-    backgroundColor: color.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxChecked: {
-    borderColor: color.primary,
-    backgroundColor: color.primary,
-  },
-  checkboxMark: { color: color.white, fontSize: 15, fontWeight: '700' },
-  serviceTextWrap: { flex: 1, gap: 2 },
-  serviceName: { fontSize: font.body, fontWeight: '700', color: color.text },
-  serviceMeta: { fontSize: 13, color: color.muted },
-  meterBlock: { gap: space.small },
   memberList: { gap: space.medium },
-  memberHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: space.small,
-  },
-  memberTitle: { fontSize: 17, fontWeight: '700', color: color.text },
-  toggleLink: { minHeight: 40, justifyContent: 'center' },
-  toggleLinkText: { fontSize: 14, fontWeight: '600', color: color.primary },
-  extendedBox: { gap: space.small, paddingTop: 4 },
 });

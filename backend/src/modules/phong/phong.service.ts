@@ -5,10 +5,12 @@ import {
   taoTenPhong,
 } from '@lvtn/shared';
 import { Prisma, type Phong } from '../../../generated/prisma/client.js';
+import { dateToIsoDateOnly } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
 import { normalizeMeterImages, safeUnlinkUploadFiles } from '../../lib/upload.js';
+import { compareNatural } from '../../lib/validation.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import type { UpdatePhongInput } from './phong.validation.js';
 
@@ -40,17 +42,13 @@ function serializePhong(p: Phong): PhongDto {
   };
 }
 
-function compareNatural(a: string, b: string): number {
-  return a.localeCompare(b, 'vi', { numeric: true, sensitivity: 'base' });
-}
-
 function comparePhongNatural(a: Pick<Phong, 'khuDay' | 'tenPhong'>, b: Pick<Phong, 'khuDay' | 'tenPhong'>): number {
   const cmpKhu = compareNatural(a.khuDay, b.khuDay);
   if (cmpKhu !== 0) return cmpKhu;
   return compareNatural(a.tenPhong, b.tenPhong);
 }
 
-export async function assertPhongOwnership(
+async function assertPhongOwnership(
   maPhong: number,
   maTaiKhoan: number,
   db: DbClient = prisma,
@@ -67,6 +65,33 @@ export async function assertPhongOwnership(
   }
   const { nhaTro: _nhaTro, ...phongData } = phong;
   return phongData;
+}
+
+async function lockPhongForLandlordInTx(
+  tx: DbClient,
+  maPhong: number,
+  maTaiKhoan: number,
+): Promise<{ maPhong: number; tenPhong: string; trangThai: TrangThaiPhong }> {
+  const locked = await tx.$queryRaw<
+    Array<{ maPhong: number; tenPhong: string; trangThai: string; chuSoHuu: number }>
+  >`SELECT p.maPhong, p.tenPhong, p.trangThai, nt.maTaiKhoan AS chuSoHuu
+    FROM PHONG p
+    INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
+    WHERE p.maPhong = ${maPhong}
+    FOR UPDATE OF p`;
+
+  const row = locked[0];
+  if (!row) {
+    throw new AppError(404, 'KHONG_TIM_THAY_PHONG', 'Không tìm thấy phòng.');
+  }
+  if (row.chuSoHuu !== maTaiKhoan) {
+    throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập phòng này.');
+  }
+  return {
+    maPhong: row.maPhong,
+    tenPhong: row.tenPhong,
+    trangThai: row.trangThai as TrangThaiPhong,
+  };
 }
 
 export async function listPhong(
@@ -223,12 +248,14 @@ export async function getPhongDetail(maPhong: number, maTaiKhoan: number) {
   const hopDongHienTai = activeContract
     ? {
       maHopDong: activeContract.maHopDong,
-      ngayBatDau: activeContract.ngayBatDau,
-      ngayKetThuc: activeContract.ngayKetThuc,
-      ngayChamDut: activeContract.ngayChamDut,
+      ngayBatDau: dateToIsoDateOnly(activeContract.ngayBatDau),
+      ngayKetThuc: dateToIsoDateOnly(activeContract.ngayKetThuc),
+      ngayChamDut: activeContract.ngayChamDut
+        ? dateToIsoDateOnly(activeContract.ngayChamDut)
+        : null,
       giaThue: toVnd(activeContract.giaThue),
       tienCoc: toVnd(activeContract.tienCoc),
-      trangThai: activeContract.trangThai,
+      trangThai: activeContract.trangThai as TrangThaiHopDong,
       nguoiDungTen:
         activeContract.thanhVien.find((tv) => tv.laNguoiDungTen)?.hoTen ?? null,
       soThanhVien: activeContract.thanhVien.length,
@@ -310,26 +337,15 @@ async function transitionPhongStatus(
   mismatchError: (actual: TrangThaiPhong) => AppError,
 ): Promise<PhongDto> {
   return prisma.$transaction(async (tx) => {
-    const current = await assertPhongOwnership(maPhong, maTaiKhoan, tx);
-    const actual = current.trangThai as TrangThaiPhong;
-
-    if (actual !== expectedStatus) {
-      throw mismatchError(actual);
+    const current = await lockPhongForLandlordInTx(tx, maPhong, maTaiKhoan);
+    if (current.trangThai !== expectedStatus) {
+      throw mismatchError(current.trangThai);
     }
 
-    const res = await tx.phong.updateMany({
-      where: { maPhong, trangThai: expectedStatus },
+    const updated = await tx.phong.update({
+      where: { maPhong },
       data: nextData,
     });
-    if (res.count !== 1) {
-      throw new AppError(
-        409,
-        'TRANG_THAI_PHONG_DA_THAY_DOI',
-        'Trạng thái phòng vừa thay đổi, vui lòng tải lại và thử lại.',
-      );
-    }
-
-    const updated = await tx.phong.findUniqueOrThrow({ where: { maPhong } });
     return serializePhong(updated);
   });
 }
@@ -603,8 +619,7 @@ export async function deletePhong(
   maTaiKhoan: number,
 ): Promise<{ ok: true; maPhong: number }> {
   return prisma.$transaction(async (tx) => {
-    const current = await assertPhongOwnership(maPhong, maTaiKhoan, tx);
-    await tx.$queryRaw`SELECT maPhong FROM PHONG WHERE maPhong = ${maPhong} FOR UPDATE`;
+    const current = await lockPhongForLandlordInTx(tx, maPhong, maTaiKhoan);
 
     const activeContracts = await tx.hopDong.count({
       where: { maPhong, trangThai: TrangThaiHopDong.DANG_HIEU_LUC },

@@ -1,18 +1,9 @@
 // SCR-57
 import { BILLING_CONFIG } from '@lvtn/shared';
 import { useRef, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyleSheet, Text } from 'react-native';
 
-import { Body, Button, FormError, TextField, theme } from '@/components/auth-ui';
+import { Body, Button, DialogModal, FormError, TextField, theme } from '@/components/auth-ui';
 import { ImageAttachmentList, ModalOverlayHost } from '@/components/image-attachment-list';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -43,12 +34,13 @@ function ReportTransferContent({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const savingRef = useRef(false);
   const dismissOverlayRef = useRef<() => boolean>(() => false);
 
   const busy = saving || uploading;
 
   async function handleSubmit() {
-    if (busy) return;
+    if (savingRef.current || busy) return;
     setError('');
     const amount = parseNonNegativeInt(soTienText);
     if (amount === null || amount <= 0) {
@@ -60,6 +52,7 @@ function ReportTransferContent({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       await reportTransferProof(request, maPhieu, {
@@ -71,6 +64,7 @@ function ReportTransferContent({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -81,79 +75,68 @@ function ReportTransferContent({
     `${roomLabel}${kyThang ? `${roomLabel ? ' · ' : ''}${formatKyThangVi(kyThang)}` : ''}`;
 
   return (
-    <Modal
-      visible
-      transparent
+    <DialogModal
+      maxWidth={460}
       onRequestClose={() => {
         if (dismissOverlayRef.current()) return;
         if (!busy) onClose();
       }}
+      wrapHost={(content) => (
+        <ModalOverlayHost dismissRef={dismissOverlayRef}>{content}</ModalOverlayHost>
+      )}
     >
-      <SafeAreaView style={styles.overlay}>
-        <ModalOverlayHost dismissRef={dismissOverlayRef}>
-          <KeyboardAvoidingView
-            style={styles.fill}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          >
-            <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
-              <View accessibilityViewIsModal style={styles.dialog}>
-                <Text accessibilityRole="header" style={styles.title}>
-                  Báo đã chuyển khoản
-                </Text>
-                <Body>
-                  {headerContext} · Còn thiếu {formatVnd(soConThieu)}
-                </Body>
+      <Text accessibilityRole="header" style={styles.title}>
+        Báo đã chuyển khoản
+      </Text>
+      <Body>
+        {headerContext} · Còn thiếu {formatVnd(soConThieu)}
+      </Body>
 
-                <TextField
-                  label="Số tiền đã chuyển (đồng) *"
-                  money
-                  value={soTienText}
-                  onChangeText={setSoTienText}
-                  placeholder="Ví dụ: 1.500.000"
-                  editable={!saving}
-                />
+      <TextField
+        label="Số tiền đã chuyển (đồng) *"
+        money
+        value={soTienText}
+        onChangeText={setSoTienText}
+        placeholder="Ví dụ: 1.500.000"
+        editable={!saving}
+      />
 
-                <ImageAttachmentList
-                  label="Ảnh chứng từ chuyển khoản *"
-                  paths={paths}
-                  folder="thanh-toan"
-                  maxImages={1}
-                  editable={!saving}
-                  onUploadingChange={setUploading}
-                  emptyText="Chưa có ảnh chứng từ."
-                  onChange={setPaths}
-                />
+      <ImageAttachmentList
+        label="Ảnh chứng từ chuyển khoản *"
+        paths={paths}
+        folder="thanh-toan"
+        maxImages={1}
+        editable={!saving}
+        onUploadingChange={setUploading}
+        emptyText="Chưa có ảnh chứng từ."
+        onChange={setPaths}
+      />
 
-                <TextField
-                  label="Ghi chú cho Chủ trọ"
-                  value={ghiChu}
-                  onChangeText={setGhiChu}
-                  placeholder="Tùy chọn (ví dụ: chuyển từ VCB)"
-                  autoCapitalize="sentences"
-                  maxLength={BILLING_CONFIG.GHI_CHU_MAX_LENGTH}
-                  editable={!saving}
-                />
+      <TextField
+        label="Ghi chú cho Chủ trọ"
+        value={ghiChu}
+        onChangeText={setGhiChu}
+        placeholder="Tùy chọn (ví dụ: chuyển từ VCB)"
+        autoCapitalize="sentences"
+        maxLength={BILLING_CONFIG.GHI_CHU_MAX_LENGTH}
+        editable={!saving}
+      />
 
-                <FormError message={error} />
+      <FormError message={error} />
 
-                <Button
-                  title={
-                    uploading
-                      ? 'Đang tải ảnh lên…'
-                      : saving
-                        ? 'Đang gửi báo chuyển khoản…'
-                        : 'Gửi báo đã chuyển'
-                  }
-                  disabled={busy}
-                  onPress={() => void handleSubmit()}
-                />
-                <Button title="Đóng" secondary disabled={busy} onPress={onClose} />
-              </View>
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </ModalOverlayHost>
-      </SafeAreaView>
-    </Modal>
+      <Button
+        title={
+          uploading
+            ? 'Đang tải ảnh lên…'
+            : saving
+              ? 'Đang gửi báo chuyển khoản…'
+              : 'Gửi báo đã chuyển'
+        }
+        disabled={busy}
+        onPress={() => void handleSubmit()}
+      />
+      <Button title="Đóng" secondary disabled={busy} onPress={onClose} />
+    </DialogModal>
   );
 }
 
@@ -191,25 +174,8 @@ export function ReportTransferModal({
   );
 }
 
-const { color, space } = theme;
+const { color } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  fill: { flex: 1 },
-  center: {
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: space.large,
-  },
-  dialog: {
-    width: '100%',
-    maxWidth: 460,
-    borderRadius: theme.radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.medium,
-    ...theme.shadow.modal,
-  },
   title: {
     fontSize: 20,
     fontWeight: '700',

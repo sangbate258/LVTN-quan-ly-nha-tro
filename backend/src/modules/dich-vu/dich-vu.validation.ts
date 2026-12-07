@@ -1,5 +1,6 @@
 import { CachTinhDichVu, LoaiDichVu, TrangThaiDichVu } from '@lvtn/shared';
 import { z } from 'zod';
+import { emptyToUndefined } from '../../lib/validation.js';
 
 const donGiaField = z
   .number({ error: 'Đơn giá phải là số nguyên.' })
@@ -9,7 +10,7 @@ const donGiaField = z
 
 export const listDichVuQuerySchema = z.object({
   trangThai: z.preprocess(
-    (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+    emptyToUndefined,
     z
       .enum([TrangThaiDichVu.DANG_DUNG, TrangThaiDichVu.NGUNG], {
         error: 'Trạng thái dịch vụ không hợp lệ.',
@@ -60,10 +61,6 @@ export const createDichVuSchema = z
       });
     }
   });
-
-export const updateDonGiaSchema = z.object({
-  donGia: donGiaField,
-});
 
 export const updateDichVuSchema = z
   .object({

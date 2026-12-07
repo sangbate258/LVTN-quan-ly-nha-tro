@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import { isValidIsoDateOnly } from '../../lib/date.js';
-
-const emptyToUndefined = (v: unknown) =>
-  typeof v === 'string' && v.trim() === '' ? undefined : v;
+import { emptyToUndefined } from '../../lib/validation.js';
 
 export const thongKeQuerySchema = z.object({
   maNhaTro: z.preprocess(

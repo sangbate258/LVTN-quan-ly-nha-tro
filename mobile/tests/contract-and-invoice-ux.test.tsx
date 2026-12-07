@@ -105,6 +105,7 @@ function buildContractDetail(vaiTroXem: 'CHU_TRO' | 'KHACH_THUE'): HopDongDetail
     chiSoBanDau: null,
     chiSoTraPhong: null,
     phieuThanhLy: null,
+    coPhieuThanhLyNhap: false,
     thanhVien: [
       {
         maThanhVien: 1,

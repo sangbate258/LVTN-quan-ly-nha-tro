@@ -1,21 +1,18 @@
 // SCR-35
 import { BILLING_CONFIG, LoaiKhoan, LoaiPhieu, TrangThaiPhieuBaoPhi } from '@lvtn/shared';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   Body,
   Button,
+  DialogModal,
   FormError,
   TextField,
   theme,
@@ -86,6 +83,7 @@ function InvoiceAdjustContent({
   const [nextTempId, setNextTempId] = useState(1);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const savingRef = useRef(false);
 
   function isLineEditable(line: LineDraftState): boolean {
     if (isDraft) {
@@ -154,6 +152,7 @@ function InvoiceAdjustContent({
   const previewTotal = rawPreviewTotal === 0 ? 0 : rawPreviewTotal;
 
   async function handleSave() {
+    if (savingRef.current) return;
     setError('');
 
     const addItems: { noiDung: string; soTien: number; lyDoDieuChinh: string }[] = [];
@@ -231,6 +230,7 @@ function InvoiceAdjustContent({
         }
       }
 
+      savingRef.current = true;
       setSaving(true);
       try {
         const updated = await updateDraftPhieu(request, invoice.maPhieu, {
@@ -244,6 +244,7 @@ function InvoiceAdjustContent({
       } catch (err) {
         setError(errorMessage(err));
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
       return;
@@ -303,6 +304,7 @@ function InvoiceAdjustContent({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const updated = await adjustIssuedPhieu(request, invoice.maPhieu, {
@@ -316,6 +318,7 @@ function InvoiceAdjustContent({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -336,23 +339,18 @@ function InvoiceAdjustContent({
     });
 
   return (
-    <Modal
-      visible
-      transparent
+    <DialogModal
+      maxWidth={500}
+      scrollable={false}
+      fixedLayout
+      dialogStyle={styles.dialogGap}
       onRequestClose={() => {
         if (!saving) onClose();
       }}
     >
-      <SafeAreaView style={styles.overlay}>
-        <KeyboardAvoidingView
-          style={styles.fill}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <View style={styles.center}>
-            <View accessibilityViewIsModal style={styles.dialog}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {isDraft ? 'Điều chỉnh phiếu nháp' : 'Chỉnh sửa phiếu đã phát hành'}
-              </Text>
+      <Text accessibilityRole="header" style={styles.title}>
+        {isDraft ? 'Điều chỉnh phiếu nháp' : 'Chỉnh sửa phiếu đã phát hành'}
+      </Text>
               <Body>
                 {formatTenPhongDisplay(invoice.tenPhong)} · {formatKyThangVi(invoice.kyThang)} ({invoice.maThamChieu})
               </Body>
@@ -584,11 +582,7 @@ function InvoiceAdjustContent({
               <Button title={saving ? 'Đang lưu…' : 'Lưu thay đổi'} disabled={saving} onPress={handleSave} />
               <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
             </View>
-          </View>
-        </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+    </DialogModal>
   );
 }
 
@@ -616,19 +610,7 @@ export function InvoiceAdjustModal({
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  fill: { flex: 1 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.large },
-  dialog: {
-    width: '100%',
-    maxWidth: 500,
-    maxHeight: '90%',
-    borderRadius: theme.radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.small,
-    ...theme.shadow.modal,
-  },
+  dialogGap: { gap: space.small },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
   scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { gap: space.small, paddingVertical: 4 },

@@ -20,7 +20,6 @@ import { ImageAttachmentList } from '@/components/image-attachment-list';
 import {
   Card,
   Chip,
-  DangerButton,
   ErrorRetryBox,
   InfoBanner,
   KeyValueRow,
@@ -258,6 +257,12 @@ export default function SuCoDetailScreen() {
 
       {visibleDetail ? (
         <>
+          {!effectiveLoading && visibleError ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={visibleError} />
+              <Button title="Thử lại tải lại sự cố" secondary compact onPress={reload} />
+            </View>
+          ) : null}
           <Card>
             <View style={styles.headerRow}>
               <Text style={styles.roomTitle}>
@@ -426,8 +431,9 @@ export default function SuCoDetailScreen() {
           ) : null}
 
           {visibleDetail.coTheHuy ? (
-            <DangerButton
+            <Button
               title="Hủy yêu cầu sự cố"
+              variant="danger"
               disabled={busy}
               onPress={() => setCancelConfirmOpen(true)}
             />

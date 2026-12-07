@@ -1,12 +1,11 @@
 import { HOP_DONG_CONFIG } from '@lvtn/shared';
 import { z } from 'zod';
+import { isoDateOnlySchema, optionalTrimmedText } from '../../lib/validation.js';
 import {
   imageListSchema,
-  isoDateOnlySchema,
   nonNegativeIntSchema,
   optionalIsoDateOnlySchema,
   optionalMeterImagesSchema,
-  optionalTrimmedText,
 } from '../hop-dong/hop-dong.validation.js';
 
 export const yeuCauTraPhongSchema = z.object({

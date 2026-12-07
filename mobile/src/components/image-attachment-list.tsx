@@ -183,12 +183,10 @@ function ImageViewerSurface({
 export function ImageViewerModal({
   uris,
   initialIndex,
-  inline = false,
   onClose,
 }: {
   uris: string[];
   initialIndex: number | null;
-  inline?: boolean;
   onClose: () => void;
 }) {
   const host = useContext(ModalOverlayContext);
@@ -215,7 +213,7 @@ export function ImageViewerModal({
   }, []);
 
   useEffect(() => {
-    if (!host || inline) return;
+    if (!host) return;
     if (!active) {
       host.clear(viewerId);
       return;
@@ -232,34 +230,25 @@ export function ImageViewerModal({
       />,
       handleClose,
     );
-  }, [active, currentUri, handleClose, handleNext, handlePrev, host, inline, safeIndex, urisCount, viewerId]);
+  }, [active, currentUri, handleClose, handleNext, handlePrev, host, safeIndex, urisCount, viewerId]);
 
   useEffect(() => {
-    if (!host || inline) return;
+    if (!host) return;
     return () => host.clear(viewerId);
-  }, [host, inline, viewerId]);
+  }, [host, viewerId]);
 
-  if (!active) return null;
-  if (host && !inline) return null;
-
-  const surface = (
-    <ImageViewerSurface
-      safeIndex={safeIndex}
-      total={urisCount}
-      currentUri={currentUri}
-      onPrev={handlePrev}
-      onNext={handleNext}
-      onClose={handleClose}
-    />
-  );
-
-  if (inline) {
-    return <View style={styles.inlineViewerWrap}>{surface}</View>;
-  }
+  if (!active || host) return null;
 
   return (
     <Modal visible transparent onRequestClose={handleClose}>
-      {surface}
+      <ImageViewerSurface
+        safeIndex={safeIndex}
+        total={urisCount}
+        currentUri={currentUri}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onClose={handleClose}
+      />
     </Modal>
   );
 }
@@ -271,7 +260,6 @@ export function ImageAttachmentList({
   maxImages = HOP_DONG_CONFIG.MAX_IMAGES_PER_GROUP,
   editable = true,
   disabled = false,
-  inlineOverlay = false,
   emptyText = 'Chưa có hình ảnh đính kèm.',
   onUploadingChange,
   onChange,
@@ -282,7 +270,6 @@ export function ImageAttachmentList({
   maxImages?: number;
   editable?: boolean;
   disabled?: boolean;
-  inlineOverlay?: boolean;
   emptyText?: string;
   onUploadingChange?: (uploading: boolean) => void;
   onChange?: (nextPaths: string[]) => void;
@@ -302,12 +289,25 @@ export function ImageAttachmentList({
     message: string;
   } | null>(null);
   const pickingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const uploadingRef = useRef(false);
   const onUploadingChangeRef = useRef(onUploadingChange);
   const didMountRef = useRef(false);
 
   useEffect(() => {
     onUploadingChangeRef.current = onUploadingChange;
   }, [onUploadingChange]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (uploadingRef.current) {
+        uploadingRef.current = false;
+        onUploadingChangeRef.current?.(false);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!didMountRef.current) {
@@ -317,25 +317,15 @@ export function ImageAttachmentList({
     onUploadingChangeRef.current?.(uploading);
   }, [uploading]);
 
-  const useHostForPerm = Boolean(host && !inlineOverlay);
-  const permTitle = permissionAlert?.title ?? '';
-  const permMessage = permissionAlert?.message ?? '';
-
-  useEffect(() => {
-    if (!host || inlineOverlay) return;
-    if (!permTitle) {
-      host.clear(permId);
-      return;
-    }
-    host.show(
-      permId,
+  const renderPermissionOverlay = useCallback(
+    (title: string, message: string) => (
       <SafeAreaView style={styles.permOverlay}>
         <ScrollView contentContainerStyle={styles.permCenter}>
           <View accessibilityViewIsModal style={styles.permDialog}>
             <Text accessibilityRole="header" style={styles.permTitle}>
-              {permTitle}
+              {title}
             </Text>
-            <Body>{permMessage}</Body>
+            <Body>{message}</Body>
             <Button
               title="Mở Cài đặt thiết bị"
               onPress={() => {
@@ -350,15 +340,31 @@ export function ImageAttachmentList({
             />
           </View>
         </ScrollView>
-      </SafeAreaView>,
-      () => setPermissionAlert(null),
-    );
-  }, [host, inlineOverlay, permId, permMessage, permTitle]);
+      </SafeAreaView>
+    ),
+    [],
+  );
+
+  const permTitle = permissionAlert?.title ?? '';
+  const permMessage = permissionAlert?.message ?? '';
 
   useEffect(() => {
-    if (!host || inlineOverlay) return;
+    if (!host) return;
+    if (!permTitle) {
+      host.clear(permId);
+      return;
+    }
+    host.show(
+      permId,
+      renderPermissionOverlay(permTitle, permMessage),
+      () => setPermissionAlert(null),
+    );
+  }, [host, permId, permMessage, permTitle, renderPermissionOverlay]);
+
+  useEffect(() => {
+    if (!host) return;
     return () => host.clear(permId);
-  }, [host, inlineOverlay, permId]);
+  }, [host, permId]);
 
   async function pickAndUpload(source: 'library' | 'camera') {
     if (!editable || !onChange || uploading || disabled || pickingRef.current) return;
@@ -373,6 +379,7 @@ export function ImageAttachmentList({
       if (source === 'camera') {
         if (Platform.OS !== 'web') {
           const perm = await ImagePicker.requestCameraPermissionsAsync();
+          if (!mountedRef.current) return;
           if (!perm.granted) {
             setPermissionAlert({
               title: 'Cần quyền truy cập Máy ảnh',
@@ -389,6 +396,7 @@ export function ImageAttachmentList({
       } else {
         if (Platform.OS !== 'web') {
           const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!mountedRef.current) return;
           if (!perm.granted) {
             setPermissionAlert({
               title: 'Cần quyền truy cập Thư viện ảnh',
@@ -406,8 +414,9 @@ export function ImageAttachmentList({
           ...(allowMultiple ? { selectionLimit: remaining } : {}),
         });
       }
+      if (!mountedRef.current) return;
     } catch (err) {
-      setUploadError(errorMessage(err));
+      if (mountedRef.current) setUploadError(errorMessage(err));
       return;
     } finally {
       pickingRef.current = false;
@@ -422,6 +431,7 @@ export function ImageAttachmentList({
     const assetsToUpload = picked.assets.slice(0, remaining);
     const trimmedCount = totalPicked - assetsToUpload.length;
 
+    uploadingRef.current = true;
     setUploading(true);
     setUploadProgress(
       assetsToUpload.length > 1 ? { done: 0, total: assetsToUpload.length } : null,
@@ -431,6 +441,7 @@ export function ImageAttachmentList({
     let firstError = '';
     try {
       for (let i = 0; i < assetsToUpload.length; i += 1) {
+        if (!mountedRef.current) return;
         const asset = assetsToUpload[i]!;
         if (assetsToUpload.length > 1) {
           setUploadProgress({ done: i + 1, total: assetsToUpload.length });
@@ -444,13 +455,16 @@ export function ImageAttachmentList({
             },
             folder,
           );
+          if (!mountedRef.current) return;
           uploadedPaths.push(res.duongDan);
         } catch (err) {
+          if (!mountedRef.current) return;
           if (!firstError) {
             firstError = errorMessage(err);
           }
         }
       }
+      if (!mountedRef.current) return;
       if (uploadedPaths.length > 0) {
         onChange([...paths, ...uploadedPaths]);
       }
@@ -467,8 +481,11 @@ export function ImageAttachmentList({
         );
       }
     } finally {
-      setUploading(false);
-      setUploadProgress(null);
+      uploadingRef.current = false;
+      if (mountedRef.current) {
+        setUploading(false);
+        setUploadProgress(null);
+      }
     }
   }
 
@@ -575,62 +592,17 @@ export function ImageAttachmentList({
         key={viewerIndex === null ? 'closed' : String(viewerIndex)}
         uris={paths}
         initialIndex={viewerIndex}
-        inline={!host && inlineOverlay}
         onClose={() => setViewerIndex(null)}
       />
 
-      {permissionAlert && !useHostForPerm ? (
-        inlineOverlay ? (
-          <View style={styles.inlinePermWrap}>
-            <View accessibilityViewIsModal style={styles.permDialog}>
-              <Text accessibilityRole="header" style={styles.permTitle}>
-                {permissionAlert.title}
-              </Text>
-              <Body>{permissionAlert.message}</Body>
-              <Button
-                title="Mở Cài đặt thiết bị"
-                onPress={() => {
-                  setPermissionAlert(null);
-                  void Linking.openSettings();
-                }}
-              />
-              <Button
-                title="Đóng"
-                secondary
-                onPress={() => setPermissionAlert(null)}
-              />
-            </View>
-          </View>
-        ) : (
-          <Modal
-            visible
-            transparent
-            onRequestClose={() => setPermissionAlert(null)}
-          >
-            <SafeAreaView style={styles.permOverlay}>
-              <ScrollView contentContainerStyle={styles.permCenter}>
-                <View accessibilityViewIsModal style={styles.permDialog}>
-                  <Text accessibilityRole="header" style={styles.permTitle}>
-                    {permissionAlert.title}
-                  </Text>
-                  <Body>{permissionAlert.message}</Body>
-                  <Button
-                    title="Mở Cài đặt thiết bị"
-                    onPress={() => {
-                      setPermissionAlert(null);
-                      void Linking.openSettings();
-                    }}
-                  />
-                  <Button
-                    title="Đóng"
-                    secondary
-                    onPress={() => setPermissionAlert(null)}
-                  />
-                </View>
-              </ScrollView>
-            </SafeAreaView>
-          </Modal>
-        )
+      {permissionAlert && !host ? (
+        <Modal
+          visible
+          transparent
+          onRequestClose={() => setPermissionAlert(null)}
+        >
+          {renderPermissionOverlay(permissionAlert.title, permissionAlert.message)}
+        </Modal>
       ) : null}
     </View>
   );
@@ -695,26 +667,6 @@ const styles = StyleSheet.create({
     ...theme.shadow.modal,
   },
   permTitle: { fontSize: 20, fontWeight: '700', color: color.text },
-  inlineViewerWrap: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 50,
-  },
-  inlinePermWrap: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 50,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: space.large,
-  },
   viewerOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.96)',

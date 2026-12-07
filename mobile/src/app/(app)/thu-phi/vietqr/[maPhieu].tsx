@@ -1,4 +1,5 @@
 // SCR-56
+import { TrangThaiPhieuBaoPhi } from '@lvtn/shared';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -22,7 +23,13 @@ import {
 import { ReportTransferModal } from '@/components/report-transfer-modal';
 import { ApiError, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { formatVnd, getPhieuDetail, getPhieuVietQr, type VietQrDto } from '@/lib/billing-api';
+import {
+  classifyInvoicePollChange,
+  formatVnd,
+  getPhieuDetail,
+  getPhieuVietQr,
+  type VietQrDto,
+} from '@/lib/billing-api';
 
 export default function VietQrPaymentScreen() {
   const router = useRouter();
@@ -40,6 +47,7 @@ export default function VietQrPaymentScreen() {
     tongTien: number;
     soDaTra: number;
     soTienDu: number;
+    adjustedOnly?: boolean;
   } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
 
@@ -81,9 +89,12 @@ export default function VietQrPaymentScreen() {
       });
   }, [fetchQr, handleLoadError, invalidId]);
 
+  const hasLoadedQr = qr !== null;
+  const isAlreadyPaid = paidResult !== null;
+
   useFocusEffect(
     useCallback(() => {
-      if (invalidId) return;
+      if (invalidId || isAlreadyPaid) return;
       let active = true;
       void fetchQr()
         .then((res) => {
@@ -100,11 +111,8 @@ export default function VietQrPaymentScreen() {
       return () => {
         active = false;
       };
-    }, [fetchQr, handleLoadError, invalidId]),
+    }, [fetchQr, handleLoadError, invalidId, isAlreadyPaid]),
   );
-
-  const hasLoadedQr = qr !== null;
-  const isAlreadyPaid = paidResult !== null;
 
   useFocusEffect(
     useCallback(() => {
@@ -119,29 +127,45 @@ export default function VietQrPaymentScreen() {
           const detail = await getPhieuDetail(request, maPhieu);
           if (!active || !qrRef.current) return;
 
-          if (detail.soConThieu <= 0) {
+          if (detail.trangThai !== TrangThaiPhieuBaoPhi.DA_PHAT_HANH) {
+            setReportOpen(false);
+            setPartialNotice('');
+            const isTransferred = detail.trangThai === TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY;
+            handleLoadError(
+              new ApiError(
+                409,
+                isTransferred ? 'PHIEU_DA_CHUYEN_THANH_LY' : 'PHIEU_KHONG_THE_THANH_TOAN',
+                isTransferred
+                  ? 'Phiếu này đã được chuyển vào phiếu thanh lý, vui lòng thanh toán tại phiếu thanh lý.'
+                  : 'Phiếu này không còn ở trạng thái chờ thanh toán.',
+              ),
+            );
+            return;
+          }
+
+          const change = classifyInvoicePollChange(qrRef.current, detail);
+          if (change.kind === 'paid_full' || change.kind === 'adjusted_settled') {
             setPaidResult({
               maThamChieu: detail.maThamChieu,
               tongTien: detail.tongTien,
               soDaTra: detail.soDaTra,
               soTienDu: detail.soTienDu,
+              adjustedOnly: change.kind === 'adjusted_settled',
             });
             setReportOpen(false);
             setPartialNotice('');
             return;
           }
 
-          if (detail.soConThieu < qrRef.current.soConThieu) {
-            const newlyReceived = Math.max(
-              detail.soDaTra - qrRef.current.soDaTra,
-              qrRef.current.soConThieu - detail.soConThieu,
-            );
+          if (change.kind === 'partial_payment' || change.kind === 'amount_changed') {
             const freshQr = await getPhieuVietQr(request, maPhieu);
             if (!active) return;
             qrRef.current = freshQr;
             setQr(freshQr);
             setPartialNotice(
-              `Đã nhận ${formatVnd(newlyReceived)}! Mã QR và số tiền đã cập nhật theo số còn thiếu mới (${formatVnd(freshQr.soConThieu)}).`,
+              change.kind === 'partial_payment'
+                ? `Đã nhận ${formatVnd(change.receivedAmount)}! Mã QR và số tiền đã cập nhật theo số còn thiếu mới (${formatVnd(freshQr.soConThieu)}).`
+                : `Phiếu vừa được Chủ trọ điều chỉnh. Mã QR và số tiền đã cập nhật theo số còn thiếu mới (${formatVnd(freshQr.soConThieu)}).`,
             );
           }
         } catch {
@@ -159,7 +183,7 @@ export default function VietQrPaymentScreen() {
         active = false;
         clearInterval(timer);
       };
-    }, [hasLoadedQr, invalidId, isAlreadyPaid, maPhieu, reportOpen, request]),
+    }, [handleLoadError, hasLoadedQr, invalidId, isAlreadyPaid, maPhieu, reportOpen, request]),
   );
 
   async function handleCopy(label: string, value: string) {
@@ -177,6 +201,47 @@ export default function VietQrPaymentScreen() {
     return (
       <Screen title="Thanh toán VietQR" hideTitle>
         <AccessUnavailableView message="Mã phiếu báo phí không hợp lệ." />
+      </Screen>
+    );
+  }
+
+  if (paidResult) {
+    return (
+      <Screen title="Thanh toán VietQR" hideTitle>
+        <Card>
+          <View style={styles.successWrap}>
+            <SymbolView
+              name={{
+                ios: 'checkmark.circle.fill',
+                android: 'check_circle',
+                web: 'check_circle',
+              }}
+              size={48}
+              tintColor="#047857"
+            />
+            <Text style={styles.successTitle}>
+              {paidResult.adjustedOnly
+                ? 'Phiếu đã được điều chỉnh tất toán'
+                : 'Đã thanh toán thành công!'}
+            </Text>
+            <Text style={styles.successBody}>
+              {paidResult.adjustedOnly
+                ? `Phiếu ${paidResult.maThamChieu} đã được Chủ trọ điều chỉnh giảm nên không còn số tiền cần chuyển.`
+                : `Phiếu ${paidResult.maThamChieu} đã được xác nhận thanh toán đủ (${formatVnd(paidResult.soDaTra)}).`}
+            </Text>
+            {paidResult.soTienDu > 0 ? (
+              <InfoBanner
+                message={`Bạn đã chuyển dư ${formatVnd(paidResult.soTienDu)} — Chủ trọ sẽ hoàn lại phần dư ngoài ứng dụng.`}
+              />
+            ) : null}
+          </View>
+        </Card>
+        <Button
+          title="Xem chi tiết phiếu"
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace(`/thu-phi/phieu/${maPhieu}`)
+          }
+        />
       </Screen>
     );
   }
@@ -217,42 +282,6 @@ export default function VietQrPaymentScreen() {
         ) : (
           <ErrorRetryBox message={errorMessage(loadErrorObj)} onRetry={reload} />
         )}
-      </Screen>
-    );
-  }
-
-  if (paidResult) {
-    return (
-      <Screen title="Thanh toán VietQR" hideTitle>
-        <Card>
-          <View style={styles.successWrap}>
-            <SymbolView
-              name={{
-                ios: 'checkmark.circle.fill',
-                android: 'check_circle',
-                web: 'check_circle',
-              }}
-              size={48}
-              tintColor="#047857"
-            />
-            <Text style={styles.successTitle}>Đã thanh toán thành công!</Text>
-            <Text style={styles.successBody}>
-              Phiếu {paidResult.maThamChieu} đã được xác nhận thanh toán đủ (
-              {formatVnd(paidResult.soDaTra)}).
-            </Text>
-            {paidResult.soTienDu > 0 ? (
-              <InfoBanner
-                message={`Bạn đã chuyển dư ${formatVnd(paidResult.soTienDu)} — Chủ trọ sẽ hoàn lại phần dư ngoài ứng dụng.`}
-              />
-            ) : null}
-          </View>
-        </Card>
-        <Button
-          title="Xem chi tiết phiếu"
-          onPress={() =>
-            router.canGoBack() ? router.back() : router.replace(`/thu-phi/phieu/${maPhieu}`)
-          }
-        />
       </Screen>
     );
   }

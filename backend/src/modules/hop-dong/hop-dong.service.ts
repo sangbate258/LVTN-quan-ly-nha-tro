@@ -15,6 +15,7 @@ import {
 } from '@lvtn/shared';
 import { Prisma, type DichVu } from '../../../generated/prisma/client.js';
 import {
+  addMonthsKyThang,
   dateToIsoDateOnly,
   isoDateOnlyToDate,
   todayVietnamDateOnly,
@@ -24,6 +25,7 @@ import { toVnd } from '../../lib/money.js';
 import { hashPassword } from '../../lib/password.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { normalizeMeterImages, toDbMeterImages } from '../../lib/upload.js';
+import { resolvePreviousAndNextReadingsInTx } from '../chi-so/chi-so.service.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import { inferLineLoaiDichVu } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
@@ -65,11 +67,6 @@ export interface HopDongSummaryDto {
   soThanhVienDangO: number;
 }
 
-/** Mật khẩu ban đầu cố định 123456 theo quyết định của chủ dự án (xem CAN_SUA_LUAN_VAN.md). */
-function generateInitialPassword(): string {
-  return '123456';
-}
-
 async function resolveMemberAccountInTx(
   tx: DbClient,
   member: { hoTen: string; soDienThoai?: string | null },
@@ -101,7 +98,8 @@ async function resolveMemberAccountInTx(
     };
   }
 
-  const matKhauBanDau = generateInitialPassword();
+  // Mật khẩu ban đầu cố định 123456 theo quyết định của chủ dự án (xem CAN_SUA_LUAN_VAN.md).
+  const matKhauBanDau = '123456';
   const matKhauBam = await hashPassword(matKhauBanDau);
   try {
     const created = await tx.taiKhoan.create({
@@ -126,10 +124,15 @@ async function resolveMemberAccountInTx(
     };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      const concurrent = await tx.taiKhoan.findUnique({
-        where: { soDienThoai: phone },
-        select: { maTaiKhoan: true, hoTen: true, laChuTro: true },
-      });
+      const concurrentRows = await tx.$queryRaw<
+        Array<{ maTaiKhoan: number; hoTen: string; laChuTro: boolean | number }>
+      >`
+        SELECT maTaiKhoan, hoTen, laChuTro
+        FROM TAIKHOAN
+        WHERE soDienThoai = ${phone}
+        FOR SHARE
+      `;
+      const concurrent = concurrentRows[0];
       if (concurrent) {
         return {
           maTaiKhoan: concurrent.maTaiKhoan,
@@ -138,7 +141,7 @@ async function resolveMemberAccountInTx(
             soDienThoai: phone,
             trangThai: 'DA_LIEN_KET',
             taiKhoanHoTen: concurrent.hoTen,
-            daCoVaiTroChuTro: concurrent.laChuTro,
+            daCoVaiTroChuTro: Boolean(concurrent.laChuTro),
           },
         };
       }
@@ -405,6 +408,7 @@ export function serializeContractDetail(
   auditLogs: Array<{
     maNhatKy: number;
     maTaiKhoan: number;
+    loaiDoiTuong: string;
     duLieuTruoc: unknown;
     duLieuSau: unknown;
     lyDo: string | null;
@@ -554,6 +558,7 @@ export function serializeContractDetail(
           maNhatKy: log.maNhatKy,
           maTaiKhoan: log.maTaiKhoan,
           tenNguoiThucHien: log.taiKhoan.hoTen,
+          loaiDoiTuong: log.loaiDoiTuong as LoaiDoiTuongNhatKy,
           lyDo: log.lyDo,
           duLieuTruoc: log.duLieuTruoc,
           duLieuSau: log.duLieuSau,
@@ -637,7 +642,7 @@ export async function createHopDong(
       FROM PHONG p
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
       WHERE p.maPhong = ${maPhong}
-      FOR UPDATE`;
+      FOR UPDATE OF p`;
 
     const phong = lockedRooms[0];
     if (!phong) {
@@ -957,7 +962,7 @@ async function lockActiveContractForLandlord(
     INNER JOIN PHONG p ON p.maPhong = hd.maPhong
     INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
     WHERE hd.maHopDong = ${maHopDong}
-    FOR UPDATE`;
+    FOR UPDATE OF hd`;
 
   const locked = lockedRows[0];
   if (!locked) {
@@ -985,6 +990,337 @@ async function lockActiveContractForLandlord(
     );
   }
   return contract;
+}
+
+async function syncContractInitialMetersInTx(
+  tx: DbClient,
+  beforeContract: FullContractRow,
+  input: UpdateHopDongInput,
+  hasMeteredDien: boolean,
+  hasMeteredNuoc: boolean,
+  today: string,
+): Promise<void> {
+  const existingBanDau =
+    beforeContract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) ?? null;
+  const requestedDien = input.chiSoBanDau?.chiSoDien;
+  const requestedNuoc = input.chiSoBanDau?.chiSoNuoc;
+  const nextDien = requestedDien !== undefined ? requestedDien : (existingBanDau?.chiSoDien ?? null);
+  const nextNuoc = requestedNuoc !== undefined ? requestedNuoc : (existingBanDau?.chiSoNuoc ?? null);
+
+  if (hasMeteredDien && nextDien === null) {
+    throw new AppError(
+      400,
+      'THIEU_CHI_SO_BAN_DAU',
+      'Vui lòng nhập chỉ số điện ban đầu khi áp dụng dịch vụ điện tính theo công tơ.',
+    );
+  }
+  if (hasMeteredNuoc && nextNuoc === null) {
+    throw new AppError(
+      400,
+      'THIEU_CHI_SO_BAN_DAU',
+      'Vui lòng nhập chỉ số nước ban đầu khi áp dụng dịch vụ nước tính theo công tơ.',
+    );
+  }
+
+  if (input.chiSoBanDau === undefined) return;
+
+  const startMonth = dateToIsoDateOnly(beforeContract.ngayBatDau).slice(0, 7);
+  const entryMonth = todayVietnamDateOnly(beforeContract.ngayTao).slice(0, 7);
+  const minContractMonth = startMonth < entryMonth ? entryMonth : startMonth;
+  const isDienModified =
+    requestedDien !== undefined && requestedDien !== (existingBanDau?.chiSoDien ?? null);
+  const isNuocModified =
+    requestedNuoc !== undefined && requestedNuoc !== (existingBanDau?.chiSoNuoc ?? null);
+
+  if (existingBanDau) {
+    const isDienLockedEdit = existingBanDau.chiSoDien !== null && isDienModified;
+    const isNuocLockedEdit = existingBanDau.chiSoNuoc !== null && isNuocModified;
+    if (isDienLockedEdit || isNuocLockedEdit) {
+      const lock = await getInitialMeterLockStatus(tx, beforeContract.maHopDong);
+      if ((isDienLockedEdit && lock.dienLocked) || (isNuocLockedEdit && lock.nuocLocked)) {
+        throw new AppError(
+          409,
+          'CHI_SO_DA_DUNG_TREN_PHIEU',
+          'Chỉ số ban đầu đã được dùng trên phiếu báo phí đã phát hành nên không thể sửa.',
+        );
+      }
+    }
+  }
+
+  if (isDienModified || isNuocModified) {
+    const upperBound = await resolvePreviousAndNextReadingsInTx(
+      tx,
+      beforeContract.maPhong,
+      addMonthsKyThang(minContractMonth, -1),
+      {
+        targetHopDongId: beforeContract.maHopDong,
+        ...(existingBanDau ? { excludeMaChiSo: existingBanDau.maChiSo } : {}),
+        minContractMonth,
+      },
+    );
+    if (isDienModified && nextDien !== null && upperBound.chiSoDienSau !== null && nextDien > upperBound.chiSoDienSau) {
+      throw new AppError(
+        400,
+        'CHI_SO_LON_HON_KY_SAU',
+        `Chỉ số điện ban đầu (${nextDien}) không được lớn hơn chỉ số kỳ sau đã chốt (${upperBound.chiSoDienSau}).`,
+      );
+    }
+    if (isNuocModified && nextNuoc !== null && upperBound.chiSoNuocSau !== null && nextNuoc > upperBound.chiSoNuocSau) {
+      throw new AppError(
+        400,
+        'CHI_SO_LON_HON_KY_SAU',
+        `Chỉ số nước ban đầu (${nextNuoc}) không được lớn hơn chỉ số kỳ sau đã chốt (${upperBound.chiSoNuocSau}).`,
+      );
+    }
+  }
+
+  if (existingBanDau) {
+    await tx.chiSoDienNuoc.update({
+      where: { maChiSo: existingBanDau.maChiSo },
+      data: {
+        chiSoDien: nextDien,
+        chiSoNuoc: nextNuoc,
+        ...(input.chiSoBanDau.hinhAnhDien !== undefined
+          ? { hinhAnhDien: toDbMeterImages(input.chiSoBanDau.hinhAnhDien) }
+          : {}),
+        ...(input.chiSoBanDau.hinhAnhNuoc !== undefined
+          ? { hinhAnhNuoc: toDbMeterImages(input.chiSoBanDau.hinhAnhNuoc) }
+          : {}),
+      },
+    });
+  } else {
+    await tx.chiSoDienNuoc.create({
+      data: {
+        maPhong: beforeContract.maPhong,
+        maHopDong: beforeContract.maHopDong,
+        loaiGhiNhan: LoaiGhiNhanChiSo.BAN_DAU,
+        kyThang: null,
+        ngayGhi: isoDateOnlyToDate(today),
+        chiSoDien: nextDien,
+        chiSoNuoc: nextNuoc,
+        hinhAnhDien: toDbMeterImages(input.chiSoBanDau.hinhAnhDien),
+        hinhAnhNuoc: toDbMeterImages(input.chiSoBanDau.hinhAnhNuoc),
+      },
+    });
+  }
+}
+
+async function syncContractMembersInTx(
+  tx: DbClient,
+  beforeContract: FullContractRow,
+  input: UpdateHopDongInput,
+  today: string,
+): Promise<KetQuaTaiKhoanKhachThue[]> {
+  const maHopDong = beforeContract.maHopDong;
+  const memberById = new Map(beforeContract.thanhVien.map((tv) => [tv.maThanhVien, tv]));
+  const leavingIds = new Set(input.thanhVienRoi ?? []);
+
+  for (const id of leavingIds) {
+    const existing = memberById.get(id);
+    if (!existing) {
+      throw new AppError(400, 'THANH_VIEN_KHONG_HOP_LE', 'Thành viên không thuộc hợp đồng này.');
+    }
+    if (existing.ngayRoi !== null) {
+      throw new AppError(409, 'THANH_VIEN_DA_ROI', `Thành viên "${existing.hoTen}" đã rời hợp đồng trước đó.`);
+    }
+    await tx.thanhVienHopDong.update({
+      where: { maThanhVien: id },
+      data: {
+        ngayRoi: isoDateOnlyToDate(today),
+        laNguoiDungTen: false,
+      },
+    });
+  }
+
+  const ketQuaTaiKhoan: KetQuaTaiKhoanKhachThue[] = [];
+
+  for (const upd of input.thanhVienCapNhat ?? []) {
+    if (leavingIds.has(upd.maThanhVien)) {
+      throw new AppError(
+        400,
+        'THANH_VIEN_VUA_SUA_VUA_ROI',
+        'Không thể vừa cập nhật vừa đánh dấu rời cho cùng một thành viên.',
+      );
+    }
+    const existing = memberById.get(upd.maThanhVien);
+    if (!existing) {
+      throw new AppError(400, 'THANH_VIEN_KHONG_HOP_LE', 'Thành viên không thuộc hợp đồng này.');
+    }
+    if (existing.ngayRoi !== null) {
+      throw new AppError(
+        409,
+        'THANH_VIEN_DA_ROI',
+        `Thành viên "${existing.hoTen}" đã rời hợp đồng, không thể chỉnh sửa.`,
+      );
+    }
+
+    let nextMaTaiKhoan = existing.maTaiKhoan;
+    const nextHoTen = upd.hoTen ?? existing.hoTen;
+
+    if (upd.soDienThoai !== undefined) {
+      if (existing.maTaiKhoan !== null) {
+        const currentPhone = existing.taiKhoan?.soDienThoai ?? null;
+        if (upd.soDienThoai !== currentPhone) {
+          throw new AppError(
+            400,
+            'KHONG_THE_DOI_SDT_DA_LIEN_KET',
+            `Không thể thay đổi hoặc gỡ số điện thoại của thành viên "${existing.hoTen}" đã liên kết tài khoản.`,
+          );
+        }
+      } else if (upd.soDienThoai !== null) {
+        const resolved = await resolveMemberAccountInTx(tx, {
+          hoTen: nextHoTen,
+          soDienThoai: upd.soDienThoai,
+        });
+        nextMaTaiKhoan = resolved.maTaiKhoan;
+        if (resolved.ketQua) {
+          ketQuaTaiKhoan.push(resolved.ketQua);
+        }
+      }
+    }
+
+    await tx.thanhVienHopDong.update({
+      where: { maThanhVien: upd.maThanhVien },
+      data: {
+        ...(upd.hoTen !== undefined ? { hoTen: upd.hoTen } : {}),
+        ...(upd.ngaySinh !== undefined
+          ? { ngaySinh: upd.ngaySinh ? isoDateOnlyToDate(upd.ngaySinh) : null }
+          : {}),
+        ...(upd.soGiayTo !== undefined ? { soGiayTo: upd.soGiayTo } : {}),
+        ...(upd.queQuan !== undefined ? { queQuan: upd.queQuan } : {}),
+        ...(upd.laNguoiDungTen !== undefined ? { laNguoiDungTen: upd.laNguoiDungTen } : {}),
+        maTaiKhoan: nextMaTaiKhoan,
+      },
+    });
+  }
+
+  for (const added of input.thanhVienThem ?? []) {
+    const resolved = await resolveMemberAccountInTx(tx, added);
+    if (resolved.ketQua) {
+      ketQuaTaiKhoan.push(resolved.ketQua);
+    }
+    await tx.thanhVienHopDong.create({
+      data: {
+        maHopDong,
+        maTaiKhoan: resolved.maTaiKhoan,
+        hoTen: added.hoTen,
+        ngaySinh: added.ngaySinh ? isoDateOnlyToDate(added.ngaySinh) : null,
+        soGiayTo: added.soGiayTo ?? null,
+        queQuan: added.queQuan ?? null,
+        laNguoiDungTen: added.laNguoiDungTen,
+        ngayRoi: null,
+      },
+    });
+  }
+
+  const activeMembersAfter = await tx.thanhVienHopDong.findMany({
+    where: { maHopDong, ngayRoi: null },
+    include: { taiKhoan: { select: { soDienThoai: true } } },
+  });
+
+  if (activeMembersAfter.length === 0) {
+    throw new AppError(
+      400,
+      'KHONG_CON_THANH_VIEN',
+      'Hợp đồng phải có ít nhất một thành viên đang ở.',
+    );
+  }
+
+  assertUniquePhones(activeMembersAfter.map((tv) => tv.taiKhoan?.soDienThoai));
+
+  const seenAccountIds = new Set<number>();
+  for (const tv of activeMembersAfter) {
+    if (tv.maTaiKhoan !== null) {
+      if (seenAccountIds.has(tv.maTaiKhoan)) {
+        throw new AppError(
+          400,
+          'TRUNG_SO_DIEN_THOAI_THANH_VIEN',
+          'Mỗi tài khoản chỉ được xuất hiện một lần trong danh sách thành viên đang ở.',
+        );
+      }
+      seenAccountIds.add(tv.maTaiKhoan);
+    }
+  }
+
+  const signerCount = activeMembersAfter.filter((tv) => tv.laNguoiDungTen).length;
+  if (signerCount !== 1) {
+    throw new AppError(
+      400,
+      'NGUOI_DUNG_TEN_KHONG_HOP_LE',
+      'Hợp đồng phải có đúng một thành viên đang ở là người đứng tên.',
+    );
+  }
+
+  const beforeActiveCount = beforeContract.thanhVien.filter((tv) => tv.ngayRoi === null).length;
+  if (
+    activeMembersAfter.length > beforeActiveCount &&
+    activeMembersAfter.length > beforeContract.phong.soNguoiToiDa &&
+    !input.xacNhanVuotSoNguoi
+  ) {
+    throw new AppError(
+      409,
+      'CANH_BAO_VUOT_SO_NGUOI',
+      `Số thành viên đang ở (${activeMembersAfter.length}) vượt quá số người tối đa của phòng (${beforeContract.phong.soNguoiToiDa} người). Bạn có chắc chắn muốn lưu thay đổi?`,
+      {
+        soThanhVien: activeMembersAfter.length,
+        soNguoiToiDa: beforeContract.phong.soNguoiToiDa,
+      },
+    );
+  }
+
+  return ketQuaTaiKhoan;
+}
+
+async function recordContractAuditAndNotifyInTx(
+  tx: DbClient,
+  maTaiKhoan: number,
+  duLieuTruoc: ReturnType<typeof buildAuditSnapshot>,
+  notification: { tieuDe: (phongLower: string) => string; noiDung: (phongLower: string) => string; lyDo: string | null },
+  maHopDong: number,
+) {
+  const afterContract = await fetchFullContractInTx(tx, maHopDong);
+  if (!afterContract) {
+    throw new AppError(500, 'LOI_HE_THONG', 'Không thể đọc lại hợp đồng sau cập nhật.');
+  }
+
+  const duLieuSau = buildAuditSnapshot(afterContract);
+  const daThayDoi = JSON.stringify(duLieuTruoc) !== JSON.stringify(duLieuSau);
+
+  if (daThayDoi) {
+    await tx.nhatKyThayDoi.create({
+      data: {
+        maTaiKhoan,
+        loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
+        maDoiTuong: maHopDong,
+        duLieuTruoc,
+        duLieuSau,
+        lyDo: notification.lyDo,
+      },
+    });
+
+    const activeAccountIds = afterContract.thanhVien
+      .filter((tv) => tv.ngayRoi === null && tv.maTaiKhoan !== null)
+      .map((tv) => tv.maTaiKhoan as number);
+
+    const phongLower = formatTenPhongDisplay(afterContract.phong.tenPhong, false);
+    await createNotificationInTx(tx, {
+      maNhaTro: afterContract.phong.maNhaTro,
+      loaiThongBao: LoaiThongBao.HOP_DONG,
+      tieuDe: notification.tieuDe(phongLower),
+      noiDung: notification.noiDung(phongLower),
+      maDoiTuong: maHopDong,
+      recipientAccountIds: activeAccountIds,
+    });
+  }
+
+  const [auditLogs, initMeterLock] = await Promise.all([
+    fetchLandlordAuditLogs(tx, maHopDong),
+    getInitialMeterLockStatus(tx, maHopDong),
+  ]);
+  return {
+    hopDong: serializeContractDetail(afterContract, maTaiKhoan, 'CHU_TRO', auditLogs, initMeterLock),
+    daThayDoi,
+  };
 }
 
 export async function updateHopDong(
@@ -1051,240 +1387,16 @@ export async function updateHopDong(
       }
     }
 
-    // Xử lý chỉ số ban đầu nếu bổ sung dịch vụ công tơ hoặc cập nhật khi chưa dùng trên phiếu đã phát hành
-    const existingBanDau =
-      beforeContract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) ??
-      null;
-    const requestedDien = input.chiSoBanDau?.chiSoDien;
-    const requestedNuoc = input.chiSoBanDau?.chiSoNuoc;
-    const nextDien = requestedDien !== undefined ? requestedDien : (existingBanDau?.chiSoDien ?? null);
-    const nextNuoc = requestedNuoc !== undefined ? requestedNuoc : (existingBanDau?.chiSoNuoc ?? null);
+    await syncContractInitialMetersInTx(
+      tx,
+      beforeContract,
+      input,
+      hasMeteredDien,
+      hasMeteredNuoc,
+      today,
+    );
+    const ketQuaTaiKhoan = await syncContractMembersInTx(tx, beforeContract, input, today);
 
-    if (hasMeteredDien && nextDien === null) {
-      throw new AppError(
-        400,
-        'THIEU_CHI_SO_BAN_DAU',
-        'Vui lòng nhập chỉ số điện ban đầu khi áp dụng dịch vụ điện tính theo công tơ.',
-      );
-    }
-    if (hasMeteredNuoc && nextNuoc === null) {
-      throw new AppError(
-        400,
-        'THIEU_CHI_SO_BAN_DAU',
-        'Vui lòng nhập chỉ số nước ban đầu khi áp dụng dịch vụ nước tính theo công tơ.',
-      );
-    }
-
-    if (input.chiSoBanDau !== undefined) {
-      if (existingBanDau) {
-        const isDienChanged =
-          existingBanDau.chiSoDien !== null &&
-          requestedDien !== undefined &&
-          requestedDien !== existingBanDau.chiSoDien;
-        const isNuocChanged =
-          existingBanDau.chiSoNuoc !== null &&
-          requestedNuoc !== undefined &&
-          requestedNuoc !== existingBanDau.chiSoNuoc;
-
-        if (isDienChanged || isNuocChanged) {
-          const lock = await getInitialMeterLockStatus(tx, maHopDong);
-          if ((isDienChanged && lock.dienLocked) || (isNuocChanged && lock.nuocLocked)) {
-            throw new AppError(
-              409,
-              'CHI_SO_DA_DUNG_TREN_PHIEU',
-              'Chỉ số ban đầu đã được dùng trên phiếu báo phí đã phát hành nên không thể sửa.',
-            );
-          }
-        }
-        await tx.chiSoDienNuoc.update({
-          where: { maChiSo: existingBanDau.maChiSo },
-          data: {
-            chiSoDien: nextDien,
-            chiSoNuoc: nextNuoc,
-            ...(input.chiSoBanDau.hinhAnhDien !== undefined
-              ? { hinhAnhDien: toDbMeterImages(input.chiSoBanDau.hinhAnhDien) }
-              : {}),
-            ...(input.chiSoBanDau.hinhAnhNuoc !== undefined
-              ? { hinhAnhNuoc: toDbMeterImages(input.chiSoBanDau.hinhAnhNuoc) }
-              : {}),
-          },
-        });
-      } else {
-        await tx.chiSoDienNuoc.create({
-          data: {
-            maPhong: beforeContract.maPhong,
-            maHopDong,
-            loaiGhiNhan: LoaiGhiNhanChiSo.BAN_DAU,
-            kyThang: null,
-            ngayGhi: isoDateOnlyToDate(today),
-            chiSoDien: nextDien,
-            chiSoNuoc: nextNuoc,
-            hinhAnhDien: toDbMeterImages(input.chiSoBanDau.hinhAnhDien),
-            hinhAnhNuoc: toDbMeterImages(input.chiSoBanDau.hinhAnhNuoc),
-          },
-        });
-      }
-    }
-
-    // Xử lý thành viên: đánh dấu rời, cập nhật thành viên đang ở, thêm mới
-    const memberById = new Map(beforeContract.thanhVien.map((tv) => [tv.maThanhVien, tv]));
-    const leavingIds = new Set(input.thanhVienRoi ?? []);
-
-    for (const id of leavingIds) {
-      const existing = memberById.get(id);
-      if (!existing) {
-        throw new AppError(400, 'THANH_VIEN_KHONG_HOP_LE', 'Thành viên không thuộc hợp đồng này.');
-      }
-      if (existing.ngayRoi !== null) {
-        throw new AppError(409, 'THANH_VIEN_DA_ROI', `Thành viên "${existing.hoTen}" đã rời hợp đồng trước đó.`);
-      }
-      await tx.thanhVienHopDong.update({
-        where: { maThanhVien: id },
-        data: {
-          ngayRoi: isoDateOnlyToDate(today),
-          laNguoiDungTen: false,
-        },
-      });
-    }
-
-    const ketQuaTaiKhoan: KetQuaTaiKhoanKhachThue[] = [];
-
-    for (const upd of input.thanhVienCapNhat ?? []) {
-      if (leavingIds.has(upd.maThanhVien)) {
-        throw new AppError(
-          400,
-          'THANH_VIEN_VUA_SUA_VUA_ROI',
-          'Không thể vừa cập nhật vừa đánh dấu rời cho cùng một thành viên.',
-        );
-      }
-      const existing = memberById.get(upd.maThanhVien);
-      if (!existing) {
-        throw new AppError(400, 'THANH_VIEN_KHONG_HOP_LE', 'Thành viên không thuộc hợp đồng này.');
-      }
-      if (existing.ngayRoi !== null) {
-        throw new AppError(
-          409,
-          'THANH_VIEN_DA_ROI',
-          `Thành viên "${existing.hoTen}" đã rời hợp đồng, không thể chỉnh sửa.`,
-        );
-      }
-
-      let nextMaTaiKhoan = existing.maTaiKhoan;
-      const nextHoTen = upd.hoTen ?? existing.hoTen;
-
-      if (upd.soDienThoai !== undefined) {
-        if (existing.maTaiKhoan !== null) {
-          const currentPhone = existing.taiKhoan?.soDienThoai ?? null;
-          if (upd.soDienThoai !== currentPhone) {
-            throw new AppError(
-              400,
-              'KHONG_THE_DOI_SDT_DA_LIEN_KET',
-              `Không thể thay đổi hoặc gỡ số điện thoại của thành viên "${existing.hoTen}" đã liên kết tài khoản.`,
-            );
-          }
-        } else if (upd.soDienThoai !== null) {
-          const resolved = await resolveMemberAccountInTx(tx, {
-            hoTen: nextHoTen,
-            soDienThoai: upd.soDienThoai,
-          });
-          nextMaTaiKhoan = resolved.maTaiKhoan;
-          if (resolved.ketQua) {
-            ketQuaTaiKhoan.push(resolved.ketQua);
-          }
-        }
-      }
-
-      await tx.thanhVienHopDong.update({
-        where: { maThanhVien: upd.maThanhVien },
-        data: {
-          ...(upd.hoTen !== undefined ? { hoTen: upd.hoTen } : {}),
-          ...(upd.ngaySinh !== undefined
-            ? { ngaySinh: upd.ngaySinh ? isoDateOnlyToDate(upd.ngaySinh) : null }
-            : {}),
-          ...(upd.soGiayTo !== undefined ? { soGiayTo: upd.soGiayTo } : {}),
-          ...(upd.queQuan !== undefined ? { queQuan: upd.queQuan } : {}),
-          ...(upd.laNguoiDungTen !== undefined ? { laNguoiDungTen: upd.laNguoiDungTen } : {}),
-          maTaiKhoan: nextMaTaiKhoan,
-        },
-      });
-    }
-
-    for (const added of input.thanhVienThem ?? []) {
-      const resolved = await resolveMemberAccountInTx(tx, added);
-      if (resolved.ketQua) {
-        ketQuaTaiKhoan.push(resolved.ketQua);
-      }
-      await tx.thanhVienHopDong.create({
-        data: {
-          maHopDong,
-          maTaiKhoan: resolved.maTaiKhoan,
-          hoTen: added.hoTen,
-          ngaySinh: added.ngaySinh ? isoDateOnlyToDate(added.ngaySinh) : null,
-          soGiayTo: added.soGiayTo ?? null,
-          queQuan: added.queQuan ?? null,
-          laNguoiDungTen: added.laNguoiDungTen,
-          ngayRoi: null,
-        },
-      });
-    }
-
-    // Kiểm tra bất biến thành viên đang ở sau cập nhật
-    const activeMembersAfter = await tx.thanhVienHopDong.findMany({
-      where: { maHopDong, ngayRoi: null },
-      include: { taiKhoan: { select: { soDienThoai: true } } },
-    });
-
-    if (activeMembersAfter.length === 0) {
-      throw new AppError(
-        400,
-        'KHONG_CON_THANH_VIEN',
-        'Hợp đồng phải có ít nhất một thành viên đang ở.',
-      );
-    }
-
-    assertUniquePhones(activeMembersAfter.map((tv) => tv.taiKhoan?.soDienThoai));
-
-    const seenAccountIds = new Set<number>();
-    for (const tv of activeMembersAfter) {
-      if (tv.maTaiKhoan !== null) {
-        if (seenAccountIds.has(tv.maTaiKhoan)) {
-          throw new AppError(
-            400,
-            'TRUNG_SO_DIEN_THOAI_THANH_VIEN',
-            'Mỗi tài khoản chỉ được xuất hiện một lần trong danh sách thành viên đang ở.',
-          );
-        }
-        seenAccountIds.add(tv.maTaiKhoan);
-      }
-    }
-
-    const signerCount = activeMembersAfter.filter((tv) => tv.laNguoiDungTen).length;
-    if (signerCount !== 1) {
-      throw new AppError(
-        400,
-        'NGUOI_DUNG_TEN_KHONG_HOP_LE',
-        'Hợp đồng phải có đúng một thành viên đang ở là người đứng tên.',
-      );
-    }
-
-    const beforeActiveCount = beforeContract.thanhVien.filter((tv) => tv.ngayRoi === null).length;
-    if (
-      activeMembersAfter.length > beforeActiveCount &&
-      activeMembersAfter.length > beforeContract.phong.soNguoiToiDa &&
-      !input.xacNhanVuotSoNguoi
-    ) {
-      throw new AppError(
-        409,
-        'CANH_BAO_VUOT_SO_NGUOI',
-        `Số thành viên đang ở (${activeMembersAfter.length}) vượt quá số người tối đa của phòng (${beforeContract.phong.soNguoiToiDa} người). Bạn có chắc chắn muốn lưu thay đổi?`,
-        {
-          soThanhVien: activeMembersAfter.length,
-          soNguoiToiDa: beforeContract.phong.soNguoiToiDa,
-        },
-      );
-    }
-
-    // Cập nhật thông tin chính của hợp đồng
     await tx.hopDong.update({
       where: { maHopDong },
       data: {
@@ -1329,51 +1441,24 @@ export async function updateHopDong(
       }
     }
 
-    const afterContract = await fetchFullContractInTx(tx, maHopDong);
-    if (!afterContract) {
-      throw new AppError(500, 'LOI_HE_THONG', 'Không thể đọc lại hợp đồng sau cập nhật.');
-    }
+    const result = await recordContractAuditAndNotifyInTx(
+      tx,
+      maTaiKhoan,
+      duLieuTruoc,
+      {
+        tieuDe: (phongLower) => `Cập nhật hợp đồng ${phongLower}`,
+        noiDung: (phongLower) =>
+          input.lyDo
+            ? `Chủ trọ vừa cập nhật hợp đồng ${phongLower}. Lý do: ${input.lyDo}.`
+            : `Chủ trọ vừa cập nhật thông tin hợp đồng ${phongLower}. Thay đổi áp dụng từ các phiếu báo phí lập sau.`,
+        lyDo: input.lyDo ?? null,
+      },
+      maHopDong,
+    );
 
-    const duLieuSau = buildAuditSnapshot(afterContract);
-    const daThayDoi = JSON.stringify(duLieuTruoc) !== JSON.stringify(duLieuSau);
-
-    if (daThayDoi) {
-      await tx.nhatKyThayDoi.create({
-        data: {
-          maTaiKhoan,
-          loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
-          maDoiTuong: maHopDong,
-          duLieuTruoc,
-          duLieuSau,
-          lyDo: input.lyDo ?? null,
-        },
-      });
-
-      const activeAccountIds = afterContract.thanhVien
-        .filter((tv) => tv.ngayRoi === null && tv.maTaiKhoan !== null)
-        .map((tv) => tv.maTaiKhoan as number);
-
-      const phongLower = formatTenPhongDisplay(afterContract.phong.tenPhong, false);
-      await createNotificationInTx(tx, {
-        maNhaTro: afterContract.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        tieuDe: `Cập nhật hợp đồng ${phongLower}`,
-        noiDung: input.lyDo
-          ? `Chủ trọ vừa cập nhật hợp đồng ${phongLower}. Lý do: ${input.lyDo}.`
-          : `Chủ trọ vừa cập nhật thông tin hợp đồng ${phongLower}. Thay đổi áp dụng từ các phiếu báo phí lập sau.`,
-        maDoiTuong: maHopDong,
-        recipientAccountIds: activeAccountIds,
-      });
-    }
-
-    const [auditLogs, initMeterLock] = await Promise.all([
-      fetchLandlordAuditLogs(tx, maHopDong),
-      getInitialMeterLockStatus(tx, maHopDong),
-    ]);
     return {
-      hopDong: serializeContractDetail(afterContract, maTaiKhoan, 'CHU_TRO', auditLogs, initMeterLock),
+      ...result,
       ketQuaTaiKhoan,
-      daThayDoi,
     };
   });
 }
@@ -1407,48 +1492,16 @@ export async function updateBanGiaoNhan(
       });
     }
 
-    const afterContract = await fetchFullContractInTx(tx, maHopDong);
-    if (!afterContract) {
-      throw new AppError(500, 'LOI_HE_THONG', 'Không thể đọc lại hợp đồng sau cập nhật.');
-    }
-
-    const duLieuSau = buildAuditSnapshot(afterContract);
-    const daThayDoi = JSON.stringify(duLieuTruoc) !== JSON.stringify(duLieuSau);
-
-    if (daThayDoi) {
-      await tx.nhatKyThayDoi.create({
-        data: {
-          maTaiKhoan,
-          loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
-          maDoiTuong: maHopDong,
-          duLieuTruoc,
-          duLieuSau,
-          lyDo: input.lyDo ?? 'Cập nhật biên bản bàn giao nhận phòng',
-        },
-      });
-
-      const activeAccountIds = afterContract.thanhVien
-        .filter((tv) => tv.ngayRoi === null && tv.maTaiKhoan !== null)
-        .map((tv) => tv.maTaiKhoan as number);
-
-      const phongLower = formatTenPhongDisplay(afterContract.phong.tenPhong, false);
-      await createNotificationInTx(tx, {
-        maNhaTro: afterContract.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        tieuDe: `Cập nhật bàn giao nhận ${phongLower}`,
-        noiDung: `Chủ trọ đã cập nhật biên bản bàn giao nhận ${phongLower}.`,
-        maDoiTuong: maHopDong,
-        recipientAccountIds: activeAccountIds,
-      });
-    }
-
-    const [auditLogs, initMeterLock] = await Promise.all([
-      fetchLandlordAuditLogs(tx, maHopDong),
-      getInitialMeterLockStatus(tx, maHopDong),
-    ]);
-    return {
-      hopDong: serializeContractDetail(afterContract, maTaiKhoan, 'CHU_TRO', auditLogs, initMeterLock),
-      daThayDoi,
-    };
+    return recordContractAuditAndNotifyInTx(
+      tx,
+      maTaiKhoan,
+      duLieuTruoc,
+      {
+        tieuDe: (phongLower) => `Cập nhật bàn giao nhận ${phongLower}`,
+        noiDung: (phongLower) => `Chủ trọ đã cập nhật biên bản bàn giao nhận ${phongLower}.`,
+        lyDo: input.lyDo ?? 'Cập nhật biên bản bàn giao nhận phòng',
+      },
+      maHopDong,
+    );
   });
 }

@@ -1,6 +1,5 @@
 // SCR-28
 import {
-  BILLING_CONFIG,
   CachTinhDichVu,
   LoaiDichVu,
   TrangThaiDichVu,
@@ -9,16 +8,21 @@ import {
 } from '@lvtn/shared';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import {
+  ContractMemberCard,
+  normalizeContractMemberDraft,
+  type ContractMemberDraft,
+} from '@/components/contract-member-card';
+import { ContractServicePicker } from '@/components/contract-service-picker';
 import { DateInput } from '@/components/date-input';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
 import {
   Card,
-  Chip,
   ErrorRetryBox,
   InfoBanner,
   KeyValueRow,
@@ -43,38 +47,21 @@ import {
   type UpdateHopDongPayload,
 } from '@/lib/contract-api';
 import {
-  CACH_TINH_LABEL,
   formatTenPhongDisplay,
-  formatUnitDisplay,
-  formatVnd,
   listDichVu,
   parseNonNegativeInt,
   parseStrictNonNegativeInt,
   type DichVuDto,
 } from '@/lib/property-api';
 
-interface ExistingMemberDraft {
+interface ExistingMemberDraft extends ContractMemberDraft {
   maThanhVien: number;
   hasLinkedAccount: boolean;
-  hoTen: string;
-  soDienThoai: string;
-  ngaySinhVi: string;
-  soGiayTo: string;
-  queQuan: string;
-  laNguoiDungTen: boolean;
   markingLeave: boolean;
-  showExtended: boolean;
 }
 
-interface NewMemberDraft {
+interface NewMemberDraft extends ContractMemberDraft {
   localKey: string;
-  hoTen: string;
-  soDienThoai: string;
-  ngaySinhVi: string;
-  soGiayTo: string;
-  queQuan: string;
-  laNguoiDungTen: boolean;
-  showExtended: boolean;
 }
 
 export default function SuaHopDongScreen() {
@@ -328,55 +315,70 @@ function SuaHopDongForm({
   }
 
   function toggleMemberLeave(maThanhVien: number) {
-    setExistingMembers((prev) => {
-      const next = prev.map((m) => {
-        if (m.maThanhVien !== maThanhVien) return m;
-        const nextLeave = !m.markingLeave;
-        return {
-          ...m,
-          markingLeave: nextLeave,
-          laNguoiDungTen: nextLeave ? false : m.laNguoiDungTen,
-        };
-      });
-      const activeSignerExists =
-        next.some((m) => !m.markingLeave && m.laNguoiDungTen) ||
-        newMembers.some((m) => m.laNguoiDungTen);
-      if (!activeSignerExists) {
-        const firstActiveExisting = next.find((m) => !m.markingLeave);
-        if (firstActiveExisting) {
-          return next.map((m) =>
-            m.maThanhVien === firstActiveExisting.maThanhVien ? { ...m, laNguoiDungTen: true } : m,
-          );
-        }
-        if (newMembers[0]) {
-          setNewMembers((nms) =>
-            nms.map((item, idx) => ({ ...item, laNguoiDungTen: idx === 0 })),
-          );
-        }
-      }
-      return next;
+    const nextExisting = existingMembers.map((m) => {
+      if (m.maThanhVien !== maThanhVien) return m;
+      const nextLeave = !m.markingLeave;
+      return {
+        ...m,
+        markingLeave: nextLeave,
+        laNguoiDungTen: nextLeave ? false : m.laNguoiDungTen,
+      };
     });
+    const activeSignerExists =
+      nextExisting.some((m) => !m.markingLeave && m.laNguoiDungTen) ||
+      newMembers.some((m) => m.laNguoiDungTen);
+    if (!activeSignerExists) {
+      const firstActiveExisting = nextExisting.find((m) => !m.markingLeave);
+      if (firstActiveExisting) {
+        setExistingMembers(
+          nextExisting.map((m) =>
+            m.maThanhVien === firstActiveExisting.maThanhVien ? { ...m, laNguoiDungTen: true } : m,
+          ),
+        );
+        return;
+      }
+      if (newMembers[0]) {
+        setExistingMembers(nextExisting);
+        setNewMembers(newMembers.map((item, idx) => ({ ...item, laNguoiDungTen: idx === 0 })));
+        return;
+      }
+    }
+    setExistingMembers(nextExisting);
   }
 
   function removeNewMember(localKey: string) {
-    setNewMembers((prev) => {
-      const filtered = prev.filter((item) => item.localKey !== localKey);
-      const removedWasSigner = prev.find((item) => item.localKey === localKey)?.laNguoiDungTen;
-      if (removedWasSigner) {
-        const firstExisting = existingMembers.find((m) => !m.markingLeave);
-        if (firstExisting) {
-          setExistingMembers((ex) =>
-            ex.map((m) => ({
-              ...m,
-              laNguoiDungTen: m.maThanhVien === firstExisting.maThanhVien,
-            })),
-          );
-        } else if (filtered[0]) {
-          return filtered.map((item, idx) => ({ ...item, laNguoiDungTen: idx === 0 }));
-        }
+    const removedWasSigner = newMembers.find((item) => item.localKey === localKey)?.laNguoiDungTen;
+    const filtered = newMembers.filter((item) => item.localKey !== localKey);
+    if (removedWasSigner) {
+      const firstExisting = existingMembers.find((m) => !m.markingLeave);
+      if (firstExisting) {
+        setExistingMembers(
+          existingMembers.map((m) => ({
+            ...m,
+            laNguoiDungTen: m.maThanhVien === firstExisting.maThanhVien,
+          })),
+        );
+        setNewMembers(filtered);
+        return;
       }
-      return filtered;
-    });
+      if (filtered[0]) {
+        setNewMembers(filtered.map((item, idx) => ({ ...item, laNguoiDungTen: idx === 0 })));
+        return;
+      }
+    }
+    setNewMembers(filtered);
+  }
+
+  function updateExistingMember(maThanhVien: number, patch: Partial<ExistingMemberDraft>) {
+    setExistingMembers((prev) =>
+      prev.map((item) => (item.maThanhVien === maThanhVien ? { ...item, ...patch } : item)),
+    );
+  }
+
+  function updateNewMember(localKey: string, patch: Partial<NewMemberDraft>) {
+    setNewMembers((prev) =>
+      prev.map((item) => (item.localKey === localKey ? { ...item, ...patch } : item)),
+    );
   }
 
   function addNewMember() {
@@ -474,54 +476,32 @@ function SuaHopDongForm({
 
     const thanhVienCapNhat: NonNullable<UpdateHopDongPayload['thanhVienCapNhat']> = [];
     for (const m of remainingExisting) {
-      const hoTen = m.hoTen.trim();
-      if (!hoTen) {
-        setFormError('Họ tên thành viên không được để trống.');
+      const normalized = normalizeContractMemberDraft(m, {
+        emptyNameError: 'Họ tên thành viên không được để trống.',
+      });
+      if (!normalized.ok) {
+        setFormError(normalized.error);
         return null;
       }
-      let ngaySinh: string | null = null;
-      if (m.ngaySinhVi.trim()) {
-        ngaySinh = parseDateViToIso(m.ngaySinhVi);
-        if (!ngaySinh) {
-          setFormError(`Ngày sinh của thành viên "${hoTen}" không hợp lệ (DD/MM/YYYY).`);
-          return null;
-        }
-      }
+      const { soDienThoai, ...rest } = normalized.value;
       thanhVienCapNhat.push({
         maThanhVien: m.maThanhVien,
-        hoTen,
-        ...(m.hasLinkedAccount ? {} : { soDienThoai: m.soDienThoai.trim() || null }),
-        ngaySinh,
-        soGiayTo: m.soGiayTo.trim() || null,
-        queQuan: m.queQuan.trim() || null,
-        laNguoiDungTen: m.laNguoiDungTen,
+        ...rest,
+        ...(m.hasLinkedAccount ? {} : { soDienThoai }),
       });
     }
 
     const thanhVienThem: NonNullable<UpdateHopDongPayload['thanhVienThem']> = [];
     for (let i = 0; i < newMembers.length; i += 1) {
       const m = newMembers[i]!;
-      const hoTen = m.hoTen.trim();
-      if (!hoTen) {
-        setFormError(`Vui lòng nhập họ tên cho thành viên mới thứ ${i + 1}.`);
+      const normalized = normalizeContractMemberDraft(m, {
+        emptyNameError: `Vui lòng nhập họ tên cho thành viên mới thứ ${i + 1}.`,
+      });
+      if (!normalized.ok) {
+        setFormError(normalized.error);
         return null;
       }
-      let ngaySinh: string | null = null;
-      if (m.ngaySinhVi.trim()) {
-        ngaySinh = parseDateViToIso(m.ngaySinhVi);
-        if (!ngaySinh) {
-          setFormError(`Ngày sinh của thành viên "${hoTen}" không hợp lệ (DD/MM/YYYY).`);
-          return null;
-        }
-      }
-      thanhVienThem.push({
-        hoTen,
-        soDienThoai: m.soDienThoai.trim() || null,
-        ngaySinh,
-        soGiayTo: m.soGiayTo.trim() || null,
-        queQuan: m.queQuan.trim() || null,
-        laNguoiDungTen: m.laNguoiDungTen,
-      });
+      thanhVienThem.push(normalized.value);
     }
 
     return {
@@ -611,123 +591,46 @@ function SuaHopDongForm({
         />
       </Card>
 
-      <SectionHeader
-        title="Dịch vụ áp dụng"
-        subtitle="Mỗi hợp đồng áp dụng tối đa 1 dịch vụ nước."
+      <ContractServicePicker
+        services={availableServices}
+        selectedServices={selectedServices}
+        serviceNotice={serviceNotice}
+        memberCount={activeMemberCount}
+        disabled={busy}
+        sectionTitle="Dịch vụ áp dụng"
+        emptyMessage="Nhà trọ chưa có dịch vụ nào."
+        markStopped
+        waterMismatchText={(slots) =>
+          `Hợp đồng đang có ${activeMemberCount} thành viên ở, nhưng dịch vụ nước đang tính ${slots} suất. Vẫn có thể lưu nếu hai bên thỏa thuận khác.`
+        }
+        onToggleService={toggleService}
+        onChangeSlot={(maDichVu, txt) =>
+          setSelectedServices((prev) => ({ ...prev, [maDichVu]: txt }))
+        }
+        meterLayout="inline"
+        showDien={canEditInitialDien}
+        showNuoc={canEditInitialNuoc}
+        lockedDienMessage={
+          showLockedInitialDien
+            ? `Chỉ số điện ban đầu (${contract.chiSoBanDau?.chiSoDien} kWh) đã khóa vì hợp đồng đã có phiếu báo phí phát hành tính tiền điện hoặc phiếu thanh lý.`
+            : null
+        }
+        lockedNuocMessage={
+          showLockedInitialNuoc
+            ? `Chỉ số nước ban đầu (${contract.chiSoBanDau?.chiSoNuoc} m³) đã khóa vì hợp đồng đã có phiếu báo phí phát hành tính tiền nước hoặc phiếu thanh lý.`
+            : null
+        }
+        chiSoDienText={chiSoDienText}
+        onChangeChiSoDien={setChiSoDienText}
+        hinhAnhDienList={hinhAnhDienList}
+        onChangeHinhAnhDien={setHinhAnhDienList}
+        onUploadingDien={(val) => setUploadingKey('dien', val)}
+        chiSoNuocText={chiSoNuocText}
+        onChangeChiSoNuoc={setChiSoNuocText}
+        hinhAnhNuocList={hinhAnhNuocList}
+        onChangeHinhAnhNuoc={setHinhAnhNuocList}
+        onUploadingNuoc={(val) => setUploadingKey('nuoc', val)}
       />
-      <Card>
-        {availableServices.length === 0 ? (
-          <InfoBanner message="Nhà trọ chưa có dịch vụ nào." />
-        ) : (
-          availableServices.map((dv) => {
-            const checked = Object.prototype.hasOwnProperty.call(selectedServices, dv.maDichVu);
-            return (
-              <View key={dv.maDichVu} style={[styles.serviceCard, checked && styles.serviceCardActive]}>
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked }}
-                  disabled={busy}
-                  onPress={() => toggleService(dv)}
-                  style={styles.serviceRow}
-                >
-                  <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
-                    {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
-                  </View>
-                  <View style={styles.serviceTextWrap}>
-                    <Text style={styles.serviceName}>
-                      {dv.tenDichVu}
-                      {dv.trangThai === TrangThaiDichVu.NGUNG ? ' (Đã ngừng)' : ''}
-                    </Text>
-                    <Text style={styles.serviceMeta}>
-                      {formatVnd(dv.donGia)} / {formatUnitDisplay(dv.donViTinh)} · {CACH_TINH_LABEL[dv.cachTinh]}
-                    </Text>
-                  </View>
-                </Pressable>
-                {checked && dv.cachTinh === CachTinhDichVu.THEO_SO_SUAT ? (() => {
-                  const slotCount = parseStrictNonNegativeInt(selectedServices[dv.maDichVu] ?? '1');
-                  const showWaterMismatch =
-                    dv.loaiDichVu === LoaiDichVu.NUOC &&
-                    activeMemberCount > 0 &&
-                    slotCount !== null &&
-                    slotCount >= 1 &&
-                    slotCount !== activeMemberCount;
-                  return (
-                    <>
-                      <TextField
-                        label={`Số suất (${formatUnitDisplay(dv.donViTinh)})`}
-                        keyboardType="number-pad"
-                        maxLength={3}
-                        value={selectedServices[dv.maDichVu] ?? '1'}
-                        onChangeText={(txt) =>
-                          setSelectedServices((prev) => ({ ...prev, [dv.maDichVu]: txt }))
-                        }
-                        editable={!busy}
-                      />
-                      {showWaterMismatch ? (
-                        <InfoBanner
-                          tone="warning"
-                          message={`Hợp đồng đang có ${activeMemberCount} thành viên ở, nhưng dịch vụ nước đang tính ${slotCount} suất. Vẫn có thể lưu nếu hai bên thỏa thuận khác.`}
-                        />
-                      ) : null}
-                    </>
-                  );
-                })() : null}
-              </View>
-            );
-          })
-        )}
-        {serviceNotice ? <InfoBanner message={serviceNotice} /> : null}
-        {canEditInitialDien ? (
-          <View style={styles.extendedBox}>
-            <TextField
-              label="Chỉ số điện ban đầu (kWh) *"
-              keyboardType="number-pad"
-              value={chiSoDienText}
-              onChangeText={setChiSoDienText}
-              editable={!busy}
-            />
-            <ImageAttachmentList
-              label="Ảnh công tơ điện ban đầu (tùy chọn)"
-              folder="chi-so"
-              maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
-              paths={hinhAnhDienList}
-              onUploadingChange={(val) => setUploadingKey('dien', val)}
-              onChange={setHinhAnhDienList}
-              disabled={busy}
-              emptyText="Chưa đính kèm ảnh công tơ điện."
-            />
-          </View>
-        ) : showLockedInitialDien ? (
-          <InfoBanner
-            message={`Chỉ số điện ban đầu (${contract.chiSoBanDau?.chiSoDien} kWh) đã khóa vì hợp đồng đã có phiếu báo phí phát hành tính tiền điện hoặc phiếu thanh lý.`}
-          />
-        ) : null}
-        {canEditInitialNuoc ? (
-          <View style={styles.extendedBox}>
-            <TextField
-              label="Chỉ số nước ban đầu (m³) *"
-              keyboardType="number-pad"
-              value={chiSoNuocText}
-              onChangeText={setChiSoNuocText}
-              editable={!busy}
-            />
-            <ImageAttachmentList
-              label="Ảnh công tơ nước ban đầu (tùy chọn)"
-              folder="chi-so"
-              maxImages={BILLING_CONFIG.METER_MAX_IMAGES}
-              paths={hinhAnhNuocList}
-              onUploadingChange={(val) => setUploadingKey('nuoc', val)}
-              onChange={setHinhAnhNuocList}
-              disabled={busy}
-              emptyText="Chưa đính kèm ảnh công tơ nước."
-            />
-          </View>
-        ) : showLockedInitialNuoc ? (
-          <InfoBanner
-            message={`Chỉ số nước ban đầu (${contract.chiSoBanDau?.chiSoNuoc} m³) đã khóa vì hợp đồng đã có phiếu báo phí phát hành tính tiền nước hoặc phiếu thanh lý.`}
-          />
-        ) : null}
-      </Card>
 
       <SectionHeader
         title="Thành viên hợp đồng"
@@ -741,249 +644,40 @@ function SuaHopDongForm({
       ) : null}
       <View style={styles.stack}>
         {existingMembers.map((m) => (
-          <Card key={m.maThanhVien}>
-            <View style={styles.memberHeader}>
-              <Text style={styles.memberTitle}>{m.hoTen || 'Thành viên'}</Text>
-              <View style={styles.memberActionsRow}>
-                {!m.markingLeave ? (
-                  <Chip
-                    label={m.laNguoiDungTen ? 'Người đứng tên' : 'Chọn đứng tên'}
-                    selected={m.laNguoiDungTen}
-                    disabled={busy}
-                    onPress={() => selectSigner({ kind: 'existing', maThanhVien: m.maThanhVien })}
-                  />
-                ) : null}
-                <Chip
-                  label={m.markingLeave ? 'Hủy đánh dấu rời' : 'Đánh dấu đã rời'}
-                  selected={m.markingLeave}
-                  disabled={busy}
-                  onPress={() => toggleMemberLeave(m.maThanhVien)}
-                />
-              </View>
-            </View>
-            {m.markingLeave ? (
-              <InfoBanner
-                tone="warning"
-                message="Khi lưu, hệ thống sẽ ghi ngày rời hôm nay, ngừng quyền xem & thông báo của thành viên này (Chủ trọ vẫn xem lại được)."
-              />
-            ) : (
-              <>
-                <TextField
-                  label="Họ và tên *"
-                  autoCapitalize="words"
-                  value={m.hoTen}
-                  onChangeText={(txt) =>
-                    setExistingMembers((prev) =>
-                      prev.map((item) =>
-                        item.maThanhVien === m.maThanhVien ? { ...item, hoTen: txt } : item,
-                      ),
-                    )
-                  }
-                  editable={!busy}
-                />
-                {m.hasLinkedAccount ? (
-                  <KeyValueRow
-                    label="Số điện thoại (đã liên kết)"
-                    value={m.soDienThoai}
-                  />
-                ) : (
-                  <TextField
-                    label="Số điện thoại (thêm để tạo/liên kết tài khoản)"
-                    keyboardType="phone-pad"
-                    value={m.soDienThoai}
-                    onChangeText={(txt) =>
-                      setExistingMembers((prev) =>
-                        prev.map((item) =>
-                          item.maThanhVien === m.maThanhVien
-                            ? { ...item, soDienThoai: txt }
-                            : item,
-                        ),
-                      )
-                    }
-                    editable={!busy}
-                  />
-                )}
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() =>
-                    setExistingMembers((prev) =>
-                      prev.map((item) =>
-                        item.maThanhVien === m.maThanhVien
-                          ? { ...item, showExtended: !item.showExtended }
-                          : item,
-                      ),
-                    )
-                  }
-                  style={styles.toggleLink}
-                >
-                  <Text style={styles.toggleLinkText}>
-                    {m.showExtended ? 'Ẩn ngày sinh / CCCD / quê quán' : 'Sửa ngày sinh, CCCD, quê quán'}
-                  </Text>
-                </Pressable>
-                {m.showExtended ? (
-                  <View style={styles.extendedBox}>
-                    <DateInput
-                      label="Ngày sinh (DD/MM/YYYY)"
-                      value={m.ngaySinhVi}
-                      onChangeText={(txt) =>
-                        setExistingMembers((prev) =>
-                          prev.map((item) =>
-                            item.maThanhVien === m.maThanhVien
-                              ? { ...item, ngaySinhVi: txt }
-                              : item,
-                          ),
-                        )
-                      }
-                      editable={!busy}
-                      clearable
-                      maxDate={todayIso}
-                    />
-                    <TextField
-                      label="Số CCCD / Hộ chiếu"
-                      maxLength={20}
-                      value={m.soGiayTo}
-                      onChangeText={(txt) =>
-                        setExistingMembers((prev) =>
-                          prev.map((item) =>
-                            item.maThanhVien === m.maThanhVien
-                              ? { ...item, soGiayTo: txt }
-                              : item,
-                          ),
-                        )
-                      }
-                      editable={!busy}
-                    />
-                    <TextField
-                      label="Quê quán"
-                      autoCapitalize="sentences"
-                      maxLength={255}
-                      value={m.queQuan}
-                      onChangeText={(txt) =>
-                        setExistingMembers((prev) =>
-                          prev.map((item) =>
-                            item.maThanhVien === m.maThanhVien
-                              ? { ...item, queQuan: txt }
-                              : item,
-                          ),
-                        )
-                      }
-                      editable={!busy}
-                    />
-                  </View>
-                ) : null}
-              </>
-            )}
-          </Card>
+          <ContractMemberCard
+            key={m.maThanhVien}
+            title={m.hoTen || 'Thành viên'}
+            member={m}
+            todayIso={todayIso}
+            busy={busy}
+            hasLinkedAccount={m.hasLinkedAccount}
+            markingLeave={m.markingLeave}
+            phoneLabel="Số điện thoại (thêm để tạo/liên kết tài khoản)"
+            toggleClosedLabel="Sửa ngày sinh, CCCD, quê quán"
+            leaveChip={{
+              label: m.markingLeave ? 'Hủy đánh dấu rời' : 'Đánh dấu đã rời',
+              selected: m.markingLeave,
+              onPress: () => toggleMemberLeave(m.maThanhVien),
+            }}
+            onSelectSigner={() => selectSigner({ kind: 'existing', maThanhVien: m.maThanhVien })}
+            onChange={(patch) => updateExistingMember(m.maThanhVien, patch)}
+          />
         ))}
 
         {newMembers.map((m, idx) => (
-          <Card key={m.localKey}>
-            <View style={styles.memberHeader}>
-              <Text style={styles.memberTitle}>Thành viên mới #{idx + 1}</Text>
-              <Chip
-                label={m.laNguoiDungTen ? 'Người đứng tên' : 'Chọn đứng tên'}
-                selected={m.laNguoiDungTen}
-                disabled={busy}
-                onPress={() => selectSigner({ kind: 'new', localKey: m.localKey })}
-              />
-            </View>
-            <TextField
-              label="Họ và tên *"
-              autoCapitalize="words"
-              value={m.hoTen}
-              onChangeText={(txt) =>
-                setNewMembers((prev) =>
-                  prev.map((item) =>
-                    item.localKey === m.localKey ? { ...item, hoTen: txt } : item,
-                  ),
-                )
-              }
-              editable={!busy}
-            />
-            <TextField
-              label="Số điện thoại (tùy chọn)"
-              keyboardType="phone-pad"
-              value={m.soDienThoai}
-              onChangeText={(txt) =>
-                setNewMembers((prev) =>
-                  prev.map((item) =>
-                    item.localKey === m.localKey ? { ...item, soDienThoai: txt } : item,
-                  ),
-                )
-              }
-              editable={!busy}
-            />
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                setNewMembers((prev) =>
-                  prev.map((item) =>
-                    item.localKey === m.localKey
-                      ? { ...item, showExtended: !item.showExtended }
-                      : item,
-                  ),
-                )
-              }
-              style={styles.toggleLink}
-            >
-              <Text style={styles.toggleLinkText}>
-                {m.showExtended
-                  ? 'Ẩn ngày sinh / CCCD / quê quán'
-                  : 'Bổ sung ngày sinh, CCCD, quê quán (tùy chọn)'}
-              </Text>
-            </Pressable>
-            {m.showExtended ? (
-              <View style={styles.extendedBox}>
-                <DateInput
-                  label="Ngày sinh (DD/MM/YYYY)"
-                  value={m.ngaySinhVi}
-                  onChangeText={(txt) =>
-                    setNewMembers((prev) =>
-                      prev.map((item) =>
-                        item.localKey === m.localKey ? { ...item, ngaySinhVi: txt } : item,
-                      ),
-                    )
-                  }
-                  editable={!busy}
-                  clearable
-                  maxDate={todayIso}
-                />
-                <TextField
-                  label="Số CCCD / Hộ chiếu"
-                  maxLength={20}
-                  value={m.soGiayTo}
-                  onChangeText={(txt) =>
-                    setNewMembers((prev) =>
-                      prev.map((item) =>
-                        item.localKey === m.localKey ? { ...item, soGiayTo: txt } : item,
-                      ),
-                    )
-                  }
-                  editable={!busy}
-                />
-                <TextField
-                  label="Quê quán"
-                  autoCapitalize="sentences"
-                  maxLength={255}
-                  value={m.queQuan}
-                  onChangeText={(txt) =>
-                    setNewMembers((prev) =>
-                      prev.map((item) =>
-                        item.localKey === m.localKey ? { ...item, queQuan: txt } : item,
-                      ),
-                    )
-                  }
-                  editable={!busy}
-                />
-              </View>
-            ) : null}
-            <Button
-              title="Bỏ thành viên mới này"
-              secondary
-              disabled={busy}
-              onPress={() => removeNewMember(m.localKey)}
-            />
-          </Card>
+          <ContractMemberCard
+            key={m.localKey}
+            title={`Thành viên mới #${idx + 1}`}
+            member={m}
+            todayIso={todayIso}
+            busy={busy}
+            phoneLabel="Số điện thoại (tùy chọn)"
+            toggleClosedLabel="Bổ sung ngày sinh, CCCD, quê quán (tùy chọn)"
+            removeTitle="Bỏ thành viên mới này"
+            onSelectSigner={() => selectSigner({ kind: 'new', localKey: m.localKey })}
+            onChange={(patch) => updateNewMember(m.localKey, patch)}
+            onRemove={() => removeNewMember(m.localKey)}
+          />
         ))}
 
         <Button
@@ -1067,50 +761,8 @@ function SuaHopDongForm({
   );
 }
 
-const { color, font, space, touch } = theme;
+const { space } = theme;
 const styles = StyleSheet.create({
   formWrap: { gap: space.medium },
   stack: { gap: space.medium },
-  serviceCard: {
-    borderWidth: 1,
-    borderColor: color.border,
-    borderRadius: 8,
-    padding: 12,
-    gap: space.small,
-    backgroundColor: color.white,
-  },
-  serviceCardActive: {
-    borderColor: color.primary,
-    backgroundColor: '#F8FAFF',
-  },
-  serviceRow: {
-    minHeight: touch - 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: color.border,
-    backgroundColor: color.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxChecked: {
-    borderColor: color.primary,
-    backgroundColor: color.primary,
-  },
-  checkboxMark: { color: color.white, fontSize: 15, fontWeight: '700' },
-  serviceTextWrap: { flex: 1, gap: 2 },
-  serviceName: { fontSize: font.body, fontWeight: '700', color: color.text },
-  serviceMeta: { fontSize: 13, color: color.muted },
-  memberHeader: { gap: space.small },
-  memberTitle: { fontSize: 17, fontWeight: '700', color: color.text },
-  memberActionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
-  toggleLink: { minHeight: 40, justifyContent: 'center' },
-  toggleLinkText: { fontSize: 14, fontWeight: '600', color: color.primary },
-  extendedBox: { gap: space.small, paddingTop: 4 },
 });

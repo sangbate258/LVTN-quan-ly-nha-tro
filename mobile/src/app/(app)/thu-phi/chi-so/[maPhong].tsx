@@ -1,7 +1,7 @@
 // SCR-32
 import { BILLING_CONFIG } from '@lvtn/shared';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AuditLogModal } from '@/components/audit-log-modal';
@@ -36,7 +36,7 @@ import {
 } from '@/lib/billing-api';
 import { formatDateVi } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
-import { formatTenPhongDisplay, parseStrictNonNegativeInt } from '@/lib/property-api';
+import { formatTenPhongDisplay, getPhongDetail, parseStrictNonNegativeInt } from '@/lib/property-api';
 
 export default function MeterRecordScreen() {
   const params = useLocalSearchParams<{
@@ -66,8 +66,18 @@ export default function MeterRecordScreen() {
   const [hinhAnhNuocList, setHinhAnhNuocList] = useState<string[]>([]);
   const [lyDo, setLyDo] = useState('');
   const [saving, setSaving] = useState(false);
-  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingDien, setUploadingDien] = useState(false);
+  const [uploadingNuoc, setUploadingNuoc] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [createdPendingReloadId, setCreatedPendingReloadId] = useState<number | null>(null);
+  const createdPendingReloadIdRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
+  const uploadingImage = uploadingDien || uploadingNuoc;
+
+  const setPendingReloadId = useCallback((id: number | null) => {
+    createdPendingReloadIdRef.current = id;
+    setCreatedPendingReloadId(id);
+  }, []);
 
   const loadData = useCallback(async () => {
     if (!Number.isInteger(maPhong) || maPhong <= 0) {
@@ -78,32 +88,43 @@ export default function MeterRecordScreen() {
       const listRes = await listChiSo(request, selectedHouseId, kyThang);
       foundItem = listRes.danhSach.find((r) => r.maPhong === maPhong) ?? null;
     }
+    if (!foundItem) {
+      const roomDetail = await getPhongDetail(request, maPhong);
+      if (roomDetail.maNhaTro !== selectedHouseId) {
+        const listRes = await listChiSo(request, roomDetail.maNhaTro, kyThang);
+        foundItem = listRes.danhSach.find((r) => r.maPhong === maPhong) ?? null;
+      }
+    }
     const targetChiSoId =
       maChiSoParam && Number.isInteger(maChiSoParam) && maChiSoParam > 0
         ? maChiSoParam
-        : (foundItem?.banGhi?.maChiSo ?? null);
+        : (createdPendingReloadIdRef.current ?? foundItem?.banGhi?.maChiSo ?? null);
     const chiSoDetail = targetChiSoId ? await getChiSoDetail(request, targetChiSoId) : null;
     return { foundItem, chiSoDetail };
   }, [kyThang, maChiSoParam, maPhong, request, selectedHouseId]);
 
-  function applyMeterData(foundItem: ChiSoListItemDto | null, chiSoDetail: ChiSoDetailDto | null) {
-    setRoomItem(foundItem);
-    setDetail(chiSoDetail);
-    setChiSoDienText(
-      chiSoDetail?.chiSoDien !== null && chiSoDetail?.chiSoDien !== undefined
-        ? String(chiSoDetail.chiSoDien)
-        : '',
-    );
-    setChiSoNuocText(
-      chiSoDetail?.chiSoNuoc !== null && chiSoDetail?.chiSoNuoc !== undefined
-        ? String(chiSoDetail.chiSoNuoc)
-        : '',
-    );
-    setHinhAnhDienList(chiSoDetail?.hinhAnhDien ?? []);
-    setHinhAnhNuocList(chiSoDetail?.hinhAnhNuoc ?? []);
-    setLyDo('');
-    setError('');
-  }
+  const applyMeterData = useCallback(
+    (foundItem: ChiSoListItemDto | null, chiSoDetail: ChiSoDetailDto | null) => {
+      if (chiSoDetail) setPendingReloadId(null);
+      setRoomItem(foundItem);
+      setDetail(chiSoDetail);
+      setChiSoDienText(
+        chiSoDetail?.chiSoDien !== null && chiSoDetail?.chiSoDien !== undefined
+          ? String(chiSoDetail.chiSoDien)
+          : '',
+      );
+      setChiSoNuocText(
+        chiSoDetail?.chiSoNuoc !== null && chiSoDetail?.chiSoNuoc !== undefined
+          ? String(chiSoDetail.chiSoNuoc)
+          : '',
+      );
+      setHinhAnhDienList(chiSoDetail?.hinhAnhDien ?? []);
+      setHinhAnhNuocList(chiSoDetail?.hinhAnhNuoc ?? []);
+      setLyDo('');
+      setError('');
+    },
+    [setPendingReloadId],
+  );
 
   function refreshData() {
     setError('');
@@ -132,7 +153,7 @@ export default function MeterRecordScreen() {
       return () => {
         active = false;
       };
-    }, [loadData]),
+    }, [applyMeterData, loadData]),
   );
 
   const canDien = roomItem ? roomItem.canDien : detail?.chiSoDien != null;
@@ -153,6 +174,7 @@ export default function MeterRecordScreen() {
       : null;
 
   async function handleSubmit() {
+    if (savingRef.current) return;
     setError('');
     setStatusMessage('');
 
@@ -186,6 +208,7 @@ export default function MeterRecordScreen() {
       }
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       if (detail) {
@@ -194,8 +217,19 @@ export default function MeterRecordScreen() {
           ...(canNuoc ? { chiSoNuoc: nextNuoc, hinhAnhNuoc: hinhAnhNuocList } : {}),
           lyDo: lyDo.trim() || null,
         });
-        setStatusMessage('Đã cập nhật chỉ số điện nước và ghi nhật ký thay đổi.');
-        refreshData();
+        try {
+          const { foundItem, chiSoDetail } = await loadData();
+          applyMeterData(foundItem, chiSoDetail);
+          setStatusMessage('Đã cập nhật chỉ số điện nước và ghi nhật ký thay đổi.');
+        } catch (reloadErr) {
+          setStatusMessage('Đã cập nhật chỉ số điện nước và ghi nhật ký thay đổi.');
+          setError('Không thể tải lại thông tin mới nhất: ' + errorMessage(reloadErr));
+        }
+      } else if (createdPendingReloadIdRef.current !== null) {
+        const fullDetail = await getChiSoDetail(request, createdPendingReloadIdRef.current);
+        setPendingReloadId(null);
+        applyMeterData(roomItem, fullDetail);
+        setStatusMessage('Đã chốt chỉ số điện nước thành công.');
       } else {
         const created = await createChiSo(request, maPhong, {
           kyThang,
@@ -204,13 +238,21 @@ export default function MeterRecordScreen() {
           hinhAnhDien: canDien ? hinhAnhDienList : [],
           hinhAnhNuoc: canNuoc ? hinhAnhNuocList : [],
         });
-        const fullDetail = await getChiSoDetail(request, created.maChiSo);
-        applyMeterData(roomItem, fullDetail);
-        setStatusMessage('Đã chốt chỉ số điện nước thành công.');
+        try {
+          const fullDetail = await getChiSoDetail(request, created.maChiSo);
+          setPendingReloadId(null);
+          applyMeterData(roomItem, fullDetail);
+          setStatusMessage('Đã chốt chỉ số điện nước thành công.');
+        } catch (reloadErr) {
+          setPendingReloadId(created.maChiSo);
+          setStatusMessage('Đã chốt chỉ số điện nước thành công.');
+          setError('Không thể tải chi tiết chỉ số vừa chốt: ' + errorMessage(reloadErr));
+        }
       }
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -279,7 +321,7 @@ export default function MeterRecordScreen() {
                     editable={coTheSua}
                     disabled={saving}
                     emptyText="Chưa đính kèm ảnh công tơ điện."
-                    onUploadingChange={setUploadingImage}
+                    onUploadingChange={setUploadingDien}
                     onChange={setHinhAnhDienList}
                   />
                 </View>
@@ -308,7 +350,7 @@ export default function MeterRecordScreen() {
                     editable={coTheSua}
                     disabled={saving}
                     emptyText="Chưa đính kèm ảnh đồng hồ nước."
-                    onUploadingChange={setUploadingImage}
+                    onUploadingChange={setUploadingNuoc}
                     onChange={setHinhAnhNuocList}
                   />
                 </View>
@@ -338,9 +380,11 @@ export default function MeterRecordScreen() {
                   ? 'Đang lưu…'
                   : uploadingImage
                     ? 'Đang tải ảnh lên…'
-                    : detail
-                      ? 'Lưu thay đổi chỉ số'
-                      : 'Chốt chỉ số'
+                    : createdPendingReloadId !== null
+                      ? 'Tải lại chi tiết chỉ số'
+                      : detail
+                        ? 'Lưu thay đổi chỉ số'
+                        : 'Chốt chỉ số'
               }
               disabled={saving || uploadingImage}
               onPress={handleSubmit}

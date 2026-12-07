@@ -1,27 +1,12 @@
 import { BILLING_CONFIG, LoaiPhieu, TrangThaiPhieuBaoPhi } from '@lvtn/shared';
 import { z } from 'zod';
+import {
+  emptyToUndefined,
+  optionalTrimmedText,
+  positiveId,
+  trimmedRequired,
+} from '../../lib/validation.js';
 import { kyThangSchema } from '../chi-so/chi-so.validation.js';
-
-const trimmedRequired = (maxLen: number, emptyMsg: string, maxMsg: string) =>
-  z.string({ error: emptyMsg }).trim().min(1, emptyMsg).max(maxLen, maxMsg);
-
-const trimmedOptional = (maxLen: number, label: string) =>
-  z
-    .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
-    .optional()
-    .transform((val, ctx) => {
-      if (val === undefined || val === null) return val;
-      const trimmed = val.trim();
-      if (trimmed.length === 0) return null;
-      if (trimmed.length > maxLen) {
-        ctx.addIssue({ code: 'custom', message: `${label} tối đa ${maxLen} ký tự.` });
-        return z.NEVER;
-      }
-      return trimmed;
-    });
-
-const positiveId = (label: string) =>
-  z.number({ error: `${label} không hợp lệ.` }).int().min(1, `${label} không hợp lệ.`);
 
 const nonNegMoney = (label: string) =>
   z
@@ -39,12 +24,9 @@ const signedMoney = (label: string) =>
     .refine((v) => v !== 0, { message: `${label} phải khác 0.` });
 
 export const listPhieuQuerySchema = z.object({
-  kyThang: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-    kyThangSchema.optional(),
-  ),
+  kyThang: z.preprocess(emptyToUndefined, kyThangSchema.optional()),
   trangThai: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    emptyToUndefined,
     z
       .enum(
         [
@@ -57,7 +39,7 @@ export const listPhieuQuerySchema = z.object({
       .optional(),
   ),
   loaiPhieu: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    emptyToUndefined,
     z.enum([LoaiPhieu.DINH_KY, LoaiPhieu.THANH_LY], { error: 'Loại phiếu không hợp lệ.' }).optional(),
   ),
 });
@@ -82,13 +64,13 @@ const adjustmentAddItemSchema = z.object({
 
 export const updateDraftPhieuSchema = z
   .object({
-    ghiChu: trimmedOptional(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
+    ghiChu: optionalTrimmedText(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
     dichVuCapNhat: z
       .array(
         z.object({
           maChiTiet: positiveId('Mã chi tiết'),
           soTien: nonNegMoney('Số tiền dịch vụ'),
-          lyDoDieuChinh: trimmedOptional(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do chỉnh dòng'),
+          lyDoDieuChinh: optionalTrimmedText(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do chỉnh dòng'),
         }),
       )
       .optional(),
@@ -125,13 +107,13 @@ export const adjustIssuedPhieuSchema = z
       'Chỉnh sửa phiếu đã phát hành bắt buộc phải nhập lý do.',
       `Lý do tối đa ${BILLING_CONFIG.LY_DO_MAX_LENGTH} ký tự.`,
     ),
-    ghiChu: trimmedOptional(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
+    ghiChu: optionalTrimmedText(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
     capNhatDong: z
       .array(
         z.object({
           maChiTiet: positiveId('Mã chi tiết'),
           soTien: signedMoney('Số tiền').or(z.literal(0)),
-          lyDoDieuChinh: trimmedOptional(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do dòng'),
+          lyDoDieuChinh: optionalTrimmedText(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do dòng'),
         }),
       )
       .optional(),
@@ -143,6 +125,5 @@ export const adjustIssuedPhieuSchema = z
   })
   .strict();
 
-export type CreateManualPhieuInput = z.infer<typeof createManualPhieuSchema>;
 export type UpdateDraftPhieuInput = z.infer<typeof updateDraftPhieuSchema>;
 export type AdjustIssuedPhieuInput = z.infer<typeof adjustIssuedPhieuSchema>;

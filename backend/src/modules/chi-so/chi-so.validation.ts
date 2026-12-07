@@ -1,6 +1,7 @@
 import { BILLING_CONFIG } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly, isValidKyThang } from '../../lib/date.js';
+import { emptyToUndefined, optionalTrimmedText } from '../../lib/validation.js';
 import { optionalMeterImagesSchema } from '../hop-dong/hop-dong.validation.js';
 
 export const kyThangSchema = z
@@ -23,10 +24,7 @@ const optionalMeterInt = (label: string) =>
     .optional();
 
 export const listChiSoQuerySchema = z.object({
-  kyThang: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-    kyThangSchema.optional(),
-  ),
+  kyThang: z.preprocess(emptyToUndefined, kyThangSchema.optional()),
 });
 
 export const createChiSoSchema = z.object({
@@ -48,22 +46,7 @@ export const updateChiSoSchema = z
     chiSoNuoc: optionalMeterInt('Chỉ số nước'),
     hinhAnhDien: optionalMeterImagesSchema('Ảnh công tơ điện'),
     hinhAnhNuoc: optionalMeterImagesSchema('Ảnh công tơ nước'),
-    lyDo: z
-      .union([z.string({ error: 'Lý do phải là chuỗi.' }), z.null()])
-      .optional()
-      .transform((val, ctx) => {
-        if (val === undefined || val === null) return val;
-        const trimmed = val.trim();
-        if (trimmed.length === 0) return null;
-        if (trimmed.length > BILLING_CONFIG.LY_DO_MAX_LENGTH) {
-          ctx.addIssue({
-            code: 'custom',
-            message: `Lý do tối đa ${BILLING_CONFIG.LY_DO_MAX_LENGTH} ký tự.`,
-          });
-          return z.NEVER;
-        }
-        return trimmed;
-      }),
+    lyDo: optionalTrimmedText(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do'),
   })
   .strict()
   .refine(
@@ -74,6 +57,3 @@ export const updateChiSoSchema = z
       d.hinhAnhNuoc !== undefined,
     { message: 'Vui lòng nhập ít nhất một thông tin chỉ số hoặc ảnh công tơ cần sửa.' },
   );
-
-export type CreateChiSoInput = z.infer<typeof createChiSoSchema>;
-export type UpdateChiSoInput = z.infer<typeof updateChiSoSchema>;

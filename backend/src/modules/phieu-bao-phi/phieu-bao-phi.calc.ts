@@ -14,14 +14,69 @@ import {
   dateToIsoDateOnly,
   dayOfMonthDateOnly,
   daysInMonthKyThang,
+  formatKyThangVi,
   todayVietnamDateOnly,
 } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
-import { toVnd } from '../../lib/money.js';
+import { toVnd, formatVndPlain } from '../../lib/money.js';
 import type { DbClient } from '../../lib/prisma.js';
 
-function formatVndPlain(amount: number): string {
-  return `${new Intl.NumberFormat('vi-VN').format(amount)} đ`;
+export function isExistingTenantInitialSkipMonth(
+  startMonth: string,
+  entryMonth: string,
+  kyThang: string,
+): boolean {
+  return startMonth < entryMonth && kyThang <= entryMonth;
+}
+
+export function checkContractBillingPeriodEligibility(
+  hd: { ngayBatDau: Date; ngayTao: Date; ngayChamDut: Date | null },
+  kyThang: string,
+): null | {
+  statusCode: 400 | 409;
+  code:
+    | 'KY_PHIEU_TRUOC_BAT_DAU'
+    | 'KY_PHIEU_TRUOC_THANG_NHAP'
+    | 'KY_PHIEU_SAU_NGAY_CHAM_DUT';
+  message: string;
+} {
+  const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
+  if (kyThang < startMonth) {
+    return {
+      statusCode: 400,
+      code: 'KY_PHIEU_TRUOC_BAT_DAU',
+      message: `Không thể lập phiếu cho ${formatKyThangVi(kyThang)} vì hợp đồng bắt đầu từ ${formatKyThangVi(startMonth)}.`,
+    };
+  }
+  const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
+  if (isExistingTenantInitialSkipMonth(startMonth, entryMonth, kyThang)) {
+    return {
+      statusCode: 400,
+      code: 'KY_PHIEU_TRUOC_THANG_NHAP',
+      message: `Hợp đồng bắt đầu trước khi dùng ứng dụng (${formatKyThangVi(startMonth)}), phiếu đầu tiên bắt đầu từ tháng sau tháng nhập.`,
+    };
+  }
+  if (hd.ngayChamDut !== null) {
+    const checkoutMonth = dateToIsoDateOnly(hd.ngayChamDut).slice(0, 7);
+    if (kyThang > checkoutMonth) {
+      return {
+        statusCode: 409,
+        code: 'KY_PHIEU_SAU_NGAY_CHAM_DUT',
+        message: `Hợp đồng đã ghi nhận ngày chấm dứt đến ${formatKyThangVi(checkoutMonth)}, không thể lập phiếu định kỳ cho kỳ sau đó.`,
+      };
+    }
+  }
+  return null;
+}
+
+/** Quy ước triển khai §6: chia theo số ngày thực tế của tháng (28/29/30/31), làm tròn đến 1.000đ và không vượt giá thuê tháng. */
+export function computeProratedRentAmount(
+  soNgay: number,
+  giaThue: number,
+  daysInMonth: number,
+): number {
+  const raw = Math.round((soNgay * giaThue) / daysInMonth / 1000) * 1000;
+  return Math.min(giaThue, raw);
 }
 
 export function computeRoomRentLine(
@@ -35,9 +90,7 @@ export function computeRoomRentLine(
   if (startMonth === kyThang && startDay > 1) {
     const daysInMonth = daysInMonthKyThang(kyThang);
     const soNgay = daysInMonth - startDay + 1;
-    // Quy ước triển khai §6: chia theo số ngày thực tế của tháng (28/29/30/31), làm tròn đến 1.000đ và không vượt giá thuê tháng
-    const raw = Math.round((soNgay * giaThue) / daysInMonth / 1000) * 1000;
-    const amount = Math.min(giaThue, raw);
+    const amount = computeProratedRentAmount(soNgay, giaThue, daysInMonth);
     return {
       noiDung: `Tiền phòng kỳ lẻ (${soNgay} ngày × ${formatVndPlain(giaThue)} / ${daysInMonth})`,
       donGia: amount,
@@ -163,6 +216,21 @@ export async function recalculateDraftMetersInTx(
   tx: DbClient,
   maPhieu: number,
 ): Promise<string[]> {
+  const lockedRows = await tx.$queryRaw<Array<{ trangThai: string; loaiPhieu: string }>>`
+    SELECT trangThai, loaiPhieu
+    FROM PHIEUBAOPHI
+    WHERE maPhieu = ${maPhieu}
+    FOR UPDATE
+  `;
+  const locked = lockedRows[0];
+  if (
+    !locked ||
+    locked.trangThai !== TrangThaiPhieuBaoPhi.NHAP ||
+    locked.loaiPhieu !== LoaiPhieu.DINH_KY
+  ) {
+    return [];
+  }
+
   const phieu = await tx.phieuBaoPhi.findUnique({
     where: { maPhieu },
     include: {
@@ -193,6 +261,20 @@ export async function recalculateDraftMetersInTx(
       kyThang: prevKy,
     },
   });
+  if (closedReading) {
+    const lockedReadings = await tx.$queryRaw<
+      Array<{ maChiSo: number; chiSoDien: number | null; chiSoNuoc: number | null }>
+    >`
+      SELECT maChiSo, chiSoDien, chiSoNuoc
+      FROM CHISODIENNUOC
+      WHERE maChiSo = ${closedReading.maChiSo}
+      FOR SHARE
+    `;
+    if (lockedReadings[0]) {
+      closedReading.chiSoDien = lockedReadings[0].chiSoDien;
+      closedReading.chiSoNuoc = lockedReadings[0].chiSoNuoc;
+    }
+  }
 
   const missingLabels: string[] = [];
 

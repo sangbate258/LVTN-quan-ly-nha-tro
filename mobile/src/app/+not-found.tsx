@@ -4,7 +4,7 @@ import { Screen } from '@/components/auth-ui';
 
 export default function NotFoundScreen() {
   return (
-    <Screen title="Không tìm thấy trang">
+    <Screen title="Không tìm thấy trang" safeTop>
       <AccessUnavailableView
         message="Đường dẫn bạn mở không tồn tại hoặc đã thay đổi."
       />

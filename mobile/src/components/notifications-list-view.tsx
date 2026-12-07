@@ -2,10 +2,9 @@
 import { LoaiThongBao, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, FormError, Screen, theme } from '@/components/auth-ui';
+import { Body, Button, DialogModal, FormError, Screen, theme } from '@/components/auth-ui';
 import {
   Card,
   Chip,
@@ -66,15 +65,23 @@ function buildTargetRoute(
 export function NotificationsListView({
   isLandlord,
   hideTitle = false,
+  inTab = false,
   initialTab = 'HOP_THU',
 }: {
   isLandlord: boolean;
   hideTitle?: boolean;
+  inTab?: boolean;
   initialTab?: 'HOP_THU' | 'DA_GUI';
 }) {
   const router = useRouter();
   const { request, session } = useAuth();
-  const { selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
+  const {
+    selectedHouse,
+    selectedHouseId,
+    loading: houseLoading = false,
+    error: houseError = '',
+    refreshHouses,
+  } = useNhaTro();
 
   const [tab, setTab] = useState<'HOP_THU' | 'DA_GUI'>(initialTab);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -270,7 +277,7 @@ export function NotificationsListView({
       : null;
 
   return (
-    <Screen title="Thông báo" hideTitle={hideTitle}>
+    <Screen title="Thông báo" hideTitle={hideTitle} inTab={inTab}>
       {isLandlord ? (
         <View style={styles.topActions}>
           {selectedHouse ? (
@@ -373,8 +380,21 @@ export function NotificationsListView({
             title="Thông báo chung đã gửi"
             subtitle={selectedHouse ? selectedHouse.tenNhaTro : undefined}
           />
+          {houseError && selectedHouse !== null ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={houseError} />
+              <Button
+                title="Thử lại tải nhà trọ"
+                secondary
+                compact
+                onPress={() => void refreshHouses?.()}
+              />
+            </View>
+          ) : null}
           {houseLoading && selectedHouse === null ? (
             <LoadingBox label="Đang tải danh sách nhà trọ…" />
+          ) : houseError && selectedHouse === null ? (
+            <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
           ) : selectedHouse === null ? (
             <EmptyBox
               icon={{ ios: 'bell', android: 'notifications' }}
@@ -407,33 +427,28 @@ export function NotificationsListView({
         </>
       ) : null}
 
-      <Modal
+      <DialogModal
         visible={detailModal !== null}
-        transparent
+        maxWidth={460}
+        avoidKeyboard={false}
         onRequestClose={() => setDetailModal(null)}
       >
-        <SafeAreaView style={styles.overlay}>
-          <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
-            <View accessibilityViewIsModal style={styles.dialog}>
-              {detailModal ? (
-                <>
-                  <Text style={styles.modalTitle}>{detailModal.tieuDe}</Text>
-                  <Text style={styles.metaText}>
-                    {LOAI_THONG_BAO_LABEL[detailModal.loaiThongBao]} · {detailModal.tenNhaTro} ·{' '}
-                    {formatDateTimeVi(detailModal.thoiDiemGui)}
-                  </Text>
-                  <Body>{detailModal.noiDung}</Body>
-                  {detailModal.lyDoMatQuyen ? (
-                    <InfoBanner tone="warning" message={detailModal.lyDoMatQuyen} />
-                  ) : null}
-                  {mismatchHint ? <InfoBanner message={mismatchHint} /> : null}
-                  <Button title="Đóng" onPress={() => setDetailModal(null)} />
-                </>
-              ) : null}
-            </View>
-          </ScrollView>
-        </SafeAreaView>
-      </Modal>
+        {detailModal ? (
+          <>
+            <Text style={styles.modalTitle}>{detailModal.tieuDe}</Text>
+            <Text style={styles.metaText}>
+              {LOAI_THONG_BAO_LABEL[detailModal.loaiThongBao]} · {detailModal.tenNhaTro} ·{' '}
+              {formatDateTimeVi(detailModal.thoiDiemGui)}
+            </Text>
+            <Body>{detailModal.noiDung}</Body>
+            {detailModal.lyDoMatQuyen ? (
+              <InfoBanner tone="warning" message={detailModal.lyDoMatQuyen} />
+            ) : null}
+            {mismatchHint ? <InfoBanner message={mismatchHint} /> : null}
+            <Button title="Đóng" onPress={() => setDetailModal(null)} />
+          </>
+        ) : null}
+      </DialogModal>
     </Screen>
   );
 }
@@ -480,21 +495,5 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 14, color: color.muted },
   previewText: { fontSize: 15, color: color.text, lineHeight: 22 },
   timeText: { fontSize: 13, color: color.muted },
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  center: {
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: space.large,
-  },
-  dialog: {
-    width: '100%',
-    maxWidth: 460,
-    borderRadius: theme.radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.medium,
-    ...theme.shadow.modal,
-  },
   modalTitle: { fontSize: 20, fontWeight: '700', color: color.text },
 });

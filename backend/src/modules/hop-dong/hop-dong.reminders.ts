@@ -8,6 +8,7 @@ import {
 import {
   addDaysDateOnly,
   dayOfMonthDateOnly,
+  formatDateVi,
   formatKyThangVi,
   isoDateOnlyToDate,
   todayVietnamDateOnly,
@@ -15,10 +16,88 @@ import {
 import { prisma } from '../../lib/prisma.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 
-function formatDateVi(ymd: string): string {
-  const [y, m, d] = ymd.split('-');
-  return `${d}/${m}/${y}`;
+interface ReminderContractItem {
+  maHopDong: number;
+  ngayKetThuc: Date;
+  phong: {
+    tenPhong: string;
+    maNhaTro: number;
+    nhaTro: {
+      maTaiKhoan: number;
+      tenNhaTro: string;
+    };
+  };
 }
+
+async function dispatchContractReminders<T extends ReminderContractItem>(
+  contracts: T[],
+  buildContent: (hd: T) => { tieuDe: string; noiDung: string },
+): Promise<number> {
+  if (contracts.length === 0) return 0;
+
+  const contractIds = Array.from(new Set(contracts.map((c) => c.maHopDong)));
+  const items = contracts.map((hd) => ({ hd, ...buildContent(hd) }));
+  const titles = Array.from(new Set(items.map((item) => item.tieuDe)));
+
+  const existingNotifications = await prisma.thongBao.findMany({
+    where: {
+      loaiThongBao: LoaiThongBao.HOP_DONG,
+      maDoiTuong: { in: contractIds },
+      tieuDe: { in: titles },
+    },
+    select: {
+      maNhaTro: true,
+      maDoiTuong: true,
+      tieuDe: true,
+    },
+  });
+
+  const existingKeys = new Set(
+    existingNotifications.map((n) => `${n.maNhaTro}::${n.maDoiTuong ?? ''}::${n.tieuDe}`),
+  );
+
+  let createdCount = 0;
+  for (const { hd, tieuDe, noiDung } of items) {
+    const key = `${hd.phong.maNhaTro}::${hd.maHopDong}::${tieuDe}`;
+    if (existingKeys.has(key)) {
+      continue;
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        await createNotificationInTx(tx, {
+          maNhaTro: hd.phong.maNhaTro,
+          loaiThongBao: LoaiThongBao.HOP_DONG,
+          tieuDe,
+          noiDung,
+          maDoiTuong: hd.maHopDong,
+          recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
+        });
+      });
+      existingKeys.add(key);
+      createdCount += 1;
+    } catch (err) {
+      console.error(
+        `[REMINDER_ERROR] hopDong=${hd.maHopDong}:`,
+        err instanceof Error ? err.message : 'Unknown error',
+      );
+    }
+  }
+
+  return createdCount;
+}
+
+const REMINDER_INCLUDE = {
+  phong: {
+    select: {
+      tenPhong: true,
+      maNhaTro: true,
+      nhaTro: {
+        select: { maTaiKhoan: true, tenNhaTro: true },
+      },
+    },
+  },
+} as const;
 
 /**
  * Nhắc Chủ trọ khi còn đúng 30 ngày đến ngày kết thúc hợp đồng (2.3.1.30).
@@ -35,50 +114,16 @@ export async function notifyExpiringContracts(runDate = new Date()): Promise<num
       ngayChamDut: null,
       ngayKetThuc: targetEndDate,
     },
-    include: {
-      phong: {
-        select: {
-          tenPhong: true,
-          maNhaTro: true,
-          nhaTro: {
-            select: { maTaiKhoan: true, tenNhaTro: true },
-          },
-        },
-      },
-    },
+    include: REMINDER_INCLUDE,
   });
 
-  let createdCount = 0;
-  for (const hd of contracts) {
+  return dispatchContractReminders(contracts, (hd) => {
     const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
-    const tieuDe = `Hợp đồng ${phongLower} sắp hết hạn (${formatDateVi(targetEnd)})`;
-    const exists = await prisma.thongBao.findFirst({
-      where: {
-        maNhaTro: hd.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        maDoiTuong: hd.maHopDong,
-        tieuDe,
-      },
-      select: { maThongBao: true },
-    });
-    if (exists) {
-      continue;
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await createNotificationInTx(tx, {
-        maNhaTro: hd.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        tieuDe,
-        noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) sẽ kết thúc vào ngày ${formatDateVi(targetEnd)}. Bạn nên liên hệ khách thuê để trao đổi gia hạn hoặc trả phòng.`,
-        maDoiTuong: hd.maHopDong,
-        recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
-      });
-    });
-    createdCount += 1;
-  }
-
-  return createdCount;
+    return {
+      tieuDe: `Hợp đồng ${phongLower} sắp hết hạn (${formatDateVi(targetEnd)})`,
+      noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) sẽ kết thúc vào ngày ${formatDateVi(targetEnd)}. Bạn nên liên hệ khách thuê để trao đổi gia hạn hoặc trả phòng.`,
+    };
+  });
 }
 
 /**
@@ -100,51 +145,17 @@ export async function notifyOverdueContractsMonthly(runDate = new Date()): Promi
         nhaTro: { ngayLapPhieu: day },
       },
     },
-    include: {
-      phong: {
-        select: {
-          tenPhong: true,
-          maNhaTro: true,
-          nhaTro: {
-            select: { maTaiKhoan: true, tenNhaTro: true },
-          },
-        },
-      },
-    },
+    include: REMINDER_INCLUDE,
   });
 
-  let createdCount = 0;
-  for (const hd of contracts) {
+  return dispatchContractReminders(contracts, (hd) => {
     const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
-    const tieuDe = `Hợp đồng ${phongLower} đã quá hạn (${formatKyThangVi(kyThang)})`;
-    const exists = await prisma.thongBao.findFirst({
-      where: {
-        maNhaTro: hd.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        maDoiTuong: hd.maHopDong,
-        tieuDe,
-      },
-      select: { maThongBao: true },
-    });
-    if (exists) {
-      continue;
-    }
-
     const endIso = hd.ngayKetThuc.toISOString().slice(0, 10);
-    await prisma.$transaction(async (tx) => {
-      await createNotificationInTx(tx, {
-        maNhaTro: hd.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        tieuDe,
-        noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) đã quá ngày kết thúc ${formatDateVi(endIso)} nhưng chưa gia hạn hoặc ghi ngày chấm dứt.`,
-        maDoiTuong: hd.maHopDong,
-        recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
-      });
-    });
-    createdCount += 1;
-  }
-
-  return createdCount;
+    return {
+      tieuDe: `Hợp đồng ${phongLower} đã quá hạn (${formatKyThangVi(kyThang)})`,
+      noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) đã quá ngày kết thúc ${formatDateVi(endIso)} nhưng chưa gia hạn hoặc ghi ngày chấm dứt.`,
+    };
+  });
 }
 
 /**
@@ -162,49 +173,15 @@ export async function notifyCheckoutDueContracts(runDate = new Date()): Promise<
         none: { loaiPhieu: LoaiPhieu.THANH_LY },
       },
     },
-    include: {
-      phong: {
-        select: {
-          tenPhong: true,
-          maNhaTro: true,
-          nhaTro: {
-            select: { maTaiKhoan: true, tenNhaTro: true },
-          },
-        },
-      },
-    },
+    include: REMINDER_INCLUDE,
   });
 
-  let createdCount = 0;
-  for (const hd of contracts) {
+  return dispatchContractReminders(contracts, (hd) => {
     const phongUpper = formatTenPhongDisplay(hd.phong.tenPhong, true);
     const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
-    const tieuDe = `${phongUpper} đến ngày trả phòng (${formatDateVi(today)})`;
-    const exists = await prisma.thongBao.findFirst({
-      where: {
-        maNhaTro: hd.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        maDoiTuong: hd.maHopDong,
-        tieuDe,
-      },
-      select: { maThongBao: true },
-    });
-    if (exists) {
-      continue;
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await createNotificationInTx(tx, {
-        maNhaTro: hd.phong.maNhaTro,
-        loaiThongBao: LoaiThongBao.HOP_DONG,
-        tieuDe,
-        noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) có ngày chấm dứt ${formatDateVi(today)}. Vui lòng kiểm tra bàn giao trả phòng, chốt chỉ số cuối kỳ và lập phiếu thanh lý.`,
-        maDoiTuong: hd.maHopDong,
-        recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
-      });
-    });
-    createdCount += 1;
-  }
-
-  return createdCount;
+    return {
+      tieuDe: `${phongUpper} đến ngày trả phòng (${formatDateVi(today)})`,
+      noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) có ngày chấm dứt ${formatDateVi(today)}. Vui lòng kiểm tra bàn giao trả phòng, chốt chỉ số cuối kỳ và lập phiếu thanh lý.`,
+    };
+  });
 }

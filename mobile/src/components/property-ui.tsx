@@ -207,32 +207,6 @@ export function Chip({
   );
 }
 
-export function DangerButton({
-  title,
-  onPress,
-  disabled = false,
-}: {
-  title: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.dangerButton,
-        pressed && styles.dangerPressed,
-        disabled && styles.rowDisabled,
-      ]}
-    >
-      <Text style={styles.dangerButtonText}>{title}</Text>
-    </Pressable>
-  );
-}
-
 export function KeyValueRow({
   label,
   value,
@@ -519,24 +493,6 @@ const styles = StyleSheet.create({
   },
   chipTextSelected: {
     color: color.white,
-  },
-  dangerButton: {
-    minHeight: touch,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: color.errorBorder,
-    backgroundColor: color.errorSoft,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: space.medium,
-  },
-  dangerPressed: {
-    backgroundColor: '#FEE2E2',
-  },
-  dangerButtonText: {
-    fontSize: font.body,
-    fontWeight: '700',
-    color: color.error,
   },
   kvRow: {
     flexDirection: 'row',

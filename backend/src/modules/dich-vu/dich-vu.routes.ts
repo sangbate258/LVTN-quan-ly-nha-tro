@@ -6,7 +6,6 @@ import {
   createDichVuSchema,
   listDichVuQuerySchema,
   updateDichVuSchema,
-  updateDonGiaSchema,
 } from './dich-vu.validation.js';
 
 type NhaTroParams = { maNhaTro: string };
@@ -32,13 +31,6 @@ nhaTroDichVuRouter.post('/', async (req: Request<NhaTroParams>, res) => {
 export const dichVuRouter = Router();
 
 dichVuRouter.use(requireAuth, requireLandlordAccount);
-
-dichVuRouter.patch('/:maDichVu/don-gia', async (req, res) => {
-  const maDichVu = parsePositiveIntParam(req.params.maDichVu, 'Mã dịch vụ');
-  const input = updateDonGiaSchema.parse(req.body);
-  const result = await dichVuService.updateDonGia(maDichVu, req.auth!.maTaiKhoan, input);
-  res.json(result);
-});
 
 dichVuRouter.patch('/:maDichVu', async (req, res) => {
   const maDichVu = parsePositiveIntParam(req.params.maDichVu, 'Mã dịch vụ');

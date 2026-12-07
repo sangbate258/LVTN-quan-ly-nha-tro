@@ -1,40 +1,14 @@
 import { BILLING_CONFIG, HOP_DONG_CONFIG, TrangThaiHopDong } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly } from '../../lib/date.js';
-import { isValidUploadPath } from '../../lib/upload.js';
+import { isValidUploadPath, type UploadFolder } from '../../lib/upload.js';
+import {
+  emptyToUndefined,
+  isoDateOnlySchema,
+  optionalTrimmedText,
+  positiveId,
+} from '../../lib/validation.js';
 import { hoTenSchema, normalizePhone } from '../tai-khoan/auth.validation.js';
-
-export function optionalTrimmedText(maxLen: number, label: string) {
-  return z
-    .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
-    .optional()
-    .transform((val, ctx) => {
-      if (val === undefined || val === null) {
-        return val;
-      }
-      const trimmed = val.trim();
-      if (trimmed.length === 0) {
-        return null;
-      }
-      if (trimmed.length > maxLen) {
-        ctx.addIssue({
-          code: 'custom',
-          message: `${label} tối đa ${maxLen} ký tự.`,
-        });
-        return z.NEVER;
-      }
-      return trimmed;
-    });
-}
-
-export function isoDateOnlySchema(label: string) {
-  return z
-    .string({ error: `Vui lòng nhập ${label.toLowerCase()}.` })
-    .trim()
-    .refine(isValidIsoDateOnly, {
-      message: `${label} phải có định dạng YYYY-MM-DD hợp lệ.`,
-    });
-}
 
 export function optionalIsoDateOnlySchema(label: string) {
   return z
@@ -95,24 +69,21 @@ export const nonNegativeIntSchema = (label: string) =>
     .min(0, `${label} không được âm.`)
     .max(99_999_999, `${label} vượt quá giới hạn.`);
 
-const positiveIdSchema = (label: string) =>
+const uploadPathSchemaFor = (folder: UploadFolder) =>
   z
-    .number({ error: `${label} không hợp lệ.` })
-    .int(`${label} phải là số nguyên dương.`)
-    .min(1, `${label} phải là số nguyên dương.`);
-
-const uploadPathSchema = z
-  .string({ error: 'Đường dẫn hình ảnh phải là chuỗi.' })
-  .trim()
-  .refine(isValidUploadPath, {
-    message: 'Đường dẫn hình ảnh không hợp lệ.',
-  });
+    .string({ error: 'Đường dẫn hình ảnh phải là chuỗi.' })
+    .trim()
+    .refine((val) => isValidUploadPath(val, folder), {
+      message: 'Đường dẫn hình ảnh không hợp lệ.',
+    });
 
 export function optionalMeterImagesSchema(label: string) {
   return z
     .union([
       z
-        .array(uploadPathSchema, { error: `${label} phải là danh sách đường dẫn ảnh.` })
+        .array(uploadPathSchemaFor('chi-so'), {
+          error: `${label} phải là danh sách đường dẫn ảnh.`,
+        })
         .max(
           BILLING_CONFIG.METER_MAX_IMAGES,
           `${label} chỉ được đính kèm tối đa ${BILLING_CONFIG.METER_MAX_IMAGES} ảnh.`,
@@ -125,14 +96,16 @@ export function optionalMeterImagesSchema(label: string) {
 
 export const imageListSchema = (label: string) =>
   z
-    .array(uploadPathSchema, { error: `${label} phải là danh sách đường dẫn ảnh.` })
+    .array(uploadPathSchemaFor('hop-dong'), {
+      error: `${label} phải là danh sách đường dẫn ảnh.`,
+    })
     .max(
       HOP_DONG_CONFIG.MAX_IMAGES_PER_GROUP,
       `${label} chỉ được đính kèm tối đa ${HOP_DONG_CONFIG.MAX_IMAGES_PER_GROUP} ảnh.`,
     );
 
 const dichVuItemSchema = z.object({
-  maDichVu: positiveIdSchema('Mã dịch vụ'),
+  maDichVu: positiveId('Mã dịch vụ'),
   soSuat: z
     .number({ error: 'Số suất phải là số nguyên.' })
     .int('Số suất phải là số nguyên.')
@@ -176,7 +149,7 @@ const createMemberSchema = z.object({
 
 export const listHopDongQuerySchema = z.object({
   trangThai: z.preprocess(
-    (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+    emptyToUndefined,
     z
       .enum([TrangThaiHopDong.DANG_HIEU_LUC, TrangThaiHopDong.DA_THANH_LY], {
         error: 'Trạng thái hợp đồng không hợp lệ.',
@@ -185,7 +158,7 @@ export const listHopDongQuerySchema = z.object({
   ),
   maPhong: z.preprocess(
     (val) => (val === undefined || val === null || val === '' ? undefined : Number(val)),
-    positiveIdSchema('Mã phòng').optional(),
+    positiveId('Mã phòng').optional(),
   ),
 });
 
@@ -208,7 +181,7 @@ export const createHopDongSchema = z.object({
 });
 
 const updateMemberSchema = z.object({
-  maThanhVien: positiveIdSchema('Mã thành viên'),
+  maThanhVien: positiveId('Mã thành viên'),
   hoTen: hoTenSchema.optional(),
   soDienThoai: optionalPhoneSchema,
   ngaySinh: optionalIsoDateOnlySchema('Ngày sinh'),
@@ -216,6 +189,23 @@ const updateMemberSchema = z.object({
   queQuan: optionalTrimmedText(HOP_DONG_CONFIG.QUE_QUAN_MAX_LENGTH, 'Quê quán'),
   laNguoiDungTen: z.boolean().optional(),
 });
+
+const updateMemberListSchema = z
+  .array(updateMemberSchema)
+  .superRefine((items, ctx) => {
+    const seen = new Set<number>();
+    for (let i = 0; i < items.length; i += 1) {
+      const id = items[i]!.maThanhVien;
+      if (seen.has(id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [i, 'maThanhVien'],
+          message: 'Không được cập nhật trùng cùng một thành viên trong một lần lưu.',
+        });
+      }
+      seen.add(id);
+    }
+  });
 
 export const updateHopDongSchema = z
   .object({
@@ -225,9 +215,9 @@ export const updateHopDongSchema = z
     ghiChuBanGiaoNhan: optionalTrimmedText(5000, 'Ghi chú bàn giao nhận phòng'),
     dichVu: dichVuListSchema.optional(),
     chiSoBanDau: chiSoBanDauSchema.optional(),
-    thanhVienCapNhat: z.array(updateMemberSchema).optional(),
+    thanhVienCapNhat: updateMemberListSchema.optional(),
     thanhVienRoi: z
-      .array(positiveIdSchema('Mã thành viên rời'))
+      .array(positiveId('Mã thành viên rời'))
       .optional()
       .transform((ids) => (ids ? Array.from(new Set(ids)) : undefined)),
     thanhVienThem: z.array(createMemberSchema).optional(),

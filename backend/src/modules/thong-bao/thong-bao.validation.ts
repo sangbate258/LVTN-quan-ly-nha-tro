@@ -1,5 +1,6 @@
 import { OPERATIONS_CONFIG } from '@lvtn/shared';
 import { z } from 'zod';
+import { emptyToUndefined } from '../../lib/validation.js';
 
 export const createThongBaoChungSchema = z
   .object({
@@ -40,9 +41,6 @@ export const createThongBaoChungSchema = z
   });
 
 export type CreateThongBaoChungInput = z.infer<typeof createThongBaoChungSchema>;
-
-const emptyToUndefined = (v: unknown) =>
-  typeof v === 'string' && v.trim() === '' ? undefined : v;
 
 export const listThongBaoQuerySchema = z.object({
   chiChuaDoc: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),

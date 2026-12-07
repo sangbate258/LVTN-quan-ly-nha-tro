@@ -5,7 +5,7 @@ import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.
 import { safeUnlinkUploadFiles } from '../../lib/upload.js';
 import { cascadeDeletePhongsInTx } from '../phong/phong.service.js';
 
-export interface NhaTroCounts {
+interface NhaTroCounts {
   phong: number;
   dichVu: number;
   khoanThuChi: number;
@@ -289,9 +289,20 @@ export async function cascadeDeleteNhaTrosInTx(
 
 export async function deleteNhaTro(maNhaTro: number, maTaiKhoan: number) {
   return prisma.$transaction(async (tx) => {
-    const nhaTro = await assertNhaTroOwnership(maNhaTro, maTaiKhoan, tx);
-    // Khóa dòng nhà trọ để tránh phòng hoặc hợp đồng được thêm song song ngay trước khi xóa
-    await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE`;
+    // Khóa nhà trọ làm câu đầu tiên trong transaction để đồng bộ với createPhong/giuChoPhong/createHopDong
+    const lockedHouses = await tx.$queryRaw<
+      Array<{ maNhaTro: number; maTaiKhoan: number; tenNhaTro: string }>
+    >`SELECT maNhaTro, maTaiKhoan, tenNhaTro FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE`;
+    const nhaTro = lockedHouses[0];
+    if (!nhaTro) {
+      throw new AppError(404, 'KHONG_TIM_THAY_NHA_TRO', 'Không tìm thấy nhà trọ.');
+    }
+    if (nhaTro.maTaiKhoan !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập nhà trọ này.');
+    }
+
+    // Khóa toàn bộ PHONG thuộc nhà trọ theo thứ tự ID để tuần tự hóa với giuChoPhong/createHopDong
+    await tx.$queryRaw`SELECT maPhong FROM PHONG WHERE maNhaTro = ${maNhaTro} ORDER BY maPhong ASC FOR UPDATE`;
 
     const blockingMap = await loadBlockingCountsByHouseIds([maNhaTro], tx);
     const blocking = blockingMap.get(maNhaTro) ?? {

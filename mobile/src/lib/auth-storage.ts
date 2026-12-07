@@ -35,7 +35,7 @@ async function write(key: string, value: string | null) {
 }
 
 export async function readRefreshToken() {
-  const raw = await read(SESSION_KEY);
+  const raw = await read(SESSION_KEY).catch(() => null);
   if (raw === null) return null;
   let refreshToken: unknown;
   try {
@@ -44,7 +44,7 @@ export async function readRefreshToken() {
     // Phiên lưu bị hỏng sẽ được xóa bên dưới.
   }
   if (typeof refreshToken === 'string' && refreshToken) return refreshToken;
-  await write(SESSION_KEY, null);
+  await write(SESSION_KEY, null).catch(() => undefined);
   return null;
 }
 

@@ -3,11 +3,10 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { FormError, Screen } from '@/components/auth-ui';
+import { Button, FormError, Screen } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { NhaTroForm, type NhaTroFormValues } from '@/components/nha-tro-form';
 import {
-  DangerButton,
   ErrorRetryBox,
   InfoBanner,
   LoadingBox,
@@ -24,7 +23,7 @@ export default function EditNhaTroScreen() {
   const params = useLocalSearchParams<{ maNhaTro: string }>();
   const maNhaTro = Number(params.maNhaTro);
   const { request } = useAuth();
-  const { refreshHouses } = useNhaTro();
+  const { refreshHouses, upsertHouseCache, removeHouseCache } = useNhaTro();
   const saveAction = useAuthAction();
   const deleteAction = useAuthAction();
   const busy = saveAction.busy || deleteAction.busy;
@@ -73,9 +72,10 @@ export default function EditNhaTroScreen() {
   function handleUpdate(values: NhaTroFormValues) {
     deleteAction.setError('');
     void saveAction.run(async () => {
-      await updateNhaTro(request, maNhaTro, values);
+      const updated = await updateNhaTro(request, maNhaTro, values);
+      upsertHouseCache?.(updated);
       // Giữ nguyên nhà trọ đang làm việc hiện tại khi chỉ sửa thông tin nhà trọ
-      await refreshHouses();
+      void refreshHouses();
       router.back();
     });
   }
@@ -85,7 +85,8 @@ export default function EditNhaTroScreen() {
     saveAction.setError('');
     void deleteAction.run(async () => {
       await deleteNhaTro(request, maNhaTro);
-      await refreshHouses();
+      removeHouseCache?.(maNhaTro);
+      void refreshHouses();
       if (router.canGoBack()) {
         router.back();
       } else {
@@ -162,8 +163,9 @@ export default function EditNhaTroScreen() {
           }
         />
         <FormError message={deleteAction.error} />
-        <DangerButton
+        <Button
           title="Xóa nhà trọ"
+          variant="danger"
           disabled={busy || !house.coTheXoa}
           onPress={() => {
             deleteAction.setError('');

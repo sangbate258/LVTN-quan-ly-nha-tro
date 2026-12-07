@@ -1,10 +1,9 @@
 // SCR-49
 import { LoaiKhoanThuChi, OPERATIONS_CONFIG } from '@lvtn/shared';
-import { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRef, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { Button, FormError, TextField, theme } from '@/components/auth-ui';
+import { Button, DialogModal, FormError, TextField, theme } from '@/components/auth-ui';
 import { DateInput } from '@/components/date-input';
 import { Chip } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
@@ -42,9 +41,10 @@ function AddThuChiContent({
   const [ghiChu, setGhiChu] = useState(editingItem?.ghiChu ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const savingRef = useRef(false);
 
   async function handleSave() {
-    if (saving) return;
+    if (savingRef.current || saving) return;
     setError('');
     const trimmedNoiDung = noiDung.trim();
     if (!trimmedNoiDung) {
@@ -62,6 +62,7 @@ function AddThuChiContent({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -80,96 +81,85 @@ function AddThuChiContent({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   return (
-    <Modal
-      visible
-      transparent
+    <DialogModal
+      maxWidth={460}
       onRequestClose={() => {
         if (!saving) onClose();
       }}
     >
-      <SafeAreaView style={styles.overlay}>
-        <KeyboardAvoidingView
-          style={styles.fill}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
-            <View accessibilityViewIsModal style={styles.dialog}>
-              <Text accessibilityRole="header" style={styles.modalTitle}>
-                {editingItem ? 'Sửa khoản thu / chi' : 'Thêm khoản thu / chi khác'}
-              </Text>
+      <Text accessibilityRole="header" style={styles.modalTitle}>
+        {editingItem ? 'Sửa khoản thu / chi' : 'Thêm khoản thu / chi khác'}
+      </Text>
 
-              <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Loại khoản</Text>
-                <View style={styles.chipRow}>
-                  <Chip
-                    label="Khoản thu"
-                    selected={loai === LoaiKhoanThuChi.THU}
-                    disabled={saving}
-                    onPress={() => setLoai(LoaiKhoanThuChi.THU)}
-                  />
-                  <Chip
-                    label="Khoản chi"
-                    selected={loai === LoaiKhoanThuChi.CHI}
-                    disabled={saving}
-                    onPress={() => setLoai(LoaiKhoanThuChi.CHI)}
-                  />
-                </View>
-              </View>
+      <View style={styles.fieldGroup}>
+        <Text style={styles.label}>Loại khoản</Text>
+        <View style={styles.chipRow}>
+          <Chip
+            label="Khoản thu"
+            selected={loai === LoaiKhoanThuChi.THU}
+            disabled={saving}
+            onPress={() => setLoai(LoaiKhoanThuChi.THU)}
+          />
+          <Chip
+            label="Khoản chi"
+            selected={loai === LoaiKhoanThuChi.CHI}
+            disabled={saving}
+            onPress={() => setLoai(LoaiKhoanThuChi.CHI)}
+          />
+        </View>
+      </View>
 
-              <TextField
-                label="Nội dung *"
-                value={noiDung}
-                onChangeText={setNoiDung}
-                placeholder="Ví dụ: Mua bóng đèn, bán phế liệu…"
-                autoCapitalize="sentences"
-                maxLength={OPERATIONS_CONFIG.THU_CHI_NOI_DUNG_MAX_LENGTH}
-                editable={!saving}
-              />
+      <TextField
+        label="Nội dung *"
+        value={noiDung}
+        onChangeText={setNoiDung}
+        placeholder="Ví dụ: Mua bóng đèn, bán phế liệu…"
+        autoCapitalize="sentences"
+        maxLength={OPERATIONS_CONFIG.THU_CHI_NOI_DUNG_MAX_LENGTH}
+        editable={!saving}
+      />
 
-              <TextField
-                label="Số tiền (đồng) *"
-                money
-                value={soTienText}
-                onChangeText={setSoTienText}
-                placeholder="Ví dụ: 150.000"
-                editable={!saving}
-              />
+      <TextField
+        label="Số tiền (đồng) *"
+        money
+        value={soTienText}
+        onChangeText={setSoTienText}
+        placeholder="Ví dụ: 150.000"
+        editable={!saving}
+      />
 
-              <DateInput
-                label="Ngày phát sinh (DD/MM/YYYY) *"
-                value={ngayText}
-                onChangeText={setNgayText}
-                editable={!saving}
-              />
+      <DateInput
+        label="Ngày phát sinh (DD/MM/YYYY) *"
+        value={ngayText}
+        onChangeText={setNgayText}
+        editable={!saving}
+      />
 
-              <TextField
-                label="Ghi chú"
-                value={ghiChu}
-                onChangeText={setGhiChu}
-                placeholder="Tùy chọn"
-                autoCapitalize="sentences"
-                maxLength={OPERATIONS_CONFIG.THU_CHI_GHI_CHU_MAX_LENGTH}
-                editable={!saving}
-              />
+      <TextField
+        label="Ghi chú"
+        value={ghiChu}
+        onChangeText={setGhiChu}
+        placeholder="Tùy chọn"
+        autoCapitalize="sentences"
+        maxLength={OPERATIONS_CONFIG.THU_CHI_GHI_CHU_MAX_LENGTH}
+        editable={!saving}
+      />
 
-              <FormError message={error} />
+      <FormError message={error} />
 
-              <Button
-                title={saving ? 'Đang lưu…' : editingItem ? 'Lưu thay đổi' : 'Lưu khoản thu chi'}
-                disabled={saving}
-                onPress={() => void handleSave()}
-              />
-              <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+      <Button
+        title={saving ? 'Đang lưu…' : editingItem ? 'Lưu thay đổi' : 'Lưu khoản thu chi'}
+        disabled={saving}
+        onPress={() => void handleSave()}
+      />
+      <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
+    </DialogModal>
   );
 }
 
@@ -200,23 +190,6 @@ export function AddThuChiModal({
 
 const { color, font, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  fill: { flex: 1 },
-  center: {
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: space.large,
-  },
-  dialog: {
-    width: '100%',
-    maxWidth: 460,
-    borderRadius: theme.radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.medium,
-    ...theme.shadow.modal,
-  },
   modalTitle: {
     fontSize: 20,
     fontWeight: '700',

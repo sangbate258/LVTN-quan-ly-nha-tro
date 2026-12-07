@@ -18,7 +18,12 @@ import {
   VaiTro,
 } from '@lvtn/shared';
 import { createApp } from '../src/app.js';
-import { addDaysDateOnly, dateToIsoDateOnly, todayVietnamDateOnly } from '../src/lib/date.js';
+import {
+  addDaysDateOnly,
+  addMonthsKyThang,
+  dateToIsoDateOnly,
+  todayVietnamDateOnly,
+} from '../src/lib/date.js';
 import { env } from '../src/lib/env.js';
 import { signAccessToken } from '../src/lib/jwt.js';
 import { hashPassword, verifyPassword } from '../src/lib/password.js';
@@ -1277,5 +1282,108 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
       landlord.token,
     );
     assert.equal(handoverBlocked.status, 409);
+  });
+
+  it('kiểm tra chiSoBanDau <= kỳ sau đã chốt, chặn trùng maThanhVien và xử lý race P2002 khi tạo tài khoản thành viên đồng thời', async () => {
+    const landlord = await createAccountWithToken('0955550001', 'Chủ trọ C2', VaiTro.CHU_TRO);
+    const seed = await seedHouseWithRoomsAndServices(landlord.tk.maTaiKhoan);
+    const todayVN = todayVietnamDateOnly();
+    const curMonth = todayVN.slice(0, 7);
+    const prevMonth = addMonthsKyThang(curMonth, -1);
+
+    // Đồng thời tạo 2 hợp đồng trên 2 phòng với CÙNG một SĐT khách thuê mới chưa từng có tài khoản -> 1 giao dịch phục hồi từ P2002
+    const sharedNewPhone = '0955550009';
+    const [res1, res2] = await Promise.all([
+      apiJson(
+        baseUrl,
+        'POST',
+        `/api/phong/${seed.phongTrong.maPhong}/hop-dong`,
+        {
+          ngayBatDau: `${prevMonth}-01`,
+          ngayKetThuc: addDaysDateOnly(todayVN, 180),
+          giaThue: 3_000_000,
+          tienCoc: 3_000_000,
+          dichVu: [{ maDichVu: seed.dvDien.maDichVu }],
+          chiSoBanDau: { chiSoDien: 100 },
+          thanhVien: [
+            { hoTen: 'Khách Race', soDienThoai: sharedNewPhone, laNguoiDungTen: true },
+          ],
+        },
+        landlord.token,
+      ),
+      apiJson(
+        baseUrl,
+        'POST',
+        `/api/phong/${seed.phongGiuCho.maPhong}/hop-dong`,
+        {
+          ngayBatDau: `${prevMonth}-01`,
+          ngayKetThuc: addDaysDateOnly(todayVN, 180),
+          giaThue: 3_500_000,
+          tienCoc: 3_500_000,
+          dichVu: [{ maDichVu: seed.dvDien.maDichVu }],
+          chiSoBanDau: { chiSoDien: 200 },
+          thanhVien: [
+            { hoTen: 'Khách Race', soDienThoai: sharedNewPhone, laNguoiDungTen: true },
+          ],
+        },
+        landlord.token,
+      ),
+    ]);
+    assert.equal(res1.status, 201);
+    assert.equal(res2.status, 201);
+
+    const accountsForPhone = await prisma.taiKhoan.findMany({
+      where: { soDienThoai: sharedNewPhone },
+      select: { maTaiKhoan: true },
+    });
+    assert.equal(accountsForPhone.length, 1);
+
+    const maHopDong1 = Number((res1.data.hopDong as Record<string, unknown>).maHopDong);
+    const members = await prisma.thanhVienHopDong.findMany({
+      where: { maHopDong: maHopDong1 },
+      select: { maThanhVien: true, maTaiKhoan: true },
+    });
+    assert.equal(members[0]?.maTaiKhoan, accountsForPhone[0]!.maTaiKhoan);
+
+    // Chặn trùng maThanhVien trong thanhVienCapNhat
+    const maThanhVien = members[0]!.maThanhVien;
+    const dupMemberRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${maHopDong1}`,
+      {
+        thanhVienCapNhat: [
+          { maThanhVien, hoTen: 'Tên Một' },
+          { maThanhVien, hoTen: 'Tên Hai' },
+        ],
+        lyDo: 'Thử gửi trùng maThanhVien',
+      },
+      landlord.token,
+    );
+    assert.equal(dupMemberRes.status, 400);
+
+    // Có chỉ số DINH_KY kỳ curMonth (120 kWh) -> cập nhật chiSoBanDau điện = 125 phải bị chặn 400
+    await prisma.chiSoDienNuoc.create({
+      data: {
+        maPhong: seed.phongTrong.maPhong,
+        maHopDong: maHopDong1,
+        loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
+        kyThang: curMonth,
+        ngayGhi: new Date(`${todayVN}T00:00:00.000Z`),
+        chiSoDien: 120,
+      },
+    });
+    const overBoundRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${maHopDong1}`,
+      { chiSoBanDau: { chiSoDien: 125 }, lyDo: 'Sửa ban đầu lớn hơn kỳ sau' },
+      landlord.token,
+    );
+    assert.equal(overBoundRes.status, 400);
+    assert.equal(
+      (overBoundRes.data.error as Record<string, unknown>).code,
+      'CHI_SO_LON_HON_KY_SAU',
+    );
   });
 });

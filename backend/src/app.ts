@@ -56,6 +56,7 @@ export function createApp() {
       index: false,
       setHeaders: (res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
       },
     }),
   );

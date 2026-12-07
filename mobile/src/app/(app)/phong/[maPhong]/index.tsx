@@ -13,7 +13,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { HoldRoomModal } from '@/components/hold-room-modal';
 import {
   Card,
-  DangerButton,
   ErrorRetryBox,
   KeyValueRow,
   LoadingBox,
@@ -52,7 +51,19 @@ import {
   moLaiPhong,
   tamNgungPhong,
   type PhongDetailDto,
+  type PhongDto,
 } from '@/lib/property-api';
+
+function mergeRoomUpdate(prev: PhongDetailDto, updated: PhongDto): PhongDetailDto {
+  return {
+    ...prev,
+    ...updated,
+    coTheXoa:
+      (updated.trangThai === TrangThaiPhong.TRONG ||
+        updated.trangThai === TrangThaiPhong.TAM_NGUNG) &&
+      prev.hopDongHienTai === null,
+  };
+}
 
 export default function PhongDetailScreen() {
   const router = useRouter();
@@ -65,6 +76,8 @@ export default function PhongDetailScreen() {
   const [room, setRoom] = useState<PhongDetailDto | null>(null);
   const [pastContracts, setPastContracts] = useState<HopDongSummaryDto[]>([]);
   const [roomBilling, setRoomBilling] = useState<HopDongPhieuListResponse | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [billingError, setBillingError] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
@@ -79,16 +92,28 @@ export default function PhongDetailScreen() {
 
   const fetchDetail = useCallback(async () => {
     const detail = await getPhongDetail(request, maPhong);
-    const [historyRes, billingRes] = await Promise.all([
+    const [historyResult, billingResult] = await Promise.allSettled([
       listHopDongByNhaTro(request, detail.maNhaTro, {
         maPhong: detail.maPhong,
         trangThai: TrangThaiHopDong.DA_THANH_LY,
-      }).catch(() => ({ danhSach: [] as HopDongSummaryDto[] })),
+      }),
       detail.hopDongHienTai
-        ? listPhieuByHopDong(request, detail.hopDongHienTai.maHopDong).catch(() => null)
+        ? listPhieuByHopDong(request, detail.hopDongHienTai.maHopDong)
         : Promise.resolve(null),
     ]);
-    return { detail, pastContracts: historyRes.danhSach, roomBilling: billingRes };
+    return {
+      detail,
+      pastContracts: historyResult.status === 'fulfilled' ? historyResult.value.danhSach : [],
+      historyError:
+        historyResult.status === 'rejected'
+          ? `Không thể tải lịch sử hợp đồng: ${errorMessage(historyResult.reason)}`
+          : '',
+      roomBilling: billingResult.status === 'fulfilled' ? billingResult.value : null,
+      billingError:
+        billingResult.status === 'rejected'
+          ? `Không thể tải thông tin thu phí: ${errorMessage(billingResult.reason)}`
+          : '',
+    };
   }, [request, maPhong]);
 
   useFocusEffect(
@@ -102,13 +127,17 @@ export default function PhongDetailScreen() {
           setRoom(res.detail);
           setPastContracts(res.pastContracts);
           setRoomBilling(res.roomBilling);
+          setHistoryError(res.historyError);
+          setBillingError(res.billingError);
           setLoadError('');
           setAccessDenied(false);
         })
         .catch((err) => {
           if (!active) return;
+          const denied = isAccessUnavailableError(err);
+          if (denied) setRoom(null);
           setLoadError(errorMessage(err));
-          setAccessDenied(isAccessUnavailableError(err));
+          setAccessDenied(denied);
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -123,17 +152,23 @@ export default function PhongDetailScreen() {
     if (invalidId) return;
     setLoading(true);
     setLoadError('');
+    setHistoryError('');
+    setBillingError('');
     setAccessDenied(false);
     void fetchDetail()
       .then((res) => {
         setRoom(res.detail);
         setPastContracts(res.pastContracts);
         setRoomBilling(res.roomBilling);
+        setHistoryError(res.historyError);
+        setBillingError(res.billingError);
         setAccessDenied(false);
       })
       .catch((err) => {
+        const denied = isAccessUnavailableError(err);
+        if (denied) setRoom(null);
         setLoadError(errorMessage(err));
-        setAccessDenied(isAccessUnavailableError(err));
+        setAccessDenied(denied);
       })
       .finally(() => setLoading(false));
   }
@@ -162,15 +197,15 @@ export default function PhongDetailScreen() {
         router.back();
       } else if (mode === 'boGiuCho') {
         const updated = await boGiuChoPhong(request, room.maPhong);
-        setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
+        setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
         setStatusMessage('Đã bỏ giữ chỗ; phòng đã trở về trạng thái Trống.');
       } else if (mode === 'tamNgung') {
         const updated = await tamNgungPhong(request, room.maPhong);
-        setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
+        setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
         setStatusMessage('Đã chuyển phòng sang trạng thái Tạm ngừng sử dụng.');
       } else {
         const updated = await moLaiPhong(request, room.maPhong);
-        setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
+        setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
         setStatusMessage('Đã mở lại phòng về trạng thái Trống.');
       }
     });
@@ -300,6 +335,12 @@ export default function PhongDetailScreen() {
             return (
               <Card>
                 <SectionHeader title="Thu phí & chỉ số phòng này" />
+                {billingError ? (
+                  <View style={{ gap: 8 }}>
+                    <FormError message={billingError} />
+                    <Button title="Thử lại" secondary compact onPress={retry} />
+                  </View>
+                ) : null}
                 {draftLiquidation ? (
                   <Button
                     title="Mở phiếu thanh lý (Nháp)"
@@ -380,9 +421,15 @@ export default function PhongDetailScreen() {
           })()
         : null}
 
-      {pastContracts.length > 0 ? (
+      {pastContracts.length > 0 || historyError ? (
         <>
           <SectionHeader title={`Lịch sử hợp đồng đã thanh lý (${pastContracts.length})`} />
+          {historyError ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={historyError} />
+              <Button title="Thử lại" secondary compact onPress={retry} />
+            </View>
+          ) : null}
           {pastContracts.map((hd) => (
             <Card key={hd.maHopDong} onPress={() => router.push(`/hop-dong/${hd.maHopDong}`)}>
               <View style={styles.headerRow}>
@@ -401,7 +448,7 @@ export default function PhongDetailScreen() {
       ) : null}
 
       <FormStatus message={statusMessage} />
-      <FormError message={actionError} />
+      <FormError message={actionError || loadError} />
 
       <SectionHeader title="Thao tác" />
       <Button
@@ -484,8 +531,9 @@ export default function PhongDetailScreen() {
       ) : null}
 
       {room.coTheXoa ? (
-        <DangerButton
+        <Button
           title="Xóa phòng"
+          variant="danger"
           disabled={busy}
           onPress={() => {
             setActionError('');
@@ -505,7 +553,7 @@ export default function PhongDetailScreen() {
         onSaved={(updated) => {
           const isEdit = holdMode === 'edit';
           setHoldMode(null);
-          setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
+          setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
           setStatusMessage(
             isEdit ? 'Đã cập nhật ghi chú giữ chỗ.' : 'Đã đánh dấu giữ chỗ phòng.',
           );

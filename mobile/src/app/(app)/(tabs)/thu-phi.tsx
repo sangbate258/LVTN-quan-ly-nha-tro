@@ -1,46 +1,34 @@
 // SCR-30, SCR-31, SCR-33, SCR-38, SCR-40
-import {
-  LoaiPhieu,
-  TrangThaiDoiChieu,
-  TrangThaiPhieuBaoPhi,
-  VaiTro,
-} from '@lvtn/shared';
+import { TrangThaiDoiChieu, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import {
   Body,
   Button,
+  DialogModal,
   FormError,
   FormStatus,
   Screen,
   theme,
 } from '@/components/auth-ui';
-import {
-  AccessUnavailableView,
-} from '@/components/access-unavailable-view';
 import { CashPaymentModal } from '@/components/cash-payment-modal';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
   Card,
-  Chip,
   EmptyBox,
   ErrorRetryBox,
   InfoBanner,
   LoadingBox,
-  SectionHeader,
-  StatusBadge,
 } from '@/components/property-ui';
 import { ReconcileTxModal } from '@/components/reconcile-tx-modal';
+import { ChiSoTabView } from '@/components/thu-phi/chi-so-tab-view';
+import { CongNoTabView } from '@/components/thu-phi/cong-no-tab-view';
+import { DoiSoatTabView } from '@/components/thu-phi/doi-soat-tab-view';
+import { PhieuPhiTabView, type PhieuFilter } from '@/components/thu-phi/phieu-phi-tab-view';
+import { thuPhiViewStyles } from '@/components/thu-phi/styles';
 import { TransferReviewModal } from '@/components/transfer-review-modal';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -49,11 +37,6 @@ import {
   currentKyThangVN,
   formatKyThangVi,
   formatVnd,
-  getDoiChieuStatusMeta,
-  getInvoiceRefundAmount,
-  getPhieuStatusMeta,
-  isLiquidationRefundInvoice,
-  isLiquidationZeroSettlement,
   listBankTransactions,
   listChiSo,
   listCongNo,
@@ -70,12 +53,10 @@ import {
   type PendingTransferReportDto,
   type PhieuSummaryDto,
 } from '@/lib/billing-api';
-import { formatDateTimeVi, formatDateVi } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import { formatTenPhongDisplay } from '@/lib/property-api';
 
 type ThuPhiTab = 'chi-so' | 'phieu-phi' | 'cong-no' | 'doi-soat';
-type PhieuFilter = 'ALL' | 'NHAP' | 'DA_PHAT_HANH' | 'THIEU_CHI_SO' | 'THANH_LY';
 
 function normalizeTab(raw?: string): ThuPhiTab {
   if (raw === 'phieu-phi' || raw === 'cong-no' || raw === 'doi-soat') {
@@ -103,7 +84,14 @@ function LandlordBillingHub() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId, houses, loading: houseLoading } = useNhaTro();
+  const {
+    selectedHouse,
+    selectedHouseId,
+    houses = [],
+    loading: houseLoading = false,
+    error: houseError = '',
+    refreshHouses,
+  } = useNhaTro();
 
   const activeTab = normalizeTab(params.tab);
   const [kyThang, setKyThang] = useState(currentKyThangVN);
@@ -140,7 +128,11 @@ function LandlordBillingHub() {
   const [reviewTarget, setReviewTarget] = useState<PendingTransferReportDto | null>(null);
   const [reconcileTarget, setReconcileTarget] = useState<BankTransactionDto | null>(null);
 
-  const scopeKey = `${selectedHouseId ?? 'none'}:${activeTab}:${kyThang}:${doiChieuFilter}`;
+  const currentKy = currentKyThangVN();
+  const maxKy = activeTab === 'chi-so' ? currentKy : shiftKyThang(currentKy, 1);
+  const effectiveKyThang = kyThang > maxKy ? maxKy : kyThang;
+
+  const scopeKey = `${selectedHouseId ?? 'none'}:${activeTab}:${effectiveKyThang}:${doiChieuFilter}`;
   const isStale = selectedHouseId !== null && settledKey !== scopeKey;
   const effectiveLoading =
     houseLoading && houses.length === 0
@@ -160,14 +152,14 @@ function LandlordBillingHub() {
     if (selectedHouseId === null) return;
     if (activeTab === 'chi-so') {
       const [res, congNo] = await Promise.all([
-        listChiSo(request, selectedHouseId, kyThang),
+        listChiSo(request, selectedHouseId, effectiveKyThang),
         listCongNo(request, selectedHouseId).catch(() => null),
       ]);
       return { houseId: selectedHouseId, tab: 'chi-so' as const, chiSo: res.danhSach, congNo };
     }
     if (activeTab === 'phieu-phi') {
       const [res, congNo] = await Promise.all([
-        listPhieuByNhaTro(request, selectedHouseId, { kyThang }),
+        listPhieuByNhaTro(request, selectedHouseId, { kyThang: effectiveKyThang }),
         listCongNo(request, selectedHouseId).catch(() => null),
       ]);
       return {
@@ -194,62 +186,30 @@ function LandlordBillingHub() {
       bank: bankRes,
       congNo,
     };
-  }, [activeTab, doiChieuFilter, kyThang, request, selectedHouseId]);
+  }, [activeTab, doiChieuFilter, effectiveKyThang, request, selectedHouseId]);
 
-  useFocusEffect(
-    useCallback(() => {
+  const runTabLoad = useCallback(
+    async (options?: {
+      showLoading?: boolean;
+      notice?: string;
+      resetReminded?: boolean;
+      isActive?: () => boolean;
+    }) => {
       if (selectedHouseId === null) return;
-      let active = true;
-      const reqId = ++reqIdRef.current;
       const targetKey = scopeKey;
-      loadTabData()
-        .then((res) => {
-          if (!active || reqId !== reqIdRef.current || !res) return;
-          setError('');
-          setSettledKey(targetKey);
-          if (res.congNo) {
-            setCongNoData(res.congNo);
-            setCongNoHouseId(res.houseId);
-          }
-          if (res.tab === 'chi-so') {
-            setChiSoItems(res.chiSo);
-          } else if (res.tab === 'phieu-phi') {
-            setPhieuItems(res.phieu);
-            setEligibleContracts(res.hopDongChuaCoPhieu);
-          } else if (res.tab === 'cong-no') {
-            setCongNoData(res.congNo);
-            setCongNoHouseId(res.houseId);
-            setRemindedIds([]);
-          } else {
-            setPendingReports(res.pending);
-            setBankTxData(res.bank);
-          }
-        })
-        .catch((err) => {
-          if (!active || reqId !== reqIdRef.current) return;
-          setError(errorMessage(err));
-          setSettledKey(targetKey);
-        })
-        .finally(() => {
-          if (active && reqId === reqIdRef.current) setLoading(false);
-        });
-
-      return () => {
-        active = false;
-      };
-    }, [loadTabData, scopeKey, selectedHouseId]),
-  );
-
-  function triggerRefresh(notice = '') {
-    if (notice) setStatusMessage(notice);
-    setError('');
-    setActionError('');
-    setLoading(true);
-    const reqId = ++reqIdRef.current;
-    const targetKey = scopeKey;
-    void loadTabData()
-      .then((res) => {
-        if (reqId !== reqIdRef.current || !res) return;
+      const reqId = ++reqIdRef.current;
+      if (options?.notice) setStatusMessage(options.notice);
+      setError('');
+      if (options?.showLoading) {
+        setActionError('');
+        setLoading(true);
+      }
+      try {
+        const res = await loadTabData();
+        if ((options?.isActive && !options.isActive()) || reqId !== reqIdRef.current || !res) {
+          return;
+        }
+        setError('');
         setSettledKey(targetKey);
         if (res.congNo) {
           setCongNoData(res.congNo);
@@ -263,23 +223,37 @@ function LandlordBillingHub() {
         } else if (res.tab === 'cong-no') {
           setCongNoData(res.congNo);
           setCongNoHouseId(res.houseId);
+          if (options?.resetReminded) setRemindedIds([]);
         } else {
           setPendingReports(res.pending);
           setBankTxData(res.bank);
         }
-      })
-      .catch((err) => {
-        if (reqId !== reqIdRef.current) return;
+      } catch (err) {
+        if ((options?.isActive && !options.isActive()) || reqId !== reqIdRef.current) return;
         setError(errorMessage(err));
         setSettledKey(targetKey);
-      })
-      .finally(() => {
-        if (reqId === reqIdRef.current) setLoading(false);
-      });
-  }
+      } finally {
+        if ((!options?.isActive || options.isActive()) && reqId === reqIdRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [loadTabData, scopeKey, selectedHouseId],
+  );
 
-  const currentKy = currentKyThangVN();
-  const maxKy = activeTab === 'chi-so' ? currentKy : shiftKyThang(currentKy, 1);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void runTabLoad({ resetReminded: true, isActive: () => active });
+      return () => {
+        active = false;
+      };
+    }, [runTabLoad]),
+  );
+
+  function triggerRefresh(notice = '') {
+    void runTabLoad({ showLoading: true, notice });
+  }
 
   function switchTab(nextTab: ThuPhiTab) {
     if (nextTab === activeTab) return;
@@ -305,8 +279,9 @@ function LandlordBillingHub() {
     setError('');
     setActionError('');
     setKyThang((prev) => {
-      const next = shiftKyThang(prev, delta);
-      return next > maxKy ? prev : next;
+      const clamped = prev > maxKy ? maxKy : prev;
+      const next = shiftKyThang(clamped, delta);
+      return next > maxKy ? clamped : next;
     });
   }
 
@@ -315,7 +290,7 @@ function LandlordBillingHub() {
     setCreateError('');
     setCreatingContractId(maHopDong);
     try {
-      const created = await createManualPhieu(request, maHopDong, kyThang);
+      const created = await createManualPhieu(request, maHopDong, effectiveKyThang);
       setCreateModalOpen(false);
       router.push(`/thu-phi/phieu/${created.maPhieu}`);
     } catch (err) {
@@ -365,6 +340,14 @@ function LandlordBillingHub() {
     );
   }
 
+  if (houseError && !selectedHouse) {
+    return (
+      <Screen title="Thu phí" inTab>
+        <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
+      </Screen>
+    );
+  }
+
   if (!selectedHouse) {
     return (
       <Screen title="Thu phí" inTab>
@@ -378,21 +361,7 @@ function LandlordBillingHub() {
     );
   }
 
-  const filteredPhieu = visiblePhieuItems.filter((item) => {
-    if (phieuFilter === 'NHAP') return item.trangThai === TrangThaiPhieuBaoPhi.NHAP;
-    if (phieuFilter === 'DA_PHAT_HANH') return item.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH;
-    if (phieuFilter === 'THIEU_CHI_SO') return item.thieuChiSo;
-    if (phieuFilter === 'THANH_LY') return item.loaiPhieu === LoaiPhieu.THANH_LY;
-    return true;
-  });
-
-  const closedMeterCount = visibleChiSoItems.filter((i) => i.daChot).length;
-  const draftCount = visiblePhieuItems.filter((p) => p.trangThai === TrangThaiPhieuBaoPhi.NHAP).length;
-  const issuedCount = visiblePhieuItems.filter(
-    (p) => p.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
-  ).length;
-  const liquidationCount = visiblePhieuItems.filter((p) => p.loaiPhieu === LoaiPhieu.THANH_LY).length;
-  const canStepForward = kyThang < maxKy;
+  const canStepForward = effectiveKyThang < maxKy;
 
   return (
     <Screen title="Thu phí & đối soát" inTab>
@@ -434,6 +403,18 @@ function LandlordBillingHub() {
         </View>
       </Card>
 
+      {houseError ? (
+        <View style={{ gap: 8 }}>
+          <FormError message={houseError} />
+          <Button
+            title="Thử lại tải nhà trọ"
+            variant="secondary"
+            compact
+            onPress={() => void refreshHouses?.()}
+          />
+        </View>
+      ) : null}
+
       {activeTab === 'chi-so' || activeTab === 'phieu-phi' ? (
         <Card>
           <View style={styles.monthBar}>
@@ -445,7 +426,7 @@ function LandlordBillingHub() {
             >
               <Text style={styles.monthBtnText}>‹ Trước</Text>
             </Pressable>
-            <Text style={styles.monthText}>{formatKyThangVi(kyThang)}</Text>
+            <Text style={styles.monthText}>{formatKyThangVi(effectiveKyThang)}</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tháng sau"
@@ -463,7 +444,7 @@ function LandlordBillingHub() {
               </Text>
             </Pressable>
           </View>
-          {kyThang !== currentKy ? (
+          {effectiveKyThang !== currentKy ? (
             <View style={styles.todayMonthRow}>
               <Button
                 title={`Về tháng này (${formatKyThangVi(currentKy)})`}
@@ -490,469 +471,114 @@ function LandlordBillingHub() {
       ) : null}
 
       {activeTab === 'chi-so' && !effectiveLoading && !visibleError ? (
-        <View style={styles.sectionStack}>
-          <SectionHeader
-            title={`Chốt chỉ số ${formatKyThangVi(kyThang)}`}
-            subtitle={`Đã chốt ${closedMeterCount}/${visibleChiSoItems.length} phòng dùng công tơ`}
-          />
-
-          {visibleChiSoItems.length === 0 ? (
-            <EmptyBox
-              icon={{ ios: 'speedometer', android: 'speed' }}
-              title="Không có phòng cần chốt chỉ số kỳ này"
-              description="Chỉ các phòng có hợp đồng đang hiệu lực áp dụng điện hoặc nước theo công tơ trong kỳ hợp lệ mới hiển thị tại đây."
-            />
-          ) : (
-            visibleChiSoItems.map((item) => (
-              <Card
-                key={item.maPhong}
-                onPress={() =>
-                  router.push({
-                    pathname: '/thu-phi/chi-so/[maPhong]',
-                    params: {
-                      maPhong: item.maPhong,
-                      kyThang,
-                      ...(item.banGhi ? { maChiSo: String(item.banGhi.maChiSo) } : {}),
-                    },
-                  })
-                }
-              >
-                <View style={styles.rowBetween}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.cardTitle}>
-                      {formatTenPhongDisplay(item.tenPhong)}
-                      {item.khuDay ? ` (${item.khuDay})` : ''}
-                    </Text>
-                    <Text style={styles.cardSub}>
-                      {item.nguoiDungTen ?? 'Chưa có hợp đồng hiệu lực'}
-                    </Text>
-                  </View>
-                  <StatusBadge
-                    meta={
-                      item.daChot
-                        ? {
-                            label: 'Đã chốt',
-                            bg: '#ECFDF5',
-                            border: '#A7F3D0',
-                            text: '#047857',
-                          }
-                        : {
-                            label: 'Chưa chốt',
-                            bg: '#FFFBEB',
-                            border: '#FDE68A',
-                            text: '#B45309',
-                          }
-                    }
-                  />
-                </View>
-
-                {item.canDien ? (
-                  <Text style={styles.meterLine}>
-                    Điện: kỳ trước {item.chiSoDienTruoc ?? '—'} → kỳ này{' '}
-                    {item.banGhi?.chiSoDien ?? 'chưa chốt'}
-                  </Text>
-                ) : null}
-                {item.canNuoc ? (
-                  <Text style={styles.meterLine}>
-                    Nước: kỳ trước {item.chiSoNuocTruoc ?? '—'} → kỳ này{' '}
-                    {item.banGhi?.chiSoNuoc ?? 'chưa chốt'}
-                  </Text>
-                ) : null}
-                {item.banGhi && !item.banGhi.coTheSua ? (
-                  <Text style={styles.lockHint}>Đã dùng để phát hành phiếu báo phí</Text>
-                ) : null}
-              </Card>
-            ))
-          )}
-        </View>
+        <ChiSoTabView
+          kyThang={effectiveKyThang}
+          items={visibleChiSoItems}
+          onOpenRoom={(item) =>
+            router.push({
+              pathname: '/thu-phi/chi-so/[maPhong]',
+              params: {
+                maPhong: item.maPhong,
+                kyThang: effectiveKyThang,
+                ...(item.banGhi ? { maChiSo: String(item.banGhi.maChiSo) } : {}),
+              },
+            })
+          }
+        />
       ) : null}
 
       {activeTab === 'phieu-phi' && !effectiveLoading && !visibleError ? (
-        <View style={styles.sectionStack}>
-          <SectionHeader
-            title={`Phiếu báo phí ${formatKyThangVi(kyThang)}`}
-            subtitle={`Tổng ${visiblePhieuItems.length} phiếu (${draftCount} nháp · ${issuedCount} đã phát hành)`}
-          />
-
-          <Button
-            title={
-              visibleEligibleContracts.length > 0
-                ? `+ Lập phiếu báo phí (${visibleEligibleContracts.length} phòng chưa có)`
-                : 'Lập phiếu báo phí'
-            }
-            onPress={() => {
-              setCreateError('');
-              setCreateModalOpen(true);
-            }}
-          />
-
-          {visiblePhieuItems.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.filterScrollRow}
-            >
-              <Chip
-                label={`Tất cả (${visiblePhieuItems.length})`}
-                selected={phieuFilter === 'ALL'}
-                onPress={() => setPhieuFilter('ALL')}
-              />
-              <Chip
-                label={`Nháp (${draftCount})`}
-                selected={phieuFilter === 'NHAP'}
-                onPress={() => setPhieuFilter('NHAP')}
-              />
-              <Chip
-                label={`Đã phát hành (${issuedCount})`}
-                selected={phieuFilter === 'DA_PHAT_HANH'}
-                onPress={() => setPhieuFilter('DA_PHAT_HANH')}
-              />
-              <Chip
-                label="Thiếu chỉ số"
-                selected={phieuFilter === 'THIEU_CHI_SO'}
-                onPress={() => setPhieuFilter('THIEU_CHI_SO')}
-              />
-              <Chip
-                label={`Thanh lý (${liquidationCount})`}
-                selected={phieuFilter === 'THANH_LY'}
-                onPress={() => setPhieuFilter('THANH_LY')}
-              />
-            </ScrollView>
-          ) : null}
-
-          {filteredPhieu.length === 0 ? (
-            <EmptyBox
-              icon={{ ios: 'doc.text', android: 'receipt_long' }}
-              title="Chưa có phiếu báo phí phù hợp"
-              description="Bạn có thể bấm Lập phiếu báo phí để tạo nháp cho hợp đồng trong kỳ này."
-            />
-          ) : (
-            filteredPhieu.map((item) => (
-              <Card
-                key={item.maPhieu}
-                onPress={() => router.push(`/thu-phi/phieu/${item.maPhieu}`)}
-              >
-                <View style={styles.rowBetween}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.cardTitle}>
-                      {formatTenPhongDisplay(item.tenPhong)} · {item.maThamChieu}
-                      {item.loaiPhieu === LoaiPhieu.THANH_LY ? ' · Thanh lý' : ''}
-                    </Text>
-                    <Text style={styles.cardSub}>
-                      {item.nguoiDungTen ?? 'Chưa có tên người đứng'}
-                      {item.hanThanhToan ? ` · Hạn ${formatDateVi(item.hanThanhToan)}` : ''}
-                    </Text>
-                  </View>
-                  <StatusBadge meta={getPhieuStatusMeta(item)} />
-                </View>
-
-                <View style={styles.amountRow}>
-                  {isLiquidationRefundInvoice(item) ? (
-                    <Text style={styles.overpayText}>
-                      Hoàn lại cho khách: {formatVnd(getInvoiceRefundAmount(item))}
-                    </Text>
-                  ) : isLiquidationZeroSettlement(item) ? (
-                    <Text style={styles.amountStrong}>Quyết toán: 0 đ (Bù trừ cọc)</Text>
-                  ) : (
-                    <>
-                      <Text style={styles.amountStrong}>Tổng: {formatVnd(item.tongTien)}</Text>
-                      {item.soConThieu > 0 ? (
-                        <Text style={item.daQuaHan ? styles.overdueText : styles.dueText}>
-                          Còn thiếu: {formatVnd(item.soConThieu)}
-                        </Text>
-                      ) : null}
-                      {item.soTienDu > 0 ? (
-                        <Text style={styles.overpayText}>
-                          Dư – cần hoàn: {formatVnd(item.soTienDu)}
-                        </Text>
-                      ) : null}
-                    </>
-                  )}
-                </View>
-
-                {item.thieuChiSo ? (
-                  <Text style={styles.warningHint}>
-                    Thiếu chỉ số: {item.khoanThieuChiSo.join(', ')}
-                  </Text>
-                ) : null}
-                {item.daDieuChinh ? (
-                  <Text style={styles.infoHint}>Đã điều chỉnh sau phát hành</Text>
-                ) : null}
-              </Card>
-            ))
-          )}
-        </View>
+        <PhieuPhiTabView
+          kyThang={effectiveKyThang}
+          items={visiblePhieuItems}
+          eligibleCount={visibleEligibleContracts.length}
+          filter={phieuFilter}
+          onSelectFilter={setPhieuFilter}
+          onOpenCreate={() => {
+            setCreateError('');
+            setCreateModalOpen(true);
+          }}
+          onOpenInvoice={(maPhieu) => router.push(`/thu-phi/phieu/${maPhieu}`)}
+        />
       ) : null}
 
       {activeTab === 'cong-no' && !effectiveLoading && !visibleError ? (
-        <View style={styles.sectionStack}>
-          {visibleCongNo ? (
-            <Card>
-              <View style={styles.debtStatsRow}>
-                <View style={styles.debtStat}>
-                  <Text style={styles.debtStatLabel}>Tổng còn phải thu</Text>
-                  <Text style={styles.debtStatValue}>{formatVnd(visibleCongNo.tongCongNo)}</Text>
-                </View>
-                <View style={styles.debtStat}>
-                  <Text style={styles.debtStatLabel}>Phiếu quá hạn ({visibleCongNo.soPhieuQuaHan})</Text>
-                  <Text style={styles.debtOverdueValue}>{formatVnd(visibleCongNo.tongQuaHan)}</Text>
-                </View>
-              </View>
-            </Card>
-          ) : null}
-
-          {!visibleCongNo || visibleCongNo.danhSach.length === 0 ? (
-            <EmptyBox
-              title="Không có công nợ tồn đọng"
-              description="Tất cả phiếu báo phí đã phát hành của nhà trọ này đều đã thanh toán đủ."
-            />
-          ) : (
-            visibleCongNo.danhSach.map((item) => (
-              <Card key={item.maPhieu}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push(`/thu-phi/phieu/${item.maPhieu}`)}
-                  style={({ pressed }) => [styles.debtBodyPress, pressed && styles.debtBodyPressed]}
-                >
-                  <View style={styles.rowBetween}>
-                    <View style={styles.flexOne}>
-                      <Text style={styles.cardTitle}>
-                        {formatTenPhongDisplay(item.tenPhong)} · {formatKyThangVi(item.kyThang)} ({item.maThamChieu})
-                      </Text>
-                      <Text style={styles.cardSub}>
-                        {item.nguoiDungTen ?? 'Khách thuê'}
-                        {item.hanThanhToan ? ` · Hạn ${formatDateVi(item.hanThanhToan)}` : ''}
-                      </Text>
-                    </View>
-                    <StatusBadge
-                      meta={
-                        item.daQuaHan
-                          ? {
-                              label: 'Quá hạn',
-                              bg: '#FEF2F2',
-                              border: '#FECACA',
-                              text: '#B91C1C',
-                            }
-                          : {
-                              label: 'Còn thiếu',
-                              bg: '#FFFBEB',
-                              border: '#FDE68A',
-                              text: '#B45309',
-                            }
-                      }
-                    />
-                  </View>
-
-                  <Text style={styles.debtLine}>
-                    Tổng: {formatVnd(item.tongTien)} · Đã trả: {formatVnd(item.soDaTra)} · Còn thiếu:{' '}
-                    <Text style={item.daQuaHan ? styles.overdueText : styles.dueText}>
-                      {formatVnd(item.soConThieu)}
-                    </Text>
-                  </Text>
-                  {item.lanNhacNoGanNhat ? (
-                    <Text style={styles.cardSub}>
-                      Đã gửi lời nhắc: {formatDateTimeVi(item.lanNhacNoGanNhat)}
-                    </Text>
-                  ) : null}
-                </Pressable>
-
-                <View style={styles.debtActionRow}>
-                  <View style={styles.debtActionWrap}>
-                    <Button
-                      title="Thu tiền mặt"
-                      variant="soft"
-                      compact
-                      onPress={() => setCashTarget(item)}
-                    />
-                  </View>
-                  <View style={styles.debtActionWrap}>
-                    {(() => {
-                      const justRemindedItem = remindedIds.includes(item.maPhieu);
-                      return (
-                        <Button
-                          title={
-                            justRemindedItem
-                              ? 'Đã gửi lời nhắc'
-                              : item.lanNhacNoGanNhat
-                                ? 'Nhắc lại'
-                                : 'Nhắc thanh toán'
-                          }
-                          secondary
-                          compact
-                          disabled={justRemindedItem || !item.coTaiKhoanNhanNhacNo}
-                          onPress={() => setRemindTarget(item)}
-                        />
-                      );
-                    })()}
-                  </View>
-                </View>
-              </Card>
-            ))
-          )}
-        </View>
+        <CongNoTabView
+          congNo={visibleCongNo}
+          remindedIds={remindedIds}
+          onOpenInvoice={(maPhieu) => router.push(`/thu-phi/phieu/${maPhieu}`)}
+          onPressCash={setCashTarget}
+          onPressRemind={setRemindTarget}
+        />
       ) : null}
 
       {activeTab === 'doi-soat' && !effectiveLoading && !visibleError ? (
-        <View style={styles.sectionStack}>
-          <SectionHeader title={`Báo chuyển khoản chờ duyệt (${visiblePendingReports.length})`} />
-
-          {visiblePendingReports.length === 0 ? (
-            <EmptyBox
-              title="Không có báo chuyển khoản chờ duyệt"
-              description="Khi Khách thuê gửi ảnh chứng từ báo đã chuyển khoản, yêu cầu sẽ hiển thị tại đây."
-            />
-          ) : (
-            visiblePendingReports.map((rep) => (
-              <Card key={rep.maThanhToan} onPress={() => setReviewTarget(rep)}>
-                <View style={styles.rowBetween}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.cardTitle}>
-                      {formatTenPhongDisplay(rep.tenPhong)} · {rep.maThamChieu} ({formatKyThangVi(rep.kyThang)})
-                    </Text>
-                    <Text style={styles.cardSub}>
-                      {rep.tenNguoiTra ?? 'Khách thuê'} báo {formatVnd(rep.soTien)} ·{' '}
-                      {formatDateTimeVi(rep.thoiDiemTao)}
-                    </Text>
-                  </View>
-                  <StatusBadge
-                    meta={{
-                      label: 'Chờ duyệt',
-                      bg: '#FFFBEB',
-                      border: '#FDE68A',
-                      text: '#B45309',
-                    }}
-                  />
-                </View>
-              </Card>
-            ))
-          )}
-
-          <SectionHeader
-            title="Giao dịch ngân hàng (tài khoản Chủ trọ)"
-            subtitle="Dùng chung cho mọi nhà trọ bạn quản lý"
-          />
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterScrollRow}
-          >
-            <Chip
-              label={`Cần đối chiếu (${visibleBankTxData?.demTrangThai.CAN_DOI_CHIEU ?? 0})`}
-              selected={doiChieuFilter === TrangThaiDoiChieu.CAN_DOI_CHIEU}
-              onPress={() => selectDoiChieuFilter(TrangThaiDoiChieu.CAN_DOI_CHIEU)}
-            />
-            <Chip
-              label={`Đã thanh toán (${visibleBankTxData?.demTrangThai.DA_KHOP ?? 0})`}
-              selected={doiChieuFilter === TrangThaiDoiChieu.DA_KHOP}
-              onPress={() => selectDoiChieuFilter(TrangThaiDoiChieu.DA_KHOP)}
-            />
-            <Chip
-              label={`Không ghi nhận (${visibleBankTxData?.demTrangThai.KHONG_GHI_NHAN ?? 0})`}
-              selected={doiChieuFilter === TrangThaiDoiChieu.KHONG_GHI_NHAN}
-              onPress={() => selectDoiChieuFilter(TrangThaiDoiChieu.KHONG_GHI_NHAN)}
-            />
-          </ScrollView>
-
-          {!visibleBankTxData || visibleBankTxData.danhSach.length === 0 ? (
-            <EmptyBox
-              title="Chưa có giao dịch trong nhóm này"
-              description="Các giao dịch tiền vào từ Webhook SePay sẽ được phân loại tự động tại đây."
-            />
-          ) : (
-            visibleBankTxData.danhSach.map((gd) => (
-              <Card
-                key={gd.maGiaoDich}
-                onPress={
-                  gd.trangThaiDoiChieu === TrangThaiDoiChieu.CAN_DOI_CHIEU
-                    ? () => setReconcileTarget(gd)
-                    : undefined
-                }
-              >
-                <View style={styles.rowBetween}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.cardTitle}>{formatVnd(gd.soTien)}</Text>
-                    <Text style={styles.cardSub}>
-                      {formatDateTimeVi(gd.thoiDiemGiaoDich)} · Mã {gd.maGiaoDichNganHang}
-                    </Text>
-                  </View>
-                  <StatusBadge meta={getDoiChieuStatusMeta(gd.trangThaiDoiChieu)} />
-                </View>
-
-                <Text style={styles.txMemo}>Nội dung: {gd.noiDungChuyenKhoan}</Text>
-                {gd.lyDo ? <Text style={styles.warningHint}>{gd.lyDo}</Text> : null}
-                {gd.thanhToanLienKet ? (
-                  <Text style={styles.infoHint}>
-                    Khớp vào {formatTenPhongDisplay(gd.thanhToanLienKet.tenPhong)} ({gd.thanhToanLienKet.maThamChieu}
-                    {houses.length >= 2 ? ` · ${gd.thanhToanLienKet.tenNhaTro}` : ''})
-                  </Text>
-                ) : null}
-                {gd.trangThaiDoiChieu === TrangThaiDoiChieu.CAN_DOI_CHIEU ? (
-                  <Text style={styles.primaryAction}>Nhấn để đối chiếu thủ công ›</Text>
-                ) : null}
-              </Card>
-            ))
-          )}
-        </View>
+        <DoiSoatTabView
+          pendingReports={visiblePendingReports}
+          bankTxData={visibleBankTxData}
+          doiChieuFilter={doiChieuFilter}
+          houseCount={houses.length}
+          onSelectFilter={selectDoiChieuFilter}
+          onReviewReport={setReviewTarget}
+          onReconcileTx={setReconcileTarget}
+        />
       ) : null}
 
       {/* Modal lập phiếu báo phí thủ công */}
-      <Modal
+      <DialogModal
         visible={createModalOpen}
-        transparent
+        maxWidth={460}
+        scrollable={false}
+        avoidKeyboard={false}
+        fixedLayout
+        dialogStyle={styles.modalDialog}
         onRequestClose={() => {
           if (creatingContractId === null) setCreateModalOpen(false);
         }}
       >
-        <SafeAreaView style={styles.modalOverlay}>
-          <View style={styles.modalCenter}>
-            <View accessibilityViewIsModal style={styles.modalDialog}>
-              <Text accessibilityRole="header" style={styles.modalTitle}>
-                Lập phiếu báo phí ({formatKyThangVi(kyThang)})
-              </Text>
-              <Body>Chọn hợp đồng đang hiệu lực chưa có phiếu trong kỳ này:</Body>
-              <FormError message={createError} />
+        <Text accessibilityRole="header" style={styles.modalTitle}>
+          Lập phiếu báo phí ({formatKyThangVi(effectiveKyThang)})
+        </Text>
+        <Body>Chọn hợp đồng đang hiệu lực chưa có phiếu trong kỳ này:</Body>
+        <FormError message={createError} />
 
-              <ScrollView
-                style={styles.modalList}
-                contentContainerStyle={styles.sectionStack}
-                keyboardShouldPersistTaps="handled"
+        <ScrollView
+          style={styles.modalList}
+          contentContainerStyle={thuPhiViewStyles.sectionStack}
+          keyboardShouldPersistTaps="handled"
+        >
+          {visibleEligibleContracts.length === 0 ? (
+            <InfoBanner message="Tất cả hợp đồng đủ điều kiện đều đã có phiếu nháp hoặc đã phát hành trong kỳ này." />
+          ) : (
+            visibleEligibleContracts.map((hd) => (
+              <Card
+                key={hd.maHopDong}
+                onPress={
+                  creatingContractId === null
+                    ? () => handleCreateManualPhieu(hd.maHopDong)
+                    : undefined
+                }
               >
-                {visibleEligibleContracts.length === 0 ? (
-                  <InfoBanner message="Tất cả hợp đồng đủ điều kiện đều đã có phiếu nháp hoặc đã phát hành trong kỳ này." />
-                ) : (
-                  visibleEligibleContracts.map((hd) => (
-                    <Card
-                      key={hd.maHopDong}
-                      onPress={
-                        creatingContractId === null
-                          ? () => handleCreateManualPhieu(hd.maHopDong)
-                          : undefined
-                      }
-                    >
-                      <Text style={styles.cardTitle}>
-                        {formatTenPhongDisplay(hd.tenPhong)}
-                        {hd.khuDay ? ` (${hd.khuDay})` : ''}
-                      </Text>
-                      <Text style={styles.cardSub}>
-                        {hd.nguoiDungTen ?? 'Khách thuê'} ·{' '}
-                        {creatingContractId === hd.maHopDong ? 'Đang lập nháp…' : 'Nhấn để lập nháp'}
-                      </Text>
-                    </Card>
-                  ))
-                )}
-              </ScrollView>
+                <Text style={thuPhiViewStyles.cardTitle}>
+                  {formatTenPhongDisplay(hd.tenPhong)}
+                  {hd.khuDay ? ` (${hd.khuDay})` : ''}
+                </Text>
+                <Text style={thuPhiViewStyles.cardSub}>
+                  {hd.nguoiDungTen ?? 'Khách thuê'} ·{' '}
+                  {creatingContractId === hd.maHopDong ? 'Đang lập nháp…' : 'Nhấn để lập nháp'}
+                </Text>
+              </Card>
+            ))
+          )}
+        </ScrollView>
 
-              <Button
-                title="Đóng"
-                secondary
-                disabled={creatingContractId !== null}
-                onPress={() => setCreateModalOpen(false)}
-              />
-            </View>
-          </View>
-        </SafeAreaView>
-      </Modal>
+        <Button
+          title="Đóng"
+          secondary
+          disabled={creatingContractId !== null}
+          onPress={() => setCreateModalOpen(false)}
+        />
+      </DialogModal>
 
       <CashPaymentModal
         visible={cashTarget !== null}
@@ -1006,14 +632,8 @@ function LandlordBillingHub() {
   );
 }
 
-const { color, space, radius } = theme;
+const { color, radius } = theme;
 const styles = StyleSheet.create({
-  filterScrollRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 2,
-  },
   todayMonthRow: {
     alignItems: 'center',
   },
@@ -1073,82 +693,9 @@ const styles = StyleSheet.create({
   monthBtnText: { fontSize: 13, fontWeight: '700', color: color.primary },
   monthBtnTextDisabled: { color: color.subtle },
   monthText: { fontSize: 16, fontWeight: '700', color: color.text },
-  sectionStack: { gap: space.small },
-  rowBetween: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  flexOne: { flex: 1, gap: 2 },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: color.text },
-  cardSub: { fontSize: 14, color: color.subtle },
-  meterLine: {
-    fontSize: 14,
-    color: color.text,
-    fontVariant: ['tabular-nums'],
-  },
-  lockHint: { fontSize: 13, color: color.subtle, fontStyle: 'italic' },
-  amountRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' },
-  amountStrong: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: color.text,
-    fontVariant: ['tabular-nums'],
-  },
-  dueText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: color.warning,
-    fontVariant: ['tabular-nums'],
-  },
-  overdueText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: color.error,
-    fontVariant: ['tabular-nums'],
-  },
-  overpayText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: color.primary,
-    fontVariant: ['tabular-nums'],
-  },
-  warningHint: { fontSize: 13, fontWeight: '600', color: color.warning },
-  infoHint: { fontSize: 13, fontWeight: '600', color: color.primary },
-  debtStatsRow: { flexDirection: 'row', gap: 12 },
-  debtStat: { flex: 1, gap: 4 },
-  debtStatLabel: { fontSize: 13, color: color.subtle },
-  debtStatValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: color.text,
-    fontVariant: ['tabular-nums'],
-  },
-  debtOverdueValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: color.error,
-    fontVariant: ['tabular-nums'],
-  },
-  debtBodyPress: { gap: space.md, borderRadius: radius.sm },
-  debtBodyPressed: { opacity: 0.72 },
-  debtLine: { fontSize: 14, color: color.text, fontVariant: ['tabular-nums'] },
-  debtActionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
-  debtActionWrap: { flex: 1 },
-  txMemo: { fontSize: 14, color: color.text },
-  primaryAction: { fontSize: 14, fontWeight: '700', color: color.primary, marginTop: 2 },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  modalCenter: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
   modalDialog: {
-    width: '100%',
-    maxWidth: 460,
     maxHeight: '85%',
-    borderRadius: radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.small,
-    ...theme.shadow.modal,
+    gap: theme.space.small,
   },
   modalTitle: { fontSize: 21, fontWeight: '700', color: color.text },
   modalList: { flexGrow: 0, maxHeight: 360 },

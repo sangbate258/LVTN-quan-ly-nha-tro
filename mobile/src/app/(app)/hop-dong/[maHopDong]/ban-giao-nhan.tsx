@@ -149,6 +149,7 @@ function BanGiaoForm({
     contract.hinhAnhBanGiaoNhan.map((img) => img.duongDan),
   );
   const [lyDo, setLyDo] = useState('');
+  const [uploading, setUploading] = useState(false);
 
   function handleSave() {
     void run(async () => {
@@ -179,6 +180,7 @@ function BanGiaoForm({
           label="Hình ảnh bàn giao nhận phòng"
           folder="hop-dong"
           paths={hinhAnhBanGiaoNhan}
+          onUploadingChange={setUploading}
           onChange={setHinhAnhBanGiaoNhan}
           disabled={busy}
         />
@@ -194,11 +196,11 @@ function BanGiaoForm({
       </Card>
       <FormError message={error} />
       <Button
-        title={busy ? 'Đang lưu…' : 'Lưu biên bản bàn giao'}
-        disabled={busy}
+        title={uploading ? 'Đang tải ảnh lên…' : busy ? 'Đang lưu…' : 'Lưu biên bản bàn giao'}
+        disabled={busy || uploading}
         onPress={handleSave}
       />
-      <Button title="Hủy" secondary disabled={busy} onPress={onCancel} />
+      <Button title="Hủy" secondary disabled={busy || uploading} onPress={onCancel} />
     </View>
   );
 }

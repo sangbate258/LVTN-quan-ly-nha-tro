@@ -14,17 +14,18 @@ import {
   TrangThaiThanhToan,
   formatTenPhongDisplay,
 } from '@lvtn/shared';
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import {
   dateToIsoDateOnly,
   dayOfMonthDateOnly,
   daysInMonthKyThang,
+  formatDateVi,
   formatKyThangVi,
   isoDateOnlyToDate,
   todayVietnamDateOnly,
 } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
-import { toVnd } from '../../lib/money.js';
+import { formatVndPlain, toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { normalizeMeterImages, toDbMeterImages } from '../../lib/upload.js';
 import {
@@ -33,7 +34,11 @@ import {
   getInitialMeterLockStatus,
   serializeContractDetail,
 } from '../hop-dong/hop-dong.service.js';
-import { resolveContractOldMeterReadingInTx } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
+import {
+  computeProratedRentAmount,
+  isExistingTenantInitialSkipMonth,
+  resolveContractOldMeterReadingInTx,
+} from '../phieu-bao-phi/phieu-bao-phi.calc.js';
 import {
   fetchInvoiceWithRelations,
   serializeFullInvoiceDetail,
@@ -42,15 +47,6 @@ import {
 } from '../phieu-bao-phi/phieu-bao-phi.service.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 import type { CreateThanhLyInput } from './thanh-ly.validation.js';
-
-function formatVndPlain(amount: number): string {
-  return `${new Intl.NumberFormat('vi-VN').format(amount)} đ`;
-}
-
-function formatDateVi(ymd: string): string {
-  const [y, m, d] = ymd.split('-');
-  return `${d}/${m}/${y}`;
-}
 
 /**
  * Tính tiền phòng tháng cuối khi thanh lý hợp đồng (2.3.1.32):
@@ -78,13 +74,49 @@ export function computeLiquidationRoomRentLine(
     };
   }
 
-  const raw = Math.round((soNgay * giaThue) / daysInMonth / 1000) * 1000;
-  const amount = Math.min(giaThue, raw);
+  const amount = computeProratedRentAmount(soNgay, giaThue, daysInMonth);
   return {
     noiDung: `Tiền phòng kỳ trả phòng (${soNgay} ngày × ${formatVndPlain(giaThue)} / ${daysInMonth})`,
     donGia: amount,
     soTien: amount,
   };
+}
+
+function validateFinalMeterReading(
+  labelLower: string,
+  errorCodeLimit: 'TIEN_DIEN_VUOT_GIOI_HAN' | 'TIEN_NUOC_VUOT_GIOI_HAN',
+  errorLabelLimit: string,
+  val: number | null | undefined,
+  oldReading: number | null,
+  latestReading: number | null,
+  donGia: Prisma.Decimal,
+): void {
+  if (val === undefined || val === null) {
+    throw new AppError(
+      400,
+      'THIEU_CHI_SO_CUOI',
+      `Vui lòng nhập chỉ số ${labelLower} cuối kỳ khi trả phòng.`,
+    );
+  }
+  const minVal =
+    oldReading === null && latestReading === null
+      ? 0
+      : Math.max(oldReading ?? 0, latestReading ?? 0);
+  if (val < minVal) {
+    throw new AppError(
+      400,
+      'CHI_SO_CUOI_NHO_HON_TRUOC',
+      `Chỉ số ${labelLower} cuối kỳ (${val}) không được nhỏ hơn chỉ số gần nhất (${minVal}).`,
+    );
+  }
+  const consumed = val - (oldReading ?? val);
+  if (consumed * toVnd(donGia) > 999_999_999_999) {
+    throw new AppError(
+      400,
+      errorCodeLimit,
+      `${errorLabelLimit} tính từ chỉ số cuối kỳ vượt quá giới hạn cho phép.`,
+    );
+  }
 }
 
 interface LockedContractMeta {
@@ -110,7 +142,7 @@ async function lockContractRowInTx(
     INNER JOIN PHONG p ON p.maPhong = hd.maPhong
     INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
     WHERE hd.maHopDong = ${maHopDong}
-    FOR UPDATE`;
+    FOR UPDATE OF hd`;
 
   const row = rows[0];
   if (!row) {
@@ -204,7 +236,7 @@ async function loadBillableContextInTx(
   const entryMonth = ngayTaoIso.slice(0, 7);
   // Quyết định 5A: Hợp đồng cũ (bắt đầu trước tháng nhập) thanh lý ngay trong tháng nhập -> không tự cộng tiền phòng/dịch vụ cố định tháng nhập.
   const boQuaThangNhapLieu = Boolean(
-    kyThangThanhLy && startMonth < entryMonth && kyThangThanhLy <= entryMonth,
+    kyThangThanhLy && isExistingTenantInitialSkipMonth(startMonth, entryMonth, kyThangThanhLy),
   );
   let thangChamDutDaCoPhieuThuong = false;
 
@@ -715,6 +747,16 @@ export async function createThanhLyDraft(
       );
     }
 
+    // Khóa toàn bộ PHIEUBAOPHI còn hiệu lực theo thứ tự cố định HOPDONG -> PHIEUBAOPHI (chống race với publishPhieu định kỳ)
+    await tx.$queryRaw`
+      SELECT maPhieu
+      FROM PHIEUBAOPHI
+      WHERE maHopDong = ${maHopDong}
+        AND trangThai <> ${TrangThaiPhieuBaoPhi.DA_BO}
+      ORDER BY maPhieu ASC
+      FOR UPDATE
+    `;
+
     const hd = await tx.hopDong.findUnique({
       where: { maHopDong },
       include: {
@@ -758,6 +800,28 @@ export async function createThanhLyDraft(
       );
     }
 
+    const latestIssuedPeriodic = await tx.phieuBaoPhi.findFirst({
+      where: {
+        maHopDong,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        trangThai: {
+          in: [
+            TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+            TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
+          ],
+        },
+      },
+      orderBy: [{ kyThang: 'desc' }],
+      select: { kyThang: true },
+    });
+    if (latestIssuedPeriodic && ngayChamDutIso.slice(0, 7) < latestIssuedPeriodic.kyThang) {
+      throw new AppError(
+        409,
+        'NGAY_CHAM_DUT_TRUOC_KY_DA_PHAT_HANH',
+        `Hợp đồng đã có phiếu định kỳ phát hành đến ${formatKyThangVi(latestIssuedPeriodic.kyThang)}, không thể lập phiếu thanh lý cho kỳ sớm hơn.`,
+      );
+    }
+
     const ngayBanGiaoTraIso = input.ngayBanGiaoTra ?? todayVN;
     if (ngayBanGiaoTraIso < ngayBatDauIso || ngayBanGiaoTraIso > todayVN) {
       throw new AppError(
@@ -788,61 +852,27 @@ export async function createThanhLyDraft(
     const latestContractMeters = await resolveLatestContractMetersInTx(tx, hd);
 
     if (billable.dienDv) {
-      if (input.chiSoDienCuoi === undefined || input.chiSoDienCuoi === null) {
-        throw new AppError(
-          400,
-          'THIEU_CHI_SO_CUOI',
-          'Vui lòng nhập chỉ số điện cuối kỳ khi trả phòng.',
-        );
-      }
-      const minDien =
-        oldDien === null && latestContractMeters.maxDien === null
-          ? 0
-          : Math.max(oldDien ?? 0, latestContractMeters.maxDien ?? 0);
-      if (input.chiSoDienCuoi < minDien) {
-        throw new AppError(
-          400,
-          'CHI_SO_CUOI_NHO_HON_TRUOC',
-          `Chỉ số điện cuối kỳ (${input.chiSoDienCuoi}) không được nhỏ hơn chỉ số gần nhất (${minDien}).`,
-        );
-      }
-      const consumedDien = input.chiSoDienCuoi - (oldDien ?? input.chiSoDienCuoi);
-      if (consumedDien * toVnd(billable.dienDv.donGia) > 999_999_999_999) {
-        throw new AppError(
-          400,
-          'TIEN_DIEN_VUOT_GIOI_HAN',
-          'Tiền điện tính từ chỉ số cuối kỳ vượt quá giới hạn cho phép.',
-        );
-      }
+      validateFinalMeterReading(
+        'điện',
+        'TIEN_DIEN_VUOT_GIOI_HAN',
+        'Tiền điện',
+        input.chiSoDienCuoi,
+        oldDien,
+        latestContractMeters.maxDien,
+        billable.dienDv.donGia,
+      );
     }
 
     if (billable.nuocDv) {
-      if (input.chiSoNuocCuoi === undefined || input.chiSoNuocCuoi === null) {
-        throw new AppError(
-          400,
-          'THIEU_CHI_SO_CUOI',
-          'Vui lòng nhập chỉ số nước cuối kỳ khi trả phòng.',
-        );
-      }
-      const minNuoc =
-        oldNuoc === null && latestContractMeters.maxNuoc === null
-          ? 0
-          : Math.max(oldNuoc ?? 0, latestContractMeters.maxNuoc ?? 0);
-      if (input.chiSoNuocCuoi < minNuoc) {
-        throw new AppError(
-          400,
-          'CHI_SO_CUOI_NHO_HON_TRUOC',
-          `Chỉ số nước cuối kỳ (${input.chiSoNuocCuoi}) không được nhỏ hơn chỉ số gần nhất (${minNuoc}).`,
-        );
-      }
-      const consumedNuoc = input.chiSoNuocCuoi - (oldNuoc ?? input.chiSoNuocCuoi);
-      if (consumedNuoc * toVnd(billable.nuocDv.donGia) > 999_999_999_999) {
-        throw new AppError(
-          400,
-          'TIEN_NUOC_VUOT_GIOI_HAN',
-          'Tiền nước tính từ chỉ số cuối kỳ vượt quá giới hạn cho phép.',
-        );
-      }
+      validateFinalMeterReading(
+        'nước',
+        'TIEN_NUOC_VUOT_GIOI_HAN',
+        'Tiền nước',
+        input.chiSoNuocCuoi,
+        oldNuoc,
+        latestContractMeters.maxNuoc,
+        billable.nuocDv.donGia,
+      );
     }
 
     // Xóa các phiếu định kỳ NHAP chưa phát hành của hợp đồng trước khi gắn sự cố/tạo phiếu thanh lý (2.3.1.32)
@@ -859,10 +889,16 @@ export async function createThanhLyDraft(
 
     if (draftPeriodicIds.length > 0) {
       await tx.chiTietPhieu.deleteMany({
-        where: { maPhieu: { in: draftPeriodicIds } },
+        where: {
+          maPhieu: { in: draftPeriodicIds },
+          phieuBaoPhi: { is: { trangThai: TrangThaiPhieuBaoPhi.NHAP } },
+        },
       });
       await tx.phieuBaoPhi.deleteMany({
-        where: { maPhieu: { in: draftPeriodicIds } },
+        where: {
+          maPhieu: { in: draftPeriodicIds },
+          trangThai: TrangThaiPhieuBaoPhi.NHAP,
+        },
       });
     }
 
@@ -1016,5 +1052,5 @@ export async function createThanhLyDraft(
 
     const full = await fetchInvoiceWithRelations(tx, phieu.maPhieu);
     return serializeFullInvoiceDetail(tx, full!, 'CHU_TRO');
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }

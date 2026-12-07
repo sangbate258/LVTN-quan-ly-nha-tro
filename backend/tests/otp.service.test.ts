@@ -165,4 +165,27 @@ describe('Dịch vụ SMS và xử lý OTP (MAOTP)', () => {
       console.info = origInfo;
     }
   });
+
+  it('đồng thời gọi issueOtp cho cùng SĐT+mục đích chỉ cho 1 lần thành công và chặn cooldown GUI_OTP_QUA_NHANH', async () => {
+    let sentCount = 0;
+    setSmsSenderForTest({
+      async sendOtp() {
+        sentCount += 1;
+        await new Promise((r) => setTimeout(r, 30));
+      },
+    });
+
+    const results = await Promise.allSettled([
+      issueOtp('0911111111', MucDichOtp.DANG_KY),
+      issueOtp('0911111111', MucDichOtp.DANG_KY),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.equal(sentCount, 1);
+    assert.ok(rejected[0]!.reason instanceof AppError);
+    assert.equal((rejected[0]!.reason as AppError).code, 'GUI_OTP_QUA_NHANH');
+  });
 });

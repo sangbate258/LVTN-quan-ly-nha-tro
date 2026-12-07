@@ -1,7 +1,7 @@
 // SCR-43
 import { BILLING_CONFIG } from '@lvtn/shared';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -63,6 +63,7 @@ export default function ThanhLyContractScreen() {
   const [uploadingMap, setUploadingMap] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const submittingRef = useRef(false);
 
   const anyUploading = Object.values(uploadingMap).some(Boolean);
   const setUploadingKey = useCallback((key: string, uploading: boolean) => {
@@ -203,7 +204,7 @@ export default function ThanhLyContractScreen() {
     prep.tienCoc;
 
   async function handleSubmit() {
-    if (!prep) return;
+    if (!prep || submittingRef.current) return;
     setSubmitError('');
 
     const handOverIso = parseDateViToIso(ngayBanGiaoTra);
@@ -240,6 +241,7 @@ export default function ThanhLyContractScreen() {
       }
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const created = await createThanhLyDraft(request, maHopDong, {
@@ -255,6 +257,7 @@ export default function ThanhLyContractScreen() {
     } catch (err) {
       setSubmitError(errorMessage(err));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }

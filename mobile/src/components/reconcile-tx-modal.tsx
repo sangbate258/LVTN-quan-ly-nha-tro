@@ -1,10 +1,10 @@
 // SCR-41
-import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Button,
+  DialogModal,
   FormError,
   TextField,
   theme,
@@ -53,6 +53,7 @@ function ReconcileTxContent({
   const [lyDoKhongGhiNhan, setLyDoKhongGhiNhan] = useState('');
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const savingRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -83,12 +84,14 @@ function ReconcileTxContent({
   }, [reloadKey, request, tx.maGiaoDich]);
 
   async function handleSubmit() {
+    if (savingRef.current) return;
     setSubmitError('');
     if (mode === 'KHONG_GHI_NHAN') {
       if (!lyDoKhongGhiNhan.trim()) {
         setSubmitError('Vui lòng nhập lý do không ghi nhận giao dịch này.');
         return;
       }
+      savingRef.current = true;
       setSaving(true);
       try {
         await reconcileBankTransaction(request, tx.maGiaoDich, {
@@ -99,6 +102,7 @@ function ReconcileTxContent({
       } catch (err) {
         setSubmitError(errorMessage(err));
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
       return;
@@ -109,6 +113,7 @@ function ReconcileTxContent({
         setSubmitError('Vui lòng chọn khoản chuyển khoản đã xác nhận tương ứng.');
         return;
       }
+      savingRef.current = true;
       setSaving(true);
       try {
         await reconcileBankTransaction(request, tx.maGiaoDich, {
@@ -119,6 +124,7 @@ function ReconcileTxContent({
       } catch (err) {
         setSubmitError(errorMessage(err));
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
       return;
@@ -128,6 +134,7 @@ function ReconcileTxContent({
       setSubmitError('Vui lòng chọn phiếu báo phí cần ghi nhận thanh toán.');
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     try {
       await reconcileBankTransaction(request, tx.maGiaoDich, {
@@ -138,28 +145,24 @@ function ReconcileTxContent({
     } catch (err) {
       setSubmitError(errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   return (
-    <Modal
-      visible
-      transparent
+    <DialogModal
+      maxWidth={500}
+      scrollable={false}
+      fixedLayout
+      dialogStyle={styles.dialogGap}
       onRequestClose={() => {
         if (!saving) onClose();
       }}
     >
-      <SafeAreaView style={styles.overlay}>
-        <KeyboardAvoidingView
-          style={styles.fill}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <View style={styles.center}>
-            <View accessibilityViewIsModal style={styles.dialog}>
-              <Text accessibilityRole="header" style={styles.title}>
-                Đối chiếu giao dịch ngân hàng
-              </Text>
+      <Text accessibilityRole="header" style={styles.title}>
+        Đối chiếu giao dịch ngân hàng
+      </Text>
 
               <ScrollView
                 style={styles.scroll}
@@ -305,11 +308,7 @@ function ReconcileTxContent({
                 onPress={handleSubmit}
               />
               <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+    </DialogModal>
   );
 }
 
@@ -330,19 +329,7 @@ export function ReconcileTxModal({
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  fill: { flex: 1 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
-  dialog: {
-    width: '100%',
-    maxWidth: 500,
-    maxHeight: '90%',
-    borderRadius: theme.radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.small,
-    ...theme.shadow.modal,
-  },
+  dialogGap: { gap: space.small },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
   scroll: { flexGrow: 0, maxHeight: 430 },
   scrollContent: { gap: space.small, paddingVertical: 4 },

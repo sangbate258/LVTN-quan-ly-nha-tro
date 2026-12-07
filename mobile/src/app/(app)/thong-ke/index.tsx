@@ -55,7 +55,14 @@ export default function ThongKeScreen() {
 function LandlordThongKeScreen() {
   const router = useRouter();
   const { request } = useAuth();
-  const { houses, selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
+  const {
+    houses = [],
+    selectedHouse,
+    selectedHouseId,
+    loading: houseLoading = false,
+    error: houseError = '',
+    refreshHouses,
+  } = useNhaTro();
 
   const [scope, setScope] = useState<'SELECTED' | 'ALL'>('ALL');
   const [preset, setPreset] = useState<PeriodPreset>('THIS_MONTH');
@@ -205,7 +212,10 @@ function LandlordThongKeScreen() {
   return (
     <Screen title="Thống kê thu chi" hideTitle>
       {houseLoading && houses.length === 0 ? <LoadingBox label="Đang tải danh sách nhà trọ…" /> : null}
-      {!houseLoading && houses.length === 0 ? (
+      {!houseLoading && houseError && houses.length === 0 ? (
+        <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
+      ) : null}
+      {!houseLoading && !houseError && houses.length === 0 ? (
         <EmptyBox
           title="Chưa có nhà trọ"
           description="Tạo nhà trọ đầu tiên để theo dõi doanh thu và tình trạng phòng."
@@ -216,6 +226,17 @@ function LandlordThongKeScreen() {
 
       {houses.length > 0 ? (
         <>
+          {houseError ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={houseError} />
+              <Button
+                title="Thử lại tải nhà trọ"
+                secondary
+                compact
+                onPress={() => void refreshHouses?.()}
+              />
+            </View>
+          ) : null}
           <Card>
             <SectionHeader title="Phạm vi & thời gian" />
 

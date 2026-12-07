@@ -3,7 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, Screen, theme } from '@/components/auth-ui';
+import { Body, Button, FormError, Screen, theme } from '@/components/auth-ui';
 import {
   Card,
   EmptyBox,
@@ -29,6 +29,16 @@ export default function NhaTroListScreen() {
       {loading && houses.length === 0 ? <LoadingBox label="Đang tải danh sách nhà trọ…" /> : null}
       {error && houses.length === 0 ? (
         <ErrorRetryBox message={error} onRetry={() => void refreshHouses()} />
+      ) : null}
+      {error && houses.length > 0 ? (
+        <>
+          <FormError message={error} />
+          <Button
+            title="Tải lại danh sách nhà trọ"
+            secondary
+            onPress={() => void refreshHouses()}
+          />
+        </>
       ) : null}
       {!loading && !error && houses.length === 0 ? (
         <EmptyBox

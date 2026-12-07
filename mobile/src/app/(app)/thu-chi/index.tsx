@@ -12,7 +12,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
   Card,
   Chip,
-  DangerButton,
   EmptyBox,
   ErrorRetryBox,
   KeyValueRow,
@@ -49,7 +48,13 @@ export default function ThuChiListScreen() {
 function LandlordThuChiList() {
   const router = useRouter();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
+  const {
+    selectedHouse,
+    selectedHouseId,
+    loading: houseLoading = false,
+    error: houseError = '',
+    refreshHouses,
+  } = useNhaTro();
 
   const [loaiFilter, setLoaiFilter] = useState<TypeFilter>('ALL');
   const [tuNgayInput, setTuNgayInput] = useState('');
@@ -212,7 +217,11 @@ function LandlordThuChiList() {
         />
       ) : null}
 
-      {selectedHouse === null && !houseLoading ? (
+      {selectedHouse === null && !houseLoading && houseError ? (
+        <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
+      ) : null}
+
+      {selectedHouse === null && !houseLoading && !houseError ? (
         <EmptyBox
           title="Chưa có nhà trọ"
           description="Vui lòng tạo nhà trọ trước."
@@ -227,6 +236,17 @@ function LandlordThuChiList() {
 
       {selectedHouse !== null ? (
         <>
+          {houseError ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={houseError} />
+              <Button
+                title="Thử lại tải nhà trọ"
+                secondary
+                compact
+                onPress={() => void refreshHouses?.()}
+              />
+            </View>
+          ) : null}
           <Card>
             <SectionHeader title="Bộ lọc" />
             <View style={styles.chipRow}>
@@ -347,8 +367,9 @@ function LandlordThuChiList() {
                         />
                       </View>
                       <View style={styles.actionBtnWrap}>
-                        <DangerButton
+                        <Button
                           title="Xóa"
+                          variant="danger"
                           disabled={busy}
                           onPress={() => setItemToDelete(item)}
                         />

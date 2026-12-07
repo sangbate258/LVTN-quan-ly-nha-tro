@@ -8,7 +8,6 @@ import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
   Card,
-  DangerButton,
   ErrorRetryBox,
   InfoBanner,
   KeyValueRow,
@@ -285,8 +284,9 @@ export default function WebhookScreen() {
           />
 
           {config.daKetNoi ? (
-            <DangerButton
+            <Button
               title="Ngắt kết nối"
+              variant="danger"
               disabled={busy}
               onPress={() => {
                 setActionError('');

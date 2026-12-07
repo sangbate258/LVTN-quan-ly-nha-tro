@@ -1,6 +1,12 @@
 import { BILLING_CONFIG, TrangThaiDoiChieu } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidUploadPath } from '../../lib/upload.js';
+import {
+  emptyToUndefined,
+  optionalTrimmedText,
+  positiveId,
+  trimmedRequired,
+} from '../../lib/validation.js';
 
 const positiveMoney = (label: string) =>
   z
@@ -9,27 +15,6 @@ const positiveMoney = (label: string) =>
     .min(1, `${label} phải lớn hơn 0 đồng.`)
     .max(999_999_999_999, `${label} vượt quá giới hạn.`);
 
-const positiveId = (label: string) =>
-  z.number({ error: `${label} không hợp lệ.` }).int().min(1, `${label} không hợp lệ.`);
-
-const trimmedRequired = (maxLen: number, emptyMsg: string, maxMsg: string) =>
-  z.string({ error: emptyMsg }).trim().min(1, emptyMsg).max(maxLen, maxMsg);
-
-const trimmedOptional = (maxLen: number, label: string) =>
-  z
-    .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
-    .optional()
-    .transform((val, ctx) => {
-      if (val === undefined || val === null) return val;
-      const trimmed = val.trim();
-      if (trimmed.length === 0) return null;
-      if (trimmed.length > maxLen) {
-        ctx.addIssue({ code: 'custom', message: `${label} tối đa ${maxLen} ký tự.` });
-        return z.NEVER;
-      }
-      return trimmed;
-    });
-
 export const baoChuyenKhoanSchema = z.object({
   soTien: positiveMoney('Số tiền chuyển khoản'),
   hinhAnhChungTu: z
@@ -37,17 +22,17 @@ export const baoChuyenKhoanSchema = z.object({
     .trim()
     .min(1, 'Vui lòng đính kèm ảnh chứng từ chuyển khoản.')
     .max(255, 'Đường dẫn ảnh chứng từ quá dài.')
-    .refine(isValidUploadPath, {
+    .refine((val) => isValidUploadPath(val, 'thanh-toan'), {
       message: 'Đường dẫn ảnh chứng từ không hợp lệ.',
     }),
-  ghiChu: trimmedOptional(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
+  ghiChu: optionalTrimmedText(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
 });
 
 export type BaoChuyenKhoanInput = z.infer<typeof baoChuyenKhoanSchema>;
 
 export const xacNhanThanhToanSchema = z
   .object({
-    ghiChu: trimmedOptional(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
+    ghiChu: optionalTrimmedText(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
   })
   .strict();
 
@@ -65,15 +50,15 @@ export type TuChoiThanhToanInput = z.infer<typeof tuChoiThanhToanSchema>;
 
 export const thuTienMatSchema = z.object({
   soTien: positiveMoney('Số tiền mặt thu'),
-  tenNguoiTra: trimmedOptional(100, 'Họ tên người trả'),
-  ghiChu: trimmedOptional(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
+  tenNguoiTra: optionalTrimmedText(100, 'Họ tên người trả'),
+  ghiChu: optionalTrimmedText(BILLING_CONFIG.GHI_CHU_MAX_LENGTH, 'Ghi chú'),
 });
 
 export type ThuTienMatInput = z.infer<typeof thuTienMatSchema>;
 
 export const listGiaoDichQuerySchema = z.object({
   trangThai: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    emptyToUndefined,
     z
       .enum(
         [
@@ -86,8 +71,6 @@ export const listGiaoDichQuerySchema = z.object({
       .optional(),
   ),
 });
-
-export type ListGiaoDichQueryInput = z.infer<typeof listGiaoDichQuerySchema>;
 
 export const doiChieuGiaoDichSchema = z.discriminatedUnion('huongXuLy', [
   z.object({

@@ -16,65 +16,90 @@ function generateSixDigitOtp(): string {
   return String(crypto.randomInt(100000, 1000000));
 }
 
+// shortcut: khóa tuần tự theo (SĐT, mục đích) trên RAM để giữ khóa qua thời điểm COMMIT; dùng khóa phân tán (Redis) khi chạy nhiều node.
+const otpIssueQueues = new Map<string, Promise<void>>();
+
+async function withOtpIssueLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = otpIssueQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.then(() => gate);
+  otpIssueQueues.set(key, tail);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (otpIssueQueues.get(key) === tail) {
+      otpIssueQueues.delete(key);
+    }
+  }
+}
+
 export async function issueOtp(
   soDienThoai: string,
   mucDich: MucDichOtp,
 ): Promise<{ hetHanSauGiay: number; guiLaiSauGiay: number }> {
   const prismaMucDich = PRISMA_MUC_DICH[mucDich];
-  const latest = await prisma.maOtp.findFirst({
-    where: { soDienThoai, mucDich: prismaMucDich },
-    orderBy: { maOTP: 'desc' },
-    select: { ngayTao: true },
-  });
-
-  if (latest) {
-    const cooldownMs = AUTH_LIMITS.OTP_RESEND_COOLDOWN_SECONDS * 1000;
-    const elapsedMs = Date.now() - latest.ngayTao.getTime();
-    // DATETIME(0) làm tròn lên tối đa 0,5 giây nên elapsedMs có thể hơi âm; vẫn tính là trong thời gian chờ.
-    if (elapsedMs < cooldownMs) {
-      const guiLaiSauGiay = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000));
-      throw new AppError(
-        429,
-        'GUI_OTP_QUA_NHANH',
-        `Vui lòng chờ ${guiLaiSauGiay} giây trước khi yêu cầu mã OTP mới.`,
-        { guiLaiSauGiay },
-      );
-    }
-  }
-
   const maOtp = generateSixDigitOtp();
   const maBam = await hashPassword(maOtp);
-  const thoiDiemHetHan = new Date(Date.now() + AUTH_LIMITS.OTP_TTL_SECONDS * 1000);
+  const lockKey = `otp:${soDienThoai}:${prismaMucDich}`;
 
-  const created = await prisma.$transaction(
-    async (tx) => {
-      const activeIds = (
-        await tx.maOtp.findMany({
-          where: { soDienThoai, mucDich: prismaMucDich, daSuDung: false },
-          select: { maOTP: true },
-        })
-      ).map((row) => row.maOTP);
-
-      if (activeIds.length > 0) {
-        await tx.maOtp.updateMany({
-          where: { maOTP: { in: activeIds } },
-          data: { daSuDung: true },
+  const created = await withOtpIssueLock(lockKey, () =>
+    prisma.$transaction(
+      async (tx) => {
+        const latest = await tx.maOtp.findFirst({
+          where: { soDienThoai, mucDich: prismaMucDich },
+          orderBy: { maOTP: 'desc' },
+          select: { ngayTao: true },
         });
-      }
 
-      return tx.maOtp.create({
-        data: {
-          soDienThoai,
-          maBam,
-          mucDich: prismaMucDich,
-          thoiDiemHetHan,
-          soLanNhapSai: 0,
-          daSuDung: false,
-        },
-        select: { maOTP: true },
-      });
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+        if (latest) {
+          const cooldownMs = AUTH_LIMITS.OTP_RESEND_COOLDOWN_SECONDS * 1000;
+          const elapsedMs = Date.now() - latest.ngayTao.getTime();
+          // DATETIME(0) làm tròn lên tối đa 0,5 giây nên elapsedMs có thể hơi âm; vẫn tính là trong thời gian chờ.
+          if (elapsedMs < cooldownMs) {
+            const guiLaiSauGiay = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000));
+            throw new AppError(
+              429,
+              'GUI_OTP_QUA_NHANH',
+              `Vui lòng chờ ${guiLaiSauGiay} giây trước khi yêu cầu mã OTP mới.`,
+              { guiLaiSauGiay },
+            );
+          }
+        }
+
+        const thoiDiemHetHan = new Date(Date.now() + AUTH_LIMITS.OTP_TTL_SECONDS * 1000);
+        const activeIds = (
+          await tx.maOtp.findMany({
+            where: { soDienThoai, mucDich: prismaMucDich, daSuDung: false },
+            select: { maOTP: true },
+          })
+        ).map((row) => row.maOTP);
+
+        if (activeIds.length > 0) {
+          await tx.maOtp.updateMany({
+            where: { maOTP: { in: activeIds } },
+            data: { daSuDung: true },
+          });
+        }
+
+        return tx.maOtp.create({
+          data: {
+            soDienThoai,
+            maBam,
+            mucDich: prismaMucDich,
+            thoiDiemHetHan,
+            soLanNhapSai: 0,
+            daSuDung: false,
+          },
+          select: { maOTP: true },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    ),
   );
 
   try {

@@ -1,7 +1,8 @@
 import { SymbolView } from 'expo-symbols';
-import { useState, type PropsWithChildren } from 'react';
+import { useState, type PropsWithChildren, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -9,8 +10,10 @@ import {
   Text,
   TextInput,
   View,
+  type StyleProp,
   type TextInputProps,
   type TextStyle,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -388,6 +391,75 @@ export function TextField({
   );
 }
 
+export function DialogModal({
+  visible = true,
+  onRequestClose,
+  maxWidth = 440,
+  accessibilityLabel,
+  scrollable = true,
+  avoidKeyboard = true,
+  fixedLayout = false,
+  wrapHost,
+  dialogStyle,
+  children,
+}: PropsWithChildren<{
+  visible?: boolean;
+  onRequestClose: () => void;
+  maxWidth?: number;
+  accessibilityLabel?: string;
+  scrollable?: boolean;
+  avoidKeyboard?: boolean;
+  fixedLayout?: boolean;
+  wrapHost?: (inner: ReactNode) => ReactNode;
+  dialogStyle?: StyleProp<ViewStyle>;
+}>) {
+  const card = (
+    <View
+      accessibilityViewIsModal
+      style={[
+        styles.dialogCard,
+        { maxWidth },
+        fixedLayout && styles.dialogCardFixed,
+        dialogStyle,
+      ]}
+    >
+      {children}
+    </View>
+  );
+
+  const innerBody = scrollable ? (
+    <ScrollView contentContainerStyle={styles.dialogCenter} keyboardShouldPersistTaps="handled">
+      {card}
+    </ScrollView>
+  ) : (
+    <View style={styles.dialogFixedCenter}>{card}</View>
+  );
+
+  const keyboardWrapped = avoidKeyboard ? (
+    <KeyboardAvoidingView
+      style={styles.fill}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      {innerBody}
+    </KeyboardAvoidingView>
+  ) : (
+    innerBody
+  );
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      accessibilityLabel={accessibilityLabel}
+      onRequestClose={onRequestClose}
+    >
+      <SafeAreaView style={styles.dialogOverlay}>
+        {wrapHost ? wrapHost(keyboardWrapped) : keyboardWrapped}
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
 const { color, font, space, radius, touch } = theme;
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: color.background },
@@ -587,4 +659,28 @@ const styles = StyleSheet.create({
   successButtonText: { color: color.success },
   dangerText: { color: color.error },
   disabledText: { color: color.subtle },
+  dialogOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  dialogCenter: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: space.large,
+  },
+  dialogFixedCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: space.medium,
+  },
+  dialogCard: {
+    width: '100%',
+    borderRadius: radius.xl,
+    backgroundColor: color.surface,
+    padding: space.large,
+    gap: space.medium,
+    ...theme.shadow.modal,
+  },
+  dialogCardFixed: {
+    maxHeight: '90%',
+  },
 });

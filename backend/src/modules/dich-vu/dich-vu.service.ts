@@ -15,8 +15,12 @@ import { Prisma, type DichVu } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
+import { compareNatural } from '../../lib/validation.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
-import { inferLineLoaiDichVu } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
+import {
+  inferLineLoaiDichVu,
+  recalculateDraftMetersInTx,
+} from '../phieu-bao-phi/phieu-bao-phi.calc.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 import type { UpdateDichVuInput } from './dich-vu.validation.js';
 
@@ -60,10 +64,6 @@ const LOAI_SORT_ORDER: Record<LoaiDichVu, number> = {
   [LoaiDichVu.NUOC]: 1,
   [LoaiDichVu.KHAC]: 2,
 };
-
-function compareNatural(a: string, b: string): number {
-  return a.localeCompare(b, 'vi', { numeric: true, sensitivity: 'base' });
-}
 
 function normalizeUnitForDb(
   loaiDichVu: LoaiDichVu,
@@ -307,41 +307,36 @@ async function assertSingleActiveUtilitiesInTx(
   loaiDichVu: LoaiDichVu,
   excludeMaDichVu?: number,
 ): Promise<void> {
-  if (loaiDichVu === LoaiDichVu.DIEN) {
-    const activeDien = await tx.dichVu.findFirst({
-      where: {
-        maNhaTro,
-        loaiDichVu: LoaiDichVu.DIEN,
-        trangThai: TrangThaiDichVu.DANG_DUNG,
-        ...(excludeMaDichVu !== undefined ? { maDichVu: { not: excludeMaDichVu } } : {}),
-      },
-      select: { maDichVu: true },
-    });
-    if (activeDien) {
-      throw new AppError(
-        409,
-        'DA_CO_DICH_VU_DIEN',
-        'Mỗi nhà trọ chỉ được có tối đa một dịch vụ điện đang dùng.',
-      );
-    }
-  } else if (loaiDichVu === LoaiDichVu.NUOC) {
-    const activeNuoc = await tx.dichVu.findFirst({
-      where: {
-        maNhaTro,
-        loaiDichVu: LoaiDichVu.NUOC,
-        trangThai: TrangThaiDichVu.DANG_DUNG,
-        ...(excludeMaDichVu !== undefined ? { maDichVu: { not: excludeMaDichVu } } : {}),
-      },
-      select: { maDichVu: true },
-    });
-    if (activeNuoc) {
-      throw new AppError(
-        409,
-        'DA_CO_DICH_VU_NUOC',
-        'Mỗi nhà trọ chỉ được có tối đa một dịch vụ nước đang dùng.',
-      );
-    }
+  if (loaiDichVu !== LoaiDichVu.DIEN && loaiDichVu !== LoaiDichVu.NUOC) {
+    return;
   }
+  const active = await tx.dichVu.findFirst({
+    where: {
+      maNhaTro,
+      loaiDichVu,
+      trangThai: TrangThaiDichVu.DANG_DUNG,
+      ...(excludeMaDichVu !== undefined ? { maDichVu: { not: excludeMaDichVu } } : {}),
+    },
+    select: { tenDichVu: true },
+  });
+  if (!active) return;
+
+  if (loaiDichVu === LoaiDichVu.DIEN) {
+    throw new AppError(
+      409,
+      'DA_CO_DICH_VU_DIEN',
+      excludeMaDichVu !== undefined
+        ? `Nhà trọ đang có dịch vụ Điện ("${active.tenDichVu}") đang dùng. Bạn hãy sửa trực tiếp dịch vụ đó hoặc Tạm ngừng/Xóa trước khi bật lại bản này.`
+        : 'Mỗi nhà trọ chỉ được có tối đa một dịch vụ điện đang dùng.',
+    );
+  }
+  throw new AppError(
+    409,
+    'DA_CO_DICH_VU_NUOC',
+    excludeMaDichVu !== undefined
+      ? `Nhà trọ đang có dịch vụ Nước ("${active.tenDichVu}") đang dùng. Bạn hãy sửa trực tiếp dịch vụ đó hoặc Tạm ngừng/Xóa trước khi bật lại bản này.`
+      : 'Mỗi nhà trọ chỉ được có tối đa một dịch vụ nước đang dùng.',
+  );
 }
 
 function formatAuditServiceList(
@@ -598,23 +593,38 @@ function compareDichVu(a: DichVu, b: DichVu): number {
   return compareNatural(a.tenDichVu, b.tenDichVu);
 }
 
-export async function assertDichVuOwnership(
+async function lockDichVuHouseAndLoadInTx(
+  tx: DbClient,
+  maNhaTro: number,
   maDichVu: number,
   maTaiKhoan: number,
-  db: DbClient = prisma,
 ): Promise<DichVu> {
-  const dichVu = await db.dichVu.findUnique({
-    where: { maDichVu },
-    include: { nhaTro: { select: { maTaiKhoan: true } } },
-  });
-  if (!dichVu) {
+  const lockedHouses = await tx.$queryRaw<Array<{ maNhaTro: number; maTaiKhoan: number }>>`
+    SELECT maNhaTro, maTaiKhoan
+    FROM NHATRO
+    WHERE maNhaTro = ${maNhaTro}
+    FOR UPDATE
+  `;
+  const house = lockedHouses[0];
+  const dichVu = await tx.dichVu.findUnique({ where: { maDichVu } });
+  if (!dichVu || !house || dichVu.maNhaTro !== house.maNhaTro) {
     throw new AppError(404, 'KHONG_TIM_THAY_DICH_VU', 'Không tìm thấy dịch vụ.');
   }
-  if (dichVu.nhaTro.maTaiKhoan !== maTaiKhoan) {
+  if (house.maTaiKhoan !== maTaiKhoan) {
     throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập dịch vụ này.');
   }
-  const { nhaTro: _nhaTro, ...dichVuData } = dichVu;
-  return dichVuData;
+  return dichVu;
+}
+
+async function resolveDichVuNhaTroIdOrThrow(maDichVu: number): Promise<number> {
+  const row = await prisma.dichVu.findUnique({
+    where: { maDichVu },
+    select: { maNhaTro: true },
+  });
+  if (!row) {
+    throw new AppError(404, 'KHONG_TIM_THAY_DICH_VU', 'Không tìm thấy dịch vụ.');
+  }
+  return row.maNhaTro;
 }
 
 export async function listDichVu(
@@ -711,49 +721,15 @@ export async function createDichVu(
   }
 }
 
-export async function updateDonGia(
-  maDichVu: number,
-  maTaiKhoan: number,
-  input: { donGia: number },
-): Promise<DichVuDto> {
-  // Cập nhật trực tiếp đơn giá hiện hành, không ghi nhật ký thay đổi và không đổi phiếu đã lập (spec 2.3.1.14)
-  return prisma.$transaction(async (tx) => {
-    const current = await assertDichVuOwnership(maDichVu, maTaiKhoan, tx);
-    if (current.trangThai === TrangThaiDichVu.NGUNG) {
-      throw new AppError(
-        409,
-        'DICH_VU_DA_NGUNG',
-        'Dịch vụ đã ngừng sử dụng, hãy bấm "Dùng lại" trước khi cập nhật đơn giá.',
-      );
-    }
-
-    const res = await tx.dichVu.updateMany({
-      where: { maDichVu, trangThai: TrangThaiDichVu.DANG_DUNG },
-      data: { donGia: input.donGia },
-    });
-    if (res.count !== 1) {
-      throw new AppError(
-        409,
-        'DICH_VU_DA_NGUNG',
-        'Dịch vụ đã ngừng sử dụng, hãy bấm "Dùng lại" trước khi cập nhật đơn giá.',
-      );
-    }
-
-    const updated = await tx.dichVu.findUniqueOrThrow({ where: { maDichVu } });
-    const meta = await getSingleDichVuMeta(maDichVu, tx);
-    return serializeDichVu(updated, meta);
-  });
-}
-
 export async function updateDichVu(
   maDichVu: number,
   maTaiKhoan: number,
   input: UpdateDichVuInput,
 ): Promise<DichVuDto> {
+  const maNhaTro = await resolveDichVuNhaTroIdOrThrow(maDichVu);
   try {
     return await prisma.$transaction(async (tx) => {
-      const current = await assertDichVuOwnership(maDichVu, maTaiKhoan, tx);
-      await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maNhaTro = ${current.maNhaTro} FOR UPDATE`;
+      const current = await lockDichVuHouseAndLoadInTx(tx, maNhaTro, maDichVu, maTaiKhoan);
 
       if (current.trangThai === TrangThaiDichVu.NGUNG) {
         throw new AppError(
@@ -859,71 +835,37 @@ export async function updateDichVu(
 }
 
 export async function ngungDichVu(maDichVu: number, maTaiKhoan: number): Promise<DichVuDto> {
+  const maNhaTro = await resolveDichVuNhaTroIdOrThrow(maDichVu);
   return prisma.$transaction(async (tx) => {
-    const current = await assertDichVuOwnership(maDichVu, maTaiKhoan, tx);
+    const current = await lockDichVuHouseAndLoadInTx(tx, maNhaTro, maDichVu, maTaiKhoan);
     if (current.trangThai === TrangThaiDichVu.NGUNG) {
       throw new AppError(409, 'DICH_VU_DA_NGUNG', 'Dịch vụ này đã ở trạng thái ngừng sử dụng.');
     }
 
-    const res = await tx.dichVu.updateMany({
-      where: { maDichVu, trangThai: TrangThaiDichVu.DANG_DUNG },
+    const updated = await tx.dichVu.update({
+      where: { maDichVu },
       data: { trangThai: TrangThaiDichVu.NGUNG },
     });
-    if (res.count !== 1) {
-      throw new AppError(409, 'DICH_VU_DA_NGUNG', 'Dịch vụ này đã ở trạng thái ngừng sử dụng.');
-    }
-
-    const updated = await tx.dichVu.findUniqueOrThrow({ where: { maDichVu } });
     const meta = await getSingleDichVuMeta(maDichVu, tx);
     return serializeDichVu(updated, meta);
   });
 }
 
 export async function moLaiDichVu(maDichVu: number, maTaiKhoan: number): Promise<DichVuDto> {
+  const maNhaTro = await resolveDichVuNhaTroIdOrThrow(maDichVu);
   return prisma.$transaction(async (tx) => {
-    const current = await assertDichVuOwnership(maDichVu, maTaiKhoan, tx);
-    await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maNhaTro = ${current.maNhaTro} FOR UPDATE`;
+    const current = await lockDichVuHouseAndLoadInTx(tx, maNhaTro, maDichVu, maTaiKhoan);
 
     if (current.trangThai === TrangThaiDichVu.DANG_DUNG) {
       throw new AppError(409, 'DICH_VU_DANG_DUNG', 'Dịch vụ này hiện đã ở trạng thái đang dùng.');
     }
 
-    const loai = current.loaiDichVu as LoaiDichVu;
-    if (loai === LoaiDichVu.DIEN) {
-      const activeDien = await tx.dichVu.findFirst({
-        where: {
-          maNhaTro: current.maNhaTro,
-          loaiDichVu: LoaiDichVu.DIEN,
-          trangThai: TrangThaiDichVu.DANG_DUNG,
-          maDichVu: { not: maDichVu },
-        },
-        select: { tenDichVu: true },
-      });
-      if (activeDien) {
-        throw new AppError(
-          409,
-          'DA_CO_DICH_VU_DIEN',
-          `Nhà trọ đang có dịch vụ Điện ("${activeDien.tenDichVu}") đang dùng. Bạn hãy sửa trực tiếp dịch vụ đó hoặc Tạm ngừng/Xóa trước khi bật lại bản này.`,
-        );
-      }
-    } else if (loai === LoaiDichVu.NUOC) {
-      const activeNuoc = await tx.dichVu.findFirst({
-        where: {
-          maNhaTro: current.maNhaTro,
-          loaiDichVu: LoaiDichVu.NUOC,
-          trangThai: TrangThaiDichVu.DANG_DUNG,
-          maDichVu: { not: maDichVu },
-        },
-        select: { tenDichVu: true },
-      });
-      if (activeNuoc) {
-        throw new AppError(
-          409,
-          'DA_CO_DICH_VU_NUOC',
-          `Nhà trọ đang có dịch vụ Nước ("${activeNuoc.tenDichVu}") đang dùng. Bạn hãy sửa trực tiếp dịch vụ đó hoặc Tạm ngừng/Xóa trước khi bật lại bản này.`,
-        );
-      }
-    }
+    await assertSingleActiveUtilitiesInTx(
+      tx,
+      current.maNhaTro,
+      current.loaiDichVu as LoaiDichVu,
+      maDichVu,
+    );
 
     const updated = await tx.dichVu.update({
       where: { maDichVu },
@@ -938,9 +880,9 @@ export async function deleteDichVu(
   maDichVu: number,
   maTaiKhoan: number,
 ): Promise<{ ok: true; maDichVu: number; soHopDongDaGo: number }> {
+  const maNhaTro = await resolveDichVuNhaTroIdOrThrow(maDichVu);
   return prisma.$transaction(async (tx) => {
-    const current = await assertDichVuOwnership(maDichVu, maTaiKhoan, tx);
-    await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maNhaTro = ${current.maNhaTro} FOR UPDATE`;
+    const current = await lockDichVuHouseAndLoadInTx(tx, maNhaTro, maDichVu, maTaiKhoan);
 
     const activeLinks = await tx.dichVuHopDong.findMany({
       where: {
@@ -998,7 +940,33 @@ export async function deleteDichVu(
     }
 
     await tx.dichVuHopDong.deleteMany({ where: { maDichVu } });
-    // Giữ nguyên noiDung, donGia, soTien, chỉ số trên CHITIETPHIEU cũ để bảo toàn lịch sử hóa đơn.
+    if (current.cachTinh === CachTinhDichVu.THEO_CHI_SO) {
+      const draftWithLine = await tx.chiTietPhieu.findMany({
+        where: {
+          maDichVu,
+          phieuBaoPhi: {
+            trangThai: TrangThaiPhieuBaoPhi.NHAP,
+            loaiPhieu: LoaiPhieu.DINH_KY,
+          },
+        },
+        select: { maPhieu: true },
+        distinct: ['maPhieu'],
+      });
+      for (const row of draftWithLine) {
+        await recalculateDraftMetersInTx(tx, row.maPhieu);
+      }
+      await tx.chiTietPhieu.deleteMany({
+        where: {
+          maDichVu,
+          chiSoMoi: null,
+          phieuBaoPhi: {
+            trangThai: TrangThaiPhieuBaoPhi.NHAP,
+            loaiPhieu: LoaiPhieu.DINH_KY,
+          },
+        },
+      });
+    }
+    // Giữ nguyên noiDung, donGia, soTien, chỉ số trên CHITIETPHIEU đã chốt/đã phát hành để bảo toàn hóa đơn.
     await tx.chiTietPhieu.updateMany({
       where: { maDichVu },
       data: { maDichVu: null },

@@ -1,6 +1,7 @@
 import {
   CachTinhDichVu,
   LoaiDichVu,
+  LoaiDoiTuongNhatKy,
   TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhong,
@@ -67,9 +68,10 @@ export interface NhatKyThayDoiDto {
   maNhatKy: number;
   maTaiKhoan: number;
   tenNguoiThucHien: string;
+  loaiDoiTuong?: LoaiDoiTuongNhatKy;
   lyDo: string | null;
-  duLieuTruoc: Record<string, unknown>;
-  duLieuSau: Record<string, unknown>;
+  duLieuTruoc: unknown;
+  duLieuSau: unknown;
   ngayTao: string;
 }
 
@@ -112,6 +114,7 @@ export interface HopDongDetailDto {
     trangThai: TrangThaiPhieuBaoPhi;
     ngayPhatHanh: string | null;
   } | null;
+  coPhieuThanhLyNhap: boolean;
   thanhVien: ThanhVienHopDongDto[];
   hinhAnhChungTu: HinhAnhHopDongDto[];
   hinhAnhBanGiaoNhan: HinhAnhHopDongDto[];

@@ -12,13 +12,10 @@ import {
 import { Prisma } from '../../../generated/prisma/client.js';
 import { formatKyThangVi, parseVietnamDateTime } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
+import { formatVndPlain } from '../../lib/money.js';
 import { prisma } from '../../lib/prisma.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 import { confirmOrCreateTransferPaymentInTx } from './thanh-toan.service.js';
-
-function formatVndPlain(amount: number): string {
-  return `${new Intl.NumberFormat('vi-VN').format(amount)} đ`;
-}
 
 function keysEqualConstantTime(provided: string, expected: string): boolean {
   const a = crypto.createHash('sha256').update(provided, 'utf8').digest();
@@ -209,7 +206,7 @@ export async function handleBankWebhook(
         INNER JOIN PHONG p ON p.maPhong = hd.maPhong
         INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
         WHERE pbp.maPhieu = ${extractedMaPhieu}
-        FOR UPDATE`;
+        FOR UPDATE OF pbp`;
 
       const inv = locked[0];
       if (

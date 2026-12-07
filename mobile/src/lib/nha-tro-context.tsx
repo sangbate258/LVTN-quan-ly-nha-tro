@@ -24,8 +24,10 @@ interface NhaTroContextValue {
   switcherVisible: boolean;
   openSwitcher: () => void;
   closeSwitcher: () => void;
-  refreshHouses: (preferHouseId?: number) => Promise<void>;
+  refreshHouses: (preferHouseId?: number, options?: { throwOnError?: boolean }) => Promise<boolean>;
   selectHouse: (maNhaTro: number) => Promise<void>;
+  upsertHouseCache?: (house: NhaTroDto, select?: boolean) => void;
+  removeHouseCache?: (maNhaTro: number) => void;
 }
 
 const DEFAULT_VALUE: NhaTroContextValue = {
@@ -37,7 +39,7 @@ const DEFAULT_VALUE: NhaTroContextValue = {
   switcherVisible: false,
   openSwitcher: () => undefined,
   closeSwitcher: () => undefined,
-  refreshHouses: async () => undefined,
+  refreshHouses: async () => false,
   selectHouse: async () => undefined,
 };
 
@@ -54,18 +56,45 @@ function pickSelectedHouseId(
   return houses[0]!.maNhaTro;
 }
 
-function NhaTroSessionProvider({
-  userId,
-  children,
-}: PropsWithChildren<{ userId: number }>) {
-  const { request } = useAuth();
-  const [houses, setHouses] = useState<NhaTroDto[]>([]);
-  const [selectedHouseId, setSelectedHouseId] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [switcherVisible, setSwitcherVisible] = useState(false);
+interface LandlordState {
+  ownerId: number | null;
+  houses: NhaTroDto[];
+  selectedHouseId: number | null;
+  loading: boolean;
+  error: string;
+}
+
+const INITIAL_STATE: LandlordState = {
+  ownerId: null,
+  houses: [],
+  selectedHouseId: null,
+  loading: false,
+  error: '',
+};
+
+export function NhaTroProvider({ children }: PropsWithChildren) {
+  const { request, session } = useAuth();
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
+  const userId = session?.taiKhoan.maTaiKhoan ?? null;
+  const isActiveLandlord = isLandlord && userId !== null;
+
+  const [state, setState] = useState<LandlordState>(INITIAL_STATE);
+  const [switcherState, setSwitcherState] = useState<{ ownerId: number | null; open: boolean }>({
+    ownerId: null,
+    open: false,
+  });
+  const [prevScope, setPrevScope] = useState<{ active: boolean; userId: number | null }>({
+    active: isActiveLandlord,
+    userId,
+  });
+  if (prevScope.active !== isActiveLandlord || prevScope.userId !== userId) {
+    setPrevScope({ active: isActiveLandlord, userId });
+    setState(INITIAL_STATE);
+    setSwitcherState({ ownerId: null, open: false });
+  }
   const seqRef = useRef(0);
   const selectedIdRef = useRef<number | null>(null);
+  const lastPersistedRef = useRef<{ ownerId: number; houseId: number | null } | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -76,125 +105,217 @@ function NhaTroSessionProvider({
     };
   }, []);
 
-  const fetchHouseState = useCallback(
-    async (preferHouseId?: number) => {
+  const loadForUser = useCallback(
+    async (
+      uid: number,
+      preferHouseId?: number,
+      options?: { throwOnError?: boolean },
+    ): Promise<boolean> => {
       const seq = ++seqRef.current;
-      const res = await listNhaTro(request);
-      if (!mountedRef.current || seq !== seqRef.current) return null;
+      try {
+        const res = await listNhaTro(request);
+        if (!mountedRef.current || seq !== seqRef.current) return false;
 
-      // Đọc ưu tiên nhà hiện tại SAU khi API về để thao tác selectHouse giữa lúc đang tải không bị ghi đè ngược.
-      const preferred =
-        preferHouseId ?? selectedIdRef.current ?? (await readSelectedHouseId(userId));
-      if (!mountedRef.current || seq !== seqRef.current) return null;
+        // Đọc ưu tiên nhà hiện tại SAU khi API về để thao tác selectHouse giữa lúc đang tải không bị ghi đè ngược.
+        const preferred =
+          preferHouseId ?? selectedIdRef.current ?? (await readSelectedHouseId(uid));
+        if (!mountedRef.current || seq !== seqRef.current) return false;
 
-      const nextId = pickSelectedHouseId(res.danhSach, preferred);
-      selectedIdRef.current = nextId;
-      await persistSelectedHouseId(userId, nextId);
-      if (!mountedRef.current || seq !== seqRef.current) return null;
+        const nextId = pickSelectedHouseId(res.danhSach, preferred);
+        selectedIdRef.current = nextId;
+        lastPersistedRef.current = { ownerId: uid, houseId: nextId };
+        await persistSelectedHouseId(uid, nextId);
+        if (!mountedRef.current || seq !== seqRef.current) return false;
 
-      return { houses: res.danhSach, nextId };
+        setState({
+          ownerId: uid,
+          houses: res.danhSach,
+          selectedHouseId: nextId,
+          loading: false,
+          error: '',
+        });
+        return true;
+      } catch (err) {
+        if (!mountedRef.current || seq !== seqRef.current) return false;
+        setState((prev) => ({
+          ...(prev.ownerId === uid ? prev : INITIAL_STATE),
+          ownerId: uid,
+          loading: false,
+          error: errorMessage(err),
+        }));
+        if (options?.throwOnError) {
+          throw err;
+        }
+        return false;
+      }
     },
-    [request, userId],
+    [request],
   );
 
   useEffect(() => {
-    void fetchHouseState()
-      .then((res) => {
-        if (!res) return;
-        setHouses(res.houses);
-        setSelectedHouseId(res.nextId);
-        setError('');
-      })
-      .catch((err) => {
-        if (mountedRef.current) setError(errorMessage(err));
-      })
-      .finally(() => {
-        if (mountedRef.current) setLoading(false);
-      });
-  }, [fetchHouseState]);
+    selectedIdRef.current = null;
+    if (!isLandlord || userId === null) {
+      seqRef.current += 1;
+      return;
+    }
+    void loadForUser(userId);
+  }, [isLandlord, loadForUser, userId]);
 
   const refreshHouses = useCallback(
-    async (preferHouseId?: number) => {
-      setLoading(true);
-      setError('');
-      try {
-        const res = await fetchHouseState(preferHouseId);
-        if (!res) return;
-        setHouses(res.houses);
-        setSelectedHouseId(res.nextId);
-      } catch (err) {
-        if (mountedRef.current) setError(errorMessage(err));
-      } finally {
-        if (mountedRef.current) setLoading(false);
-      }
+    async (preferHouseId?: number, options?: { throwOnError?: boolean }): Promise<boolean> => {
+      if (!isLandlord || userId === null) return false;
+      setState((prev) => ({
+        ...(prev.ownerId === userId ? prev : INITIAL_STATE),
+        ownerId: userId,
+        loading: true,
+        error: '',
+      }));
+      return loadForUser(userId, preferHouseId, options);
     },
-    [fetchHouseState],
+    [isLandlord, loadForUser, userId],
+  );
+
+  const upsertHouseCache = useCallback(
+    (house: NhaTroDto, select = false) => {
+      if (!isLandlord || userId === null) return;
+      seqRef.current += 1;
+      if (select) {
+        selectedIdRef.current = house.maNhaTro;
+      }
+      setState((prev) => {
+        const base = prev.ownerId === userId ? prev : INITIAL_STATE;
+        const exists = base.houses.some((item) => item.maNhaTro === house.maNhaTro);
+        const nextHouses = exists
+          ? base.houses.map((item) => (item.maNhaTro === house.maNhaTro ? house : item))
+          : [...base.houses, house];
+        const preferred = select ? house.maNhaTro : base.selectedHouseId;
+        const nextId = pickSelectedHouseId(nextHouses, preferred);
+        return {
+          ownerId: userId,
+          houses: nextHouses,
+          selectedHouseId: nextId,
+          loading: false,
+          error: '',
+        };
+      });
+    },
+    [isLandlord, userId],
+  );
+
+  const removeHouseCache = useCallback(
+    (maNhaTro: number) => {
+      if (!isLandlord || userId === null) return;
+      seqRef.current += 1;
+      if (selectedIdRef.current === maNhaTro) {
+        selectedIdRef.current = null;
+      }
+      setState((prev) => {
+        const base = prev.ownerId === userId ? prev : INITIAL_STATE;
+        const nextHouses = base.houses.filter((item) => item.maNhaTro !== maNhaTro);
+        const preferred = base.selectedHouseId === maNhaTro ? null : base.selectedHouseId;
+        const nextId = pickSelectedHouseId(nextHouses, preferred);
+        return {
+          ownerId: userId,
+          houses: nextHouses,
+          selectedHouseId: nextId,
+          loading: false,
+          error: '',
+        };
+      });
+    },
+    [isLandlord, userId],
   );
 
   const selectHouse = useCallback(
     async (maNhaTro: number) => {
+      if (!isLandlord || userId === null) return;
       selectedIdRef.current = maNhaTro;
-      setSelectedHouseId(maNhaTro);
+      setState((prev) => ({
+        ...(prev.ownerId === userId ? prev : INITIAL_STATE),
+        ownerId: userId,
+        selectedHouseId: maNhaTro,
+      }));
+      lastPersistedRef.current = { ownerId: userId, houseId: maNhaTro };
       await persistSelectedHouseId(userId, maNhaTro);
     },
-    [userId],
+    [isLandlord, userId],
   );
+
+  useEffect(() => {
+    if (!isActiveLandlord || state.ownerId !== userId || state.loading) return;
+    selectedIdRef.current = state.selectedHouseId;
+    if (
+      lastPersistedRef.current?.ownerId === userId &&
+      lastPersistedRef.current?.houseId === state.selectedHouseId
+    ) {
+      return;
+    }
+    lastPersistedRef.current = { ownerId: userId, houseId: state.selectedHouseId };
+    void persistSelectedHouseId(userId, state.selectedHouseId);
+  }, [isActiveLandlord, state.loading, state.ownerId, state.selectedHouseId, userId]);
+
+  const effectiveHouses = useMemo(
+    () => (isActiveLandlord && state.ownerId === userId ? state.houses : []),
+    [isActiveLandlord, state.houses, state.ownerId, userId],
+  );
+  const effectiveSelectedId =
+    isActiveLandlord && state.ownerId === userId ? state.selectedHouseId : null;
+  const effectiveLoading =
+    isActiveLandlord && (state.ownerId !== userId || state.loading);
+  const effectiveError =
+    isActiveLandlord && state.ownerId === userId ? state.error : '';
+  const effectiveSwitcherVisible =
+    isActiveLandlord && switcherState.ownerId === userId && switcherState.open;
 
   const selectedHouse = useMemo(
-    () => houses.find((item) => item.maNhaTro === selectedHouseId) ?? null,
-    [houses, selectedHouseId],
+    () => effectiveHouses.find((item) => item.maNhaTro === effectiveSelectedId) ?? null,
+    [effectiveHouses, effectiveSelectedId],
   );
 
-  const openSwitcher = useCallback(() => setSwitcherVisible(true), []);
-  const closeSwitcher = useCallback(() => setSwitcherVisible(false), []);
+  const openSwitcher = useCallback(() => {
+    if (!isActiveLandlord) return;
+    setSwitcherState({ ownerId: userId, open: true });
+  }, [isActiveLandlord, userId]);
+
+  const closeSwitcher = useCallback(() => {
+    setSwitcherState((prev) => (prev.open ? { ownerId: userId, open: false } : prev));
+  }, [userId]);
 
   const value = useMemo<NhaTroContextValue>(
     () => ({
-      houses,
+      houses: effectiveHouses,
       selectedHouse,
-      selectedHouseId,
-      loading,
-      error,
-      switcherVisible,
+      selectedHouseId: effectiveSelectedId,
+      loading: effectiveLoading,
+      error: effectiveError,
+      switcherVisible: effectiveSwitcherVisible,
       openSwitcher,
       closeSwitcher,
       refreshHouses,
       selectHouse,
+      upsertHouseCache,
+      removeHouseCache,
     }),
     [
-      houses,
+      effectiveHouses,
       selectedHouse,
-      selectedHouseId,
-      loading,
-      error,
-      switcherVisible,
+      effectiveSelectedId,
+      effectiveLoading,
+      effectiveError,
+      effectiveSwitcherVisible,
       openSwitcher,
       closeSwitcher,
       refreshHouses,
       selectHouse,
+      upsertHouseCache,
+      removeHouseCache,
     ],
   );
 
-  return <NhaTroContext.Provider value={value}>{children}</NhaTroContext.Provider>;
-}
-
-export function NhaTroProvider({ children }: PropsWithChildren) {
-  const { session } = useAuth();
-  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
-  const userId = session?.taiKhoan.maTaiKhoan ?? null;
-
-  if (!isLandlord || userId === null) {
-    return (
-      <NhaTroContext.Provider value={DEFAULT_VALUE}>
-        {children}
-      </NhaTroContext.Provider>
-    );
-  }
-
   return (
-    <NhaTroSessionProvider key={userId} userId={userId}>
+    <NhaTroContext.Provider value={isActiveLandlord ? value : DEFAULT_VALUE}>
       {children}
-    </NhaTroSessionProvider>
+    </NhaTroContext.Provider>
   );
 }
 

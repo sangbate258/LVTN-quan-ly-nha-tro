@@ -4,7 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Screen, theme } from '@/components/auth-ui';
+import { Button, FormError, Screen, theme } from '@/components/auth-ui';
 import {
   Card,
   Chip,
@@ -28,10 +28,82 @@ import { formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 
 type StatusFilter = 'ALL' | TrangThaiSuCo;
 
+const SU_CO_FILTERS: readonly { value: StatusFilter; label: string }[] = [
+  { value: 'ALL', label: 'Tất cả' },
+  { value: TrangThaiSuCo.MOI, label: 'Mới' },
+  { value: TrangThaiSuCo.DANG_XU_LY, label: 'Đang xử lý' },
+  { value: TrangThaiSuCo.HOAN_TAT, label: 'Hoàn tất' },
+  { value: TrangThaiSuCo.DA_HUY, label: 'Đã hủy' },
+];
+
+function SuCoStatusFilters({
+  statusFilter,
+  onChange,
+}: {
+  statusFilter: StatusFilter;
+  onChange: (value: StatusFilter) => void;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.filterScrollRow}
+    >
+      {SU_CO_FILTERS.map((f) => (
+        <Chip
+          key={f.value}
+          label={f.label}
+          selected={statusFilter === f.value}
+          onPress={() => onChange(f.value)}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+function SuCoCard({
+  item,
+  showHouseName = false,
+  onPress,
+}: {
+  item: SuCoDto;
+  showHouseName?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Card onPress={onPress}>
+      <View style={styles.cardHeader}>
+        <Text style={styles.roomTitle}>
+          {formatTenPhongDisplay(item.tenPhong)}
+          {showHouseName ? ` · ${item.tenNhaTro}` : ''}
+        </Text>
+        <StatusBadge meta={getSuCoStatusMeta(item.trangThai)} />
+      </View>
+      <Text numberOfLines={2} style={styles.descText}>
+        {item.moTa}
+      </Text>
+      <Text style={styles.metaText}>
+        Người báo: {item.nguoiBaoHoTen} · {formatDateTimeVi(item.ngayTao)}
+      </Text>
+      {item.chiPhi !== null && item.benChiuChiPhi ? (
+        <Text style={styles.costText}>
+          Chi phí: {formatVnd(item.chiPhi)} ({BEN_CHIU_LABEL[item.benChiuChiPhi]})
+        </Text>
+      ) : null}
+    </Card>
+  );
+}
+
 function LandlordSuCoTabScreen() {
   const router = useRouter();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId, loading: houseLoading } = useNhaTro();
+  const {
+    selectedHouse,
+    selectedHouseId,
+    loading: houseLoading = false,
+    error: houseError = '',
+    refreshHouses,
+  } = useNhaTro();
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [items, setItems] = useState<SuCoDto[]>([]);
@@ -115,7 +187,11 @@ function LandlordSuCoTabScreen() {
         />
       ) : null}
 
-      {selectedHouse === null && !houseLoading ? (
+      {selectedHouse === null && !houseLoading && houseError ? (
+        <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
+      ) : null}
+
+      {selectedHouse === null && !houseLoading && !houseError ? (
         <EmptyBox
           icon={{ ios: 'exclamationmark.circle', android: 'report_problem' }}
           title="Chưa có nhà trọ"
@@ -131,38 +207,19 @@ function LandlordSuCoTabScreen() {
 
       {selectedHouse !== null ? (
         <>
+          {houseError ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={houseError} />
+              <Button
+                title="Thử lại tải nhà trọ"
+                secondary
+                compact
+                onPress={() => void refreshHouses?.()}
+              />
+            </View>
+          ) : null}
           {statusFilter !== 'ALL' || visibleItems.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.filterScrollRow}
-            >
-              <Chip
-                label="Tất cả"
-                selected={statusFilter === 'ALL'}
-                onPress={() => setStatusFilter('ALL')}
-              />
-              <Chip
-                label="Mới"
-                selected={statusFilter === TrangThaiSuCo.MOI}
-                onPress={() => setStatusFilter(TrangThaiSuCo.MOI)}
-              />
-              <Chip
-                label="Đang xử lý"
-                selected={statusFilter === TrangThaiSuCo.DANG_XU_LY}
-                onPress={() => setStatusFilter(TrangThaiSuCo.DANG_XU_LY)}
-              />
-              <Chip
-                label="Hoàn tất"
-                selected={statusFilter === TrangThaiSuCo.HOAN_TAT}
-                onPress={() => setStatusFilter(TrangThaiSuCo.HOAN_TAT)}
-              />
-              <Chip
-                label="Đã hủy"
-                selected={statusFilter === TrangThaiSuCo.DA_HUY}
-                onPress={() => setStatusFilter(TrangThaiSuCo.DA_HUY)}
-              />
-            </ScrollView>
+            <SuCoStatusFilters statusFilter={statusFilter} onChange={setStatusFilter} />
           ) : null}
 
           {effectiveLoading ? <LoadingBox /> : null}
@@ -180,26 +237,11 @@ function LandlordSuCoTabScreen() {
 
           {!effectiveLoading && !visibleError
             ? visibleItems.map((item) => (
-                <Card
+                <SuCoCard
                   key={item.maSuCo}
+                  item={item}
                   onPress={() => router.push(`/su-co/${item.maSuCo}`)}
-                >
-                  <View style={styles.cardHeader}>
-                    <Text style={styles.roomTitle}>{formatTenPhongDisplay(item.tenPhong)}</Text>
-                    <StatusBadge meta={getSuCoStatusMeta(item.trangThai)} />
-                  </View>
-                  <Text numberOfLines={2} style={styles.descText}>
-                    {item.moTa}
-                  </Text>
-                  <Text style={styles.metaText}>
-                    Người báo: {item.nguoiBaoHoTen} · {formatDateTimeVi(item.ngayTao)}
-                  </Text>
-                  {item.chiPhi !== null && item.benChiuChiPhi ? (
-                    <Text style={styles.costText}>
-                      Chi phí: {formatVnd(item.chiPhi)} ({BEN_CHIU_LABEL[item.benChiuChiPhi]})
-                    </Text>
-                  ) : null}
-                </Card>
+                />
               ))
             : null}
         </>
@@ -294,37 +336,7 @@ function TenantSuCoTabScreen() {
       ) : null}
 
       {statusFilter !== 'ALL' || visibleItems.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterScrollRow}
-        >
-          <Chip
-            label="Tất cả"
-            selected={statusFilter === 'ALL'}
-            onPress={() => setStatusFilter('ALL')}
-          />
-          <Chip
-            label="Mới"
-            selected={statusFilter === TrangThaiSuCo.MOI}
-            onPress={() => setStatusFilter(TrangThaiSuCo.MOI)}
-          />
-          <Chip
-            label="Đang xử lý"
-            selected={statusFilter === TrangThaiSuCo.DANG_XU_LY}
-            onPress={() => setStatusFilter(TrangThaiSuCo.DANG_XU_LY)}
-          />
-          <Chip
-            label="Hoàn tất"
-            selected={statusFilter === TrangThaiSuCo.HOAN_TAT}
-            onPress={() => setStatusFilter(TrangThaiSuCo.HOAN_TAT)}
-          />
-          <Chip
-            label="Đã hủy"
-            selected={statusFilter === TrangThaiSuCo.DA_HUY}
-            onPress={() => setStatusFilter(TrangThaiSuCo.DA_HUY)}
-          />
-        </ScrollView>
+        <SuCoStatusFilters statusFilter={statusFilter} onChange={setStatusFilter} />
       ) : null}
 
       {effectiveLoading ? <LoadingBox /> : null}
@@ -349,26 +361,12 @@ function TenantSuCoTabScreen() {
             const hasMultipleTenantHouses =
               new Set(visibleItems.map((item) => item.tenNhaTro)).size >= 2;
             return visibleItems.map((item) => (
-              <Card key={item.maSuCo} onPress={() => router.push(`/su-co/${item.maSuCo}`)}>
-                <View style={styles.cardHeader}>
-                  <Text style={styles.roomTitle}>
-                    {formatTenPhongDisplay(item.tenPhong)}
-                    {hasMultipleTenantHouses ? ` · ${item.tenNhaTro}` : ''}
-                  </Text>
-                  <StatusBadge meta={getSuCoStatusMeta(item.trangThai)} />
-                </View>
-                <Text numberOfLines={2} style={styles.descText}>
-                  {item.moTa}
-                </Text>
-                <Text style={styles.metaText}>
-                  Người báo: {item.nguoiBaoHoTen} · {formatDateTimeVi(item.ngayTao)}
-                </Text>
-                {item.chiPhi !== null && item.benChiuChiPhi ? (
-                  <Text style={styles.costText}>
-                    Chi phí: {formatVnd(item.chiPhi)} ({BEN_CHIU_LABEL[item.benChiuChiPhi]})
-                  </Text>
-                ) : null}
-              </Card>
+              <SuCoCard
+                key={item.maSuCo}
+                item={item}
+                showHouseName={hasMultipleTenantHouses}
+                onPress={() => router.push(`/su-co/${item.maSuCo}`)}
+              />
             ));
           })()
         : null}

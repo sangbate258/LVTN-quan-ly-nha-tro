@@ -102,14 +102,14 @@ export default function SignedInTabs() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!session) return;
+      if (!activeRole) return;
       let active = true;
       void listThongBao(request, { limit: 1 })
         .then((res) => {
           if (active) setUnreadState({ key: scopeKey, count: res.soChuaDoc });
         })
         .catch(() => undefined);
-      if (session.vaiTro === VaiTro.KHACH_THUE) {
+      if (activeRole === VaiTro.KHACH_THUE) {
         void listHopDongKhachThue(request)
           .then((res) => {
             if (!active) return;
@@ -123,7 +123,7 @@ export default function SignedInTabs() {
       return () => {
         active = false;
       };
-    }, [request, scopeKey, session]),
+    }, [activeRole, request, scopeKey]),
   );
 
   if (!session) return null;

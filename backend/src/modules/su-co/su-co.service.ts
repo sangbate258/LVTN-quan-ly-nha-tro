@@ -8,7 +8,7 @@ import {
 } from '@lvtn/shared';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
-import { toVnd } from '../../lib/money.js';
+import { formatVndPlain, toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
@@ -48,7 +48,6 @@ const suCoInclude = {
     select: {
       maTaiKhoan: true,
       hoTen: true,
-      soDienThoai: true,
     },
   },
   hinhAnh: {
@@ -392,7 +391,7 @@ export async function updateSuCoAsLandlord(
       INNER JOIN PHONG p ON p.maPhong = sc.maPhong
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
       WHERE sc.maSuCo = ${maSuCo}
-      FOR UPDATE
+      FOR UPDATE OF sc
     `;
     const first = locked[0];
     if (!first) {
@@ -489,9 +488,12 @@ export async function updateSuCoAsLandlord(
       );
     }
 
+    const completingNow =
+      existing.trangThai !== TrangThaiSuCo.HOAN_TAT && nextStatus === TrangThaiSuCo.HOAN_TAT;
+
     const costOrPayerChanged =
       finalBenChiu !== existingBenChiu || finalChiPhi !== existingChiPhi;
-    if (finalBenChiu === BenChiuChiPhi.KHACH_THUE && costOrPayerChanged) {
+    if (finalBenChiu === BenChiuChiPhi.KHACH_THUE && (costOrPayerChanged || completingNow)) {
       if (existing.maHopDong === null || !existing.hopDong) {
         throw new AppError(
           409,
@@ -507,9 +509,6 @@ export async function updateSuCoAsLandlord(
         );
       }
     }
-
-    const completingNow =
-      existing.trangThai !== TrangThaiSuCo.HOAN_TAT && nextStatus === TrangThaiSuCo.HOAN_TAT;
 
     const updated = await tx.suCo.update({
       where: { maSuCo },
@@ -530,7 +529,7 @@ export async function updateSuCoAsLandlord(
       nextStatus === TrangThaiSuCo.HOAN_TAT &&
       finalBenChiu === BenChiuChiPhi.KHACH_THUE &&
       finalChiPhi !== null &&
-      finalChiPhi !== existingChiPhi;
+      (finalChiPhi !== existingChiPhi || finalBenChiu !== existingBenChiu);
 
     if (statusChanged || customerCostUpdatedOnDone) {
       const recipients = activeTenantRecipientIds(updated.hopDong, maTaiKhoan);
@@ -540,7 +539,7 @@ export async function updateSuCoAsLandlord(
         const isDone = nextStatus === TrangThaiSuCo.HOAN_TAT;
         const costNote =
           isDone && finalChiPhi !== null && finalBenChiu === BenChiuChiPhi.KHACH_THUE
-            ? ` Chi phí khách chịu: ${new Intl.NumberFormat('vi-VN').format(finalChiPhi)} đ (sẽ tính vào phiếu kỳ tới).`
+            ? ` Chi phí khách chịu: ${formatVndPlain(finalChiPhi)} (sẽ tính vào phiếu kỳ tới).`
             : '';
         await createNotificationInTx(tx, {
           maNhaTro: updated.phong.maNhaTro,

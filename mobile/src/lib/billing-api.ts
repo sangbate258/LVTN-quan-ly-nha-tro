@@ -1,7 +1,9 @@
 import {
   BILLING_CONFIG,
+  CachTinhDichVu,
   HinhThucThanhToan,
   LoaiDichVu,
+  LoaiGhiNhanChiSo,
   LoaiKhoan,
   LoaiPhieu,
   TrangThaiDoiChieu,
@@ -10,14 +12,14 @@ import {
   type VietQrBank,
 } from '@lvtn/shared';
 
-import type { NhatKyThayDoiDto } from './contract-api';
+import { todayIsoLocal, type NhatKyThayDoiDto } from './contract-api';
 import { formatVnd, type RequestFn, type StatusMeta } from './property-api';
 
 export interface ChiSoRowDto {
   maChiSo: number;
   maPhong: number;
   maHopDong: number | null;
-  loaiGhiNhan: string;
+  loaiGhiNhan: LoaiGhiNhanChiSo;
   kyThang: string | null;
   ngayGhi: string;
   chiSoDien: number | null;
@@ -111,7 +113,7 @@ export interface ChiTietPhieuDto {
   chiSoCu: number | null;
   chiSoMoi: number | null;
   loaiKhoan: LoaiKhoan;
-  cachTinh: string | null;
+  cachTinh: CachTinhDichVu | null;
   loaiDichVu: LoaiDichVu | null;
   donViTinh: string | null;
   noiDung: string;
@@ -255,14 +257,31 @@ export interface CongNoResponse {
 
 export { BILLING_CONFIG, formatVnd };
 
-const VN_MONTH_FORMATTER = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Ho_Chi_Minh',
-  year: 'numeric',
-  month: '2-digit',
-});
-
 export function currentKyThangVN(): string {
-  return VN_MONTH_FORMATTER.format(new Date());
+  return todayIsoLocal().slice(0, 7);
+}
+
+export type InvoicePollChange =
+  | { kind: 'paid_full' }
+  | { kind: 'adjusted_settled' }
+  | { kind: 'partial_payment'; receivedAmount: number }
+  | { kind: 'amount_changed' }
+  | { kind: 'unchanged' };
+
+export function classifyInvoicePollChange(
+  prev: { tongTien: number; soDaTra: number; soConThieu: number },
+  next: { tongTien: number; soDaTra: number; soConThieu: number },
+): InvoicePollChange {
+  if (prev.soConThieu > 0 && next.soConThieu <= 0) {
+    return next.soDaTra > prev.soDaTra ? { kind: 'paid_full' } : { kind: 'adjusted_settled' };
+  }
+  if (next.soConThieu > 0 && next.soDaTra > prev.soDaTra) {
+    return { kind: 'partial_payment', receivedAmount: next.soDaTra - prev.soDaTra };
+  }
+  if (next.soConThieu !== prev.soConThieu) {
+    return { kind: 'amount_changed' };
+  }
+  return { kind: 'unchanged' };
 }
 
 export function shiftKyThang(kyThang: string, delta: number): string {
@@ -293,8 +312,8 @@ export function getPhieuStatusMeta(invoice: {
   soTienDu: number;
   daQuaHan: boolean;
   thieuChiSo: boolean;
-  loaiPhieu?: LoaiPhieu;
-  tongTien?: number;
+  loaiPhieu: LoaiPhieu;
+  tongTien: number;
 }): StatusMeta {
   if (invoice.trangThai === TrangThaiPhieuBaoPhi.NHAP) {
     if (invoice.thieuChiSo) {
@@ -328,14 +347,10 @@ export function getPhieuStatusMeta(invoice: {
       text: '#334155',
     };
   }
-  if (
-    invoice.loaiPhieu === LoaiPhieu.THANH_LY &&
-    typeof invoice.tongTien === 'number' &&
-    invoice.tongTien <= 0
-  ) {
-    if (invoice.tongTien < 0) {
+  if (invoice.loaiPhieu === LoaiPhieu.THANH_LY && invoice.tongTien <= 0) {
+    if (invoice.tongTien < 0 || invoice.soTienDu > 0) {
       return {
-        label: 'Đã tất toán · Cần hoàn cọc',
+        label: invoice.tongTien < 0 ? 'Đã tất toán · Cần hoàn cọc' : 'Đã tất toán · Cần hoàn tiền',
         bg: '#EEF4FF',
         border: '#BFDBFE',
         text: '#1746A2',
@@ -383,15 +398,21 @@ export function getPhieuStatusMeta(invoice: {
 export function isLiquidationRefundInvoice(inv: {
   loaiPhieu: LoaiPhieu;
   tongTien: number;
+  soTienDu?: number;
 }): boolean {
-  return inv.loaiPhieu === LoaiPhieu.THANH_LY && inv.tongTien < 0;
+  return (
+    inv.loaiPhieu === LoaiPhieu.THANH_LY &&
+    inv.tongTien <= 0 &&
+    (inv.tongTien < 0 || (inv.soTienDu ?? 0) > 0)
+  );
 }
 
 export function isLiquidationZeroSettlement(inv: {
   loaiPhieu: LoaiPhieu;
   tongTien: number;
+  soTienDu?: number;
 }): boolean {
-  return inv.loaiPhieu === LoaiPhieu.THANH_LY && inv.tongTien <= 0;
+  return inv.loaiPhieu === LoaiPhieu.THANH_LY && inv.tongTien === 0 && (inv.soTienDu ?? 0) === 0;
 }
 
 export function getInvoiceRefundAmount(inv: {
@@ -454,15 +475,6 @@ export function getDoiChieuStatusMeta(trangThai: TrangThaiDoiChieu): StatusMeta 
     text: '#334155',
   };
 }
-
-export const LOAI_KHOAN_LABEL: Record<LoaiKhoan, string> = {
-  [LoaiKhoan.TIEN_PHONG]: 'Tiền phòng',
-  [LoaiKhoan.DICH_VU]: 'Dịch vụ',
-  [LoaiKhoan.SU_CO]: 'Chi phí sự cố',
-  [LoaiKhoan.CONG_NO_CU]: 'Công nợ kỳ trước',
-  [LoaiKhoan.KHAU_TRU_COC]: 'Khấu trừ tiền cọc',
-  [LoaiKhoan.DIEU_CHINH]: 'Điều chỉnh',
-};
 
 export function listChiSo(request: RequestFn, maNhaTro: number, kyThang: string) {
   return request<ChiSoListResponse>(

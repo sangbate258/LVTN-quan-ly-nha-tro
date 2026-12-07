@@ -12,7 +12,7 @@ import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, Screen, theme } from '@/components/auth-ui';
+import { Body, Button, FormError, Screen, theme } from '@/components/auth-ui';
 import {
   Card,
   Chip,
@@ -158,6 +158,12 @@ function TenantHomeScreen() {
     <Screen title="Trang chủ" inTab>
       {loading && !state ? <LoadingBox label="Đang tải thông tin thuê phòng…" /> : null}
       {loadError && !state ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
+      {loadError && state ? (
+        <View style={{ gap: 8 }}>
+          <FormError message={loadError} />
+          <Button title="Thử lại" variant="secondary" compact onPress={reload} />
+        </View>
+      ) : null}
 
       {state && contracts.length === 0 ? (
         <EmptyBox
@@ -285,7 +291,8 @@ function TenantHomeScreen() {
                                 ? `Hạn thanh toán ${formatDateVi(latestInvoice.hanThanhToan)}`
                                 : `Tổng ${formatVnd(latestInvoice.tongTien)}`
                             }${
-                              unpaidInvoices.length > 1 || latestInvoice.soConThieu !== totalUnpaid
+                              latestInvoice.soConThieu > 0 &&
+                              (unpaidInvoices.length > 1 || latestInvoice.soConThieu !== totalUnpaid)
                                 ? ` · Thiếu ${formatVnd(latestInvoice.soConThieu)}`
                                 : ''
                             }`}
@@ -508,6 +515,17 @@ function LandlordHomeScreen() {
 
   return (
     <Screen title="Trang chủ" inTab>
+      {houseError ? (
+        <View style={{ gap: 8 }}>
+          <FormError message={houseError} />
+          <Button
+            title="Thử lại tải nhà trọ"
+            variant="secondary"
+            compact
+            onPress={() => void refreshHouses()}
+          />
+        </View>
+      ) : null}
       <Card tone="accent">
         <View style={styles.houseHeader}>
           <View style={styles.houseInfo}>
@@ -544,6 +562,12 @@ function LandlordHomeScreen() {
       {loadingSummary && !currentSummary ? <LoadingBox /> : null}
       {summaryError && !currentSummary && !loadingSummary ? (
         <ErrorRetryBox message={summaryError} onRetry={retrySummary} />
+      ) : null}
+      {summaryError && currentSummary && !loadingSummary ? (
+        <View style={{ gap: 8 }}>
+          <FormError message={summaryError} />
+          <Button title="Thử lại" variant="secondary" compact onPress={retrySummary} />
+        </View>
       ) : null}
 
       {currentSummary && stats ? (

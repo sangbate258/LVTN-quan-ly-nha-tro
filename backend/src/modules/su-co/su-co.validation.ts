@@ -5,25 +5,7 @@ import {
 } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidUploadPath } from '../../lib/upload.js';
-
-const optionalTrimmedText = (maxLen: number, label: string) =>
-  z
-    .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
-    .optional()
-    .transform((val, ctx) => {
-      if (val === undefined || val === null) {
-        return val;
-      }
-      const trimmed = val.trim();
-      if (trimmed.length === 0) {
-        return null;
-      }
-      if (trimmed.length > maxLen) {
-        ctx.addIssue({ code: 'custom', message: `${label} tối đa ${maxLen} ký tự.` });
-        return z.NEVER;
-      }
-      return trimmed;
-    });
+import { emptyToUndefined, optionalTrimmedText } from '../../lib/validation.js';
 
 export const createSuCoSchema = z.object({
   maPhong: z
@@ -43,7 +25,9 @@ export const createSuCoSchema = z.object({
       z
         .string({ error: 'Đường dẫn ảnh sự cố không hợp lệ.' })
         .trim()
-        .refine(isValidUploadPath, { message: 'Đường dẫn ảnh sự cố không hợp lệ.' }),
+        .refine((val) => isValidUploadPath(val, 'su-co'), {
+          message: 'Đường dẫn ảnh sự cố không hợp lệ.',
+        }),
     )
     .max(
       OPERATIONS_CONFIG.SU_CO_MAX_IMAGES,
@@ -53,9 +37,6 @@ export const createSuCoSchema = z.object({
 });
 
 export type CreateSuCoInput = z.infer<typeof createSuCoSchema>;
-
-const emptyToUndefined = (v: unknown) =>
-  typeof v === 'string' && v.trim() === '' ? undefined : v;
 
 export const listSuCoQuerySchema = z.object({
   trangThai: z.preprocess(emptyToUndefined, z.enum(TrangThaiSuCo).optional()),

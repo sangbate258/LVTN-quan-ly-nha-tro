@@ -2,7 +2,7 @@ import type { LoaiThongBao } from '@lvtn/shared';
 import { registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
 import { getPushSender, type PushPayload } from '../../lib/push.js';
 
-export interface CreateNotificationInput {
+interface CreateNotificationInput {
   maNhaTro: number;
   loaiThongBao: LoaiThongBao;
   tieuDe: string;
@@ -11,7 +11,7 @@ export interface CreateNotificationInput {
   recipientAccountIds: number[];
 }
 
-export async function dispatchPushBestEffort(tokens: string[], payload: PushPayload): Promise<void> {
+async function dispatchPushBestEffort(tokens: string[], payload: PushPayload): Promise<void> {
   const uniqueTokens = Array.from(
     new Set(tokens.map((token) => token.trim()).filter((token) => token.length > 0)),
   );

@@ -1,6 +1,13 @@
 import type { Prisma } from '../../generated/prisma/client.js';
 import { AppError } from './errors.js';
 
+const VND_NUMBER_FORMATTER = new Intl.NumberFormat('vi-VN');
+
+/** Định dạng số tiền nguyên đồng kiểu 1.500.000 đ để ghi nội dung thông báo. */
+export function formatVndPlain(amount: number): string {
+  return `${VND_NUMBER_FORMATTER.format(amount)} đ`;
+}
+
 /** Chuyển giá trị tiền Decimal(15,0) từ Prisma sang số nguyên đồng (không dùng tính toán số thực). */
 export function toVnd(value: Prisma.Decimal | number | string | bigint): number {
   const num = Number(value.toString());

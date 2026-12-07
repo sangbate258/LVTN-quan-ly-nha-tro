@@ -1,36 +1,11 @@
 import { LoaiKhoanThuChi, OPERATIONS_CONFIG } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly } from '../../lib/date.js';
-
-const optionalTrimmedText = (maxLen: number, label: string) =>
-  z
-    .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
-    .optional()
-    .transform((val, ctx) => {
-      if (val === undefined || val === null) {
-        return val;
-      }
-      const trimmed = val.trim();
-      if (trimmed.length === 0) {
-        return null;
-      }
-      if (trimmed.length > maxLen) {
-        ctx.addIssue({ code: 'custom', message: `${label} tối đa ${maxLen} ký tự.` });
-        return z.NEVER;
-      }
-      return trimmed;
-    });
-
-const isoDateRequired = (label: string) =>
-  z
-    .string({ error: `Vui lòng chọn ${label.toLowerCase()}.` })
-    .trim()
-    .refine(isValidIsoDateOnly, {
-      message: `${label} phải có định dạng YYYY-MM-DD hợp lệ.`,
-    });
-
-const emptyToUndefined = (v: unknown) =>
-  typeof v === 'string' && v.trim() === '' ? undefined : v;
+import {
+  emptyToUndefined,
+  isoDateOnlySchema,
+  optionalTrimmedText,
+} from '../../lib/validation.js';
 
 export const createThuChiSchema = z.object({
   loai: z.enum(LoaiKhoanThuChi, {
@@ -49,7 +24,7 @@ export const createThuChiSchema = z.object({
     .int('Số tiền phải là số nguyên đồng.')
     .min(1, 'Số tiền phải lớn hơn 0 đồng.')
     .max(999_999_999_999, 'Số tiền vượt quá giới hạn.'),
-  ngayPhatSinh: isoDateRequired('Ngày phát sinh'),
+  ngayPhatSinh: isoDateOnlySchema('Ngày phát sinh'),
   ghiChu: optionalTrimmedText(OPERATIONS_CONFIG.THU_CHI_GHI_CHU_MAX_LENGTH, 'Ghi chú'),
 });
 
@@ -77,7 +52,7 @@ export const updateThuChiSchema = z
       .min(1, 'Số tiền phải lớn hơn 0 đồng.')
       .max(999_999_999_999, 'Số tiền vượt quá giới hạn.')
       .optional(),
-    ngayPhatSinh: isoDateRequired('Ngày phát sinh').optional(),
+    ngayPhatSinh: isoDateOnlySchema('Ngày phát sinh').optional(),
     ghiChu: optionalTrimmedText(OPERATIONS_CONFIG.THU_CHI_GHI_CHU_MAX_LENGTH, 'Ghi chú'),
   })
   .refine(

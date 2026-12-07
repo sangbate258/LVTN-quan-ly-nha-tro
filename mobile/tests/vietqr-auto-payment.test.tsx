@@ -114,6 +114,8 @@ function buildDetailDto(soConThieu: number, soDaTra: number, soTienDu = 0): Phie
 describe('Reconciliation labels & SCR-56 VietQR live auto-polling', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetPhieuVietQr.mockReset();
+    mockGetPhieuDetail.mockReset();
     jest.useFakeTimers();
   });
 
@@ -174,5 +176,128 @@ describe('Reconciliation labels & SCR-56 VietQR live auto-polling', () => {
     });
     expect(screen.getAllByText('6.000 đ').length).toBeGreaterThanOrEqual(1);
     expect(mockGetPhieuVietQr).toHaveBeenCalledTimes(2);
+  });
+
+  test('SCR-56 giữ màn hình Đã thanh toán khi focus lại và không nhầm giảm giá của Chủ trọ thành tiền khách chuyển', async () => {
+    mockGetPhieuVietQr
+      .mockResolvedValueOnce(buildQrDto(10000, 0))
+      .mockResolvedValueOnce(buildQrDto(7000, 0))
+      .mockResolvedValueOnce(buildQrDto(12000, 0));
+
+    // Lần poll 1: Chủ trọ giảm giá còn 7.000 đ (soDaTra vẫn = 0)
+    // Lần poll 2: Chủ trọ điều chỉnh tăng lên 12.000 đ (soDaTra vẫn = 0)
+    // Lần poll 3: Khách thanh toán đủ 12.000 đ
+    mockGetPhieuDetail
+      .mockResolvedValueOnce({ ...buildDetailDto(7000, 0), tongTien: 7000 })
+      .mockResolvedValueOnce({ ...buildDetailDto(12000, 0), tongTien: 12000 })
+      .mockResolvedValueOnce({ ...buildDetailDto(0, 12000), tongTien: 12000 });
+
+    const rendered = await render(<VietQrPaymentScreen />);
+    await waitFor(() => {
+      expect(screen.getAllByText('10.000 đ').length).toBeGreaterThanOrEqual(1);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Phiếu vừa được Chủ trọ điều chỉnh. Mã QR và số tiền đã cập nhật theo số còn thiếu mới (7.000 đ).',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText(/Đã nhận/)).toBeNull();
+
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Phiếu vừa được Chủ trọ điều chỉnh. Mã QR và số tiền đã cập nhật theo số còn thiếu mới (12.000 đ).',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.getAllByText('12.000 đ').length).toBeGreaterThanOrEqual(1);
+
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Đã thanh toán thành công!')).toBeTruthy();
+    });
+
+    // Giả lập quay lại / re-render màn hình khi đã thanh toán: không gọi lại getPhieuVietQr để ghi đè màn hình đã thanh toán
+    await rendered.rerender(<VietQrPaymentScreen />);
+    expect(screen.getByText('Đã thanh toán thành công!')).toBeTruthy();
+    expect(mockGetPhieuVietQr).toHaveBeenCalledTimes(3);
+  });
+
+  test('SCR-56 hiển thị thông điệp trung lập nếu Chủ trọ điều chỉnh phiếu về 0 đ', async () => {
+    mockGetPhieuVietQr.mockResolvedValueOnce(buildQrDto(10000, 0));
+    mockGetPhieuDetail.mockResolvedValueOnce({ ...buildDetailDto(0, 0), tongTien: 0 });
+
+    await render(<VietQrPaymentScreen />);
+    await waitFor(() => {
+      expect(screen.getAllByText('10.000 đ').length).toBeGreaterThanOrEqual(1);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Phiếu đã được điều chỉnh tất toán')).toBeTruthy();
+    });
+    expect(screen.queryByText('Đã thanh toán thành công!')).toBeNull();
+  });
+
+  test('SCR-56 xóa thông báo nhận một phần và hiện lỗi khi poll thấy phiếu DA_CHUYEN_THANH_LY', async () => {
+    mockGetPhieuVietQr
+      .mockResolvedValueOnce(buildQrDto(10000, 0))
+      .mockResolvedValueOnce(buildQrDto(6000, 4000));
+    mockGetPhieuDetail
+      .mockResolvedValueOnce(buildDetailDto(6000, 4000))
+      .mockResolvedValueOnce({
+        ...buildDetailDto(6000, 4000),
+        trangThai: TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
+      });
+
+    await render(<VietQrPaymentScreen />);
+    await waitFor(() => {
+      expect(screen.getAllByText('10.000 đ').length).toBeGreaterThanOrEqual(1);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Đã nhận 4.000 đ! Mã QR và số tiền đã cập nhật theo số còn thiếu mới (6.000 đ).',
+        ),
+      ).toBeTruthy();
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Phiếu này đã được chuyển vào phiếu thanh lý, vui lòng thanh toán tại phiếu thanh lý.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText(/Đã nhận/)).toBeNull();
+    expect(screen.queryByText('Đã thanh toán thành công!')).toBeNull();
   });
 });

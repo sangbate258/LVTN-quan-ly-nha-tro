@@ -62,7 +62,14 @@ function formatDeleteMessage(service: DichVuDto): string {
 export default function DichVuListScreen() {
   const router = useRouter();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId, refreshHouses } = useNhaTro();
+  const {
+    selectedHouse,
+    selectedHouseId,
+    houses = [],
+    loading: houseLoading = false,
+    error: houseError = '',
+    refreshHouses,
+  } = useNhaTro();
   const { busy, error: actionError, run, setError: setActionError } = useAuthAction();
 
   const [dataState, setDataState] = useState<{
@@ -141,15 +148,17 @@ export default function DichVuListScreen() {
       .finally(() => setLoading(false));
   }
 
-  async function reloadServicesPromise() {
+  async function reloadServicesPromise(): Promise<boolean> {
     try {
       const res = await fetchServices();
       setDataState(res);
       setSettledHouseId(res.houseId);
       setLoadError('');
+      return true;
     } catch (err) {
       setSettledHouseId(selectedHouseId);
       setLoadError(errorMessage(err));
+      return false;
     }
   }
 
@@ -159,8 +168,12 @@ export default function DichVuListScreen() {
     setServiceToStop(null);
     void run(async () => {
       await ngungDichVu(request, target.maDichVu);
-      await reloadServicesPromise();
-      setStatusMessage(`Đã tạm ngừng dịch vụ "${target.tenDichVu}".`);
+      const refreshed = await reloadServicesPromise();
+      setStatusMessage(
+        refreshed
+          ? `Đã tạm ngừng dịch vụ "${target.tenDichVu}".`
+          : `Đã tạm ngừng dịch vụ "${target.tenDichVu}", nhưng không thể tải lại danh sách mới nhất.`,
+      );
     });
   }
 
@@ -169,8 +182,12 @@ export default function DichVuListScreen() {
     setStatusMessage('');
     void run(async () => {
       await moLaiDichVu(request, target.maDichVu);
-      await reloadServicesPromise();
-      setStatusMessage(`Đã mở lại dịch vụ "${target.tenDichVu}".`);
+      const refreshed = await reloadServicesPromise();
+      setStatusMessage(
+        refreshed
+          ? `Đã mở lại dịch vụ "${target.tenDichVu}".`
+          : `Đã mở lại dịch vụ "${target.tenDichVu}", nhưng không thể tải lại danh sách mới nhất.`,
+      );
     });
   }
 
@@ -180,14 +197,32 @@ export default function DichVuListScreen() {
     setServiceToDelete(null);
     void run(async () => {
       const res = await deleteDichVu(request, target.maDichVu);
-      if (selectedHouseId !== null) await refreshHouses(selectedHouseId);
-      await reloadServicesPromise();
-      setStatusMessage(
+      if (selectedHouseId !== null) await refreshHouses?.(selectedHouseId);
+      const refreshed = await reloadServicesPromise();
+      const baseMsg =
         res.soHopDongDaGo > 0
           ? `Đã xóa dịch vụ "${target.tenDichVu}" và gỡ khỏi ${res.soHopDongDaGo} hợp đồng đang thuê.`
-          : `Đã xóa dịch vụ "${target.tenDichVu}".`,
+          : `Đã xóa dịch vụ "${target.tenDichVu}".`;
+      setStatusMessage(
+        refreshed ? baseMsg : `${baseMsg} (Không thể tải lại danh sách mới nhất.)`,
       );
     });
+  }
+
+  if (houseLoading && houses.length === 0 && !selectedHouse) {
+    return (
+      <Screen title="Dịch vụ & đơn giá" hideTitle>
+        <LoadingBox label="Đang tải danh sách nhà trọ…" />
+      </Screen>
+    );
+  }
+
+  if (houseError && !selectedHouse) {
+    return (
+      <Screen title="Dịch vụ & đơn giá" hideTitle>
+        <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
+      </Screen>
+    );
   }
 
   if (!selectedHouse) {
@@ -215,12 +250,29 @@ export default function DichVuListScreen() {
       <Button title="Thêm dịch vụ" onPress={() => router.push('/dich-vu/them')} />
       <FormStatus message={statusMessage} />
       <FormError message={actionError} />
+      {houseError ? (
+        <>
+          <FormError message={houseError} />
+          <Button
+            title="Thử lại tải nhà trọ"
+            variant="secondary"
+            compact
+            onPress={() => void refreshHouses?.()}
+          />
+        </>
+      ) : null}
 
       {(loading || isPendingHouse) && currentServices.length === 0 ? (
         <LoadingBox label="Đang tải danh sách dịch vụ…" />
       ) : null}
       {loadError && !isPendingHouse && currentServices.length === 0 ? (
         <ErrorRetryBox message={loadError} onRetry={reloadServices} />
+      ) : null}
+      {loadError && !isPendingHouse && currentServices.length > 0 ? (
+        <>
+          <FormError message={loadError} />
+          <Button title="Thử lại tải dịch vụ" variant="secondary" compact onPress={reloadServices} />
+        </>
       ) : null}
 
       {!loading && !isPendingHouse && !loadError && currentServices.length === 0 ? (
@@ -343,15 +395,17 @@ export default function DichVuListScreen() {
         service={editingService}
         activeRooms={currentRooms}
         onCancel={() => setEditingService(null)}
-        onSaved={(updated) => {
+        onSaved={async (updated) => {
           setEditingService(null);
           const missing = updated.phongThieuChiSoBanDau ?? [];
-          setStatusMessage(
+          const refreshed = await reloadServicesPromise();
+          const baseMsg =
             missing.length > 0
               ? `Đã cập nhật dịch vụ "${updated.tenDichVu}". Lưu ý: ${missing.join(', ')} chưa có chỉ số ban đầu, hãy bổ sung trong Cập nhật hợp đồng.`
-              : `Đã cập nhật dịch vụ "${updated.tenDichVu}".`,
+              : `Đã cập nhật dịch vụ "${updated.tenDichVu}".`;
+          setStatusMessage(
+            refreshed ? baseMsg : `${baseMsg} (Không thể tải lại danh sách mới nhất.)`,
           );
-          void reloadServicesPromise();
         }}
       />
 

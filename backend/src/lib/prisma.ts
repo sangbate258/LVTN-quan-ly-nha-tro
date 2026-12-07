@@ -18,13 +18,24 @@ const basePrisma = new PrismaClient({ adapter });
 type PostCommitHook = () => void | Promise<void>;
 const txPostCommitStorage = new AsyncLocalStorage<PostCommitHook[]>();
 
+function runHookSafely(hook: PostCommitHook): void {
+  void Promise.resolve()
+    .then(() => hook())
+    .catch((err: unknown) => {
+      console.error(
+        '[POST_COMMIT_HOOK_ERROR]',
+        err instanceof Error ? err.message : 'Unknown post-commit hook error',
+      );
+    });
+}
+
 /** Đăng ký tác vụ phụ (như gửi push) chỉ chạy sau khi transaction hiện tại commit thành công. */
 export function registerPostCommitHook(hook: PostCommitHook): void {
   const hooks = txPostCommitStorage.getStore();
   if (hooks) {
     hooks.push(hook);
   } else {
-    void Promise.resolve(hook());
+    runHookSafely(hook);
   }
 }
 
@@ -38,7 +49,7 @@ const wrappedTransaction = (async (arg: unknown, options?: unknown) => {
       ),
     );
     for (const hook of hooks) {
-      void Promise.resolve(hook());
+      runHookSafely(hook);
     }
     return result;
   }

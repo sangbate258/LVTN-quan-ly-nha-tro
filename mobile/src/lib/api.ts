@@ -238,13 +238,14 @@ export function createSessionClient(persist: (session: Session | null) => Promis
 
   async function setSession(next: Session | null) {
     generation++;
+    refreshInFlight = undefined;
     await save(next);
   }
 
   function refresh(refreshToken: string) {
     if (refreshInFlight) return refreshInFlight;
     const startedAt = generation;
-    refreshInFlight = authRequest<Session>('/refresh', { refreshToken })
+    const pending = authRequest<Session>('/refresh', { refreshToken })
       .then(async (next) => {
         if (startedAt === generation) await save(next);
         return next;
@@ -256,8 +257,13 @@ export function createSessionClient(persist: (session: Session | null) => Promis
         }
         throw error;
       })
-      .finally(() => { refreshInFlight = undefined; });
-    return refreshInFlight;
+      .finally(() => {
+        if (refreshInFlight === pending) {
+          refreshInFlight = undefined;
+        }
+      });
+    refreshInFlight = pending;
+    return pending;
   }
 
   async function authenticated<T>(send: (current: Session) => Promise<T>) {
@@ -292,11 +298,14 @@ export function createSessionClient(persist: (session: Session | null) => Promis
     uploadImage(asset: PickedImageAsset, folder: UploadFolder = 'hop-dong') {
       return authenticated((current) => apiUploadImage(asset, folder, current.accessToken));
     },
-    refreshMe() {
-      return updateSession(async (current) => {
-        const taiKhoan = await apiRequest<Account>('/api/account/me', undefined, current.accessToken, 'GET');
-        return { ...current, taiKhoan };
-      });
+    async refreshMe() {
+      const startedAt = generation;
+      const taiKhoan = await authenticated((current) =>
+        apiRequest<Account>('/api/account/me', undefined, current.accessToken, 'GET'),
+      );
+      if (startedAt === generation && session) {
+        await save({ ...session, taiKhoan });
+      }
     },
     updateProfile(hoTen: string) {
       return updateSession(async (current) => {
@@ -342,14 +351,14 @@ export function createSessionClient(persist: (session: Session | null) => Promis
     async signOut() {
       const current = session;
       generation++;
-      try {
-        if (current) {
+      refreshInFlight = undefined;
+      await save(null);
+      if (current) {
+        try {
           await apiRequest('/api/auth/logout', {}, current.accessToken);
+        } catch {
+          // Luôn đăng xuất được trên thiết bị ngay cả khi mất mạng hoặc phiên đã hết hạn.
         }
-      } catch {
-        // Luôn đăng xuất được trên thiết bị ngay cả khi mất mạng hoặc phiên đã hết hạn.
-      } finally {
-        await save(null);
       }
     },
   };

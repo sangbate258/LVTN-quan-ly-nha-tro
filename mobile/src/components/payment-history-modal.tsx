@@ -2,10 +2,9 @@
 import { HinhThucThanhToan } from '@lvtn/shared';
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, theme } from '@/components/auth-ui';
+import { Body, Button, DialogModal, theme } from '@/components/auth-ui';
 import { ImageViewerModal, ModalOverlayHost } from '@/components/image-attachment-list';
 import {
   Card,
@@ -61,21 +60,32 @@ function PaymentHistoryContent({
   }, [maPhieu, reloadKey, request]);
 
   return (
-    <Modal
-      visible
-      transparent
+    <DialogModal
+      maxWidth={480}
+      scrollable={false}
+      avoidKeyboard={false}
+      fixedLayout
+      dialogStyle={styles.dialogLimit}
       onRequestClose={() => {
         if (dismissOverlayRef.current()) return;
         onClose();
       }}
-    >
-      <SafeAreaView style={styles.overlay}>
+      wrapHost={(content) => (
         <ModalOverlayHost dismissRef={dismissOverlayRef}>
-          <View style={styles.center}>
-            <View accessibilityViewIsModal style={styles.dialog}>
-              <Text accessibilityRole="header" style={styles.title}>
-                Lịch sử thanh toán
-              </Text>
+          {content}
+          {previewPath ? (
+            <ImageViewerModal
+              uris={[previewPath]}
+              initialIndex={0}
+              onClose={() => setPreviewPath(null)}
+            />
+          ) : null}
+        </ModalOverlayHost>
+      )}
+    >
+      <Text accessibilityRole="header" style={styles.title}>
+        Lịch sử thanh toán
+      </Text>
 
               {loading ? (
                 <LoadingBox label="Đang tải lịch sử thanh toán…" />
@@ -150,20 +160,8 @@ function PaymentHistoryContent({
                 </ScrollView>
               ) : null}
 
-              <Button title="Đóng" secondary onPress={onClose} />
-            </View>
-          </View>
-
-          {previewPath ? (
-            <ImageViewerModal
-              uris={[previewPath]}
-              initialIndex={0}
-              onClose={() => setPreviewPath(null)}
-            />
-          ) : null}
-        </ModalOverlayHost>
-      </SafeAreaView>
-    </Modal>
+      <Button title="Đóng" secondary onPress={onClose} />
+    </DialogModal>
   );
 }
 
@@ -180,23 +178,12 @@ export function PaymentHistoryModal({
   return <PaymentHistoryContent key={maPhieu} maPhieu={maPhieu} onClose={onClose} />;
 }
 
-const { color, space } = theme;
+const { color } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
-  dialog: {
-    width: '100%',
-    maxWidth: 480,
-    maxHeight: '88%',
-    borderRadius: theme.radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.medium,
-    ...theme.shadow.modal,
-  },
+  dialogLimit: { maxHeight: '88%' },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
   list: { flexGrow: 0, maxHeight: 450 },
-  listContent: { gap: space.small },
+  listContent: { gap: theme.space.small },
   rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   amount: { fontSize: 17, fontWeight: '700', color: color.text },
   rejectReason: { fontSize: 14, color: color.error, fontWeight: '600' },

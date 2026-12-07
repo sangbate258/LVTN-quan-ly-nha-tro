@@ -1,29 +1,7 @@
 import { TrangThaiPhong } from '@lvtn/shared';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors.js';
-
-function optionalTrimmedText(maxLen: number, label: string) {
-  return z
-    .union([z.string({ error: `${label} phải là chuỗi.` }), z.null()])
-    .optional()
-    .transform((val, ctx) => {
-      if (val === undefined || val === null) {
-        return val;
-      }
-      const trimmed = val.trim();
-      if (trimmed.length === 0) {
-        return null;
-      }
-      if (trimmed.length > maxLen) {
-        ctx.addIssue({
-          code: 'custom',
-          message: `${label} tối đa ${maxLen} ký tự.`,
-        });
-        return z.NEVER;
-      }
-      return trimmed;
-    });
-}
+import { emptyToUndefined, optionalTrimmedText } from '../../lib/validation.js';
 
 const tenPhongField = z
   .string({ error: 'Vui lòng nhập tên phòng.' })
@@ -64,7 +42,7 @@ const ghiChuField = optionalTrimmedText(255, 'Ghi chú phòng');
 
 export const listPhongQuerySchema = z.object({
   trangThai: z.preprocess(
-    (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+    emptyToUndefined,
     z
       .enum(
         [

@@ -1,3 +1,5 @@
+import { BILLING_CONFIG } from '@lvtn/shared';
+
 const VN_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Ho_Chi_Minh',
   year: 'numeric',
@@ -51,7 +53,7 @@ export function dayOfMonthDateOnly(ymd: string): number {
 
 /** Kiểm tra chuỗi kỳ tháng YYYY-MM (01..12) hợp lệ. */
 export function isValidKyThang(value: string): boolean {
-  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+  return BILLING_CONFIG.KY_THANG_REGEX.test(value);
 }
 
 /** Cộng/trừ số tháng trên chuỗi YYYY-MM. */
@@ -74,6 +76,13 @@ export function formatKyThangVi(kyThang: string): string {
   const [y, m] = kyThang.split('-');
   if (!y || !m) return kyThang;
   return `Tháng ${m}/${y}`;
+}
+
+/** Định dạng chuỗi ngày YYYY-MM-DD sang DD/MM/YYYY để hiển thị cho người dùng. */
+export function formatDateVi(ymd: string): string {
+  const [y, m, d] = ymd.split('-');
+  if (!y || !m || !d) return ymd;
+  return `${d}/${m}/${y}`;
 }
 
 /** Parse thời điểm giao dịch (ISO có offset hoặc 'YYYY-MM-DD HH:mm:ss' theo +07:00 của SePay). */

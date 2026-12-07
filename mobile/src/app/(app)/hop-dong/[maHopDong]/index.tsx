@@ -15,7 +15,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
 import {
   Card,
-  DangerButton,
   ErrorRetryBox,
   InfoBanner,
   KeyValueRow,
@@ -542,8 +541,9 @@ export default function HopDongDetailScreen() {
             })()}
 
             {isActive && !contract.phieuThanhLy && (contract.ngayDuKienTra || contract.ngayChamDut) ? (
-              <DangerButton
+              <Button
                 title="Hủy báo trả phòng"
+                variant="danger"
                 disabled={cancellingCheckout}
                 onPress={() => setCancelConfirmOpen(true)}
               />

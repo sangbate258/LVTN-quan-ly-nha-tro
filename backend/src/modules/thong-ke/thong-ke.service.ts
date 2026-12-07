@@ -8,6 +8,7 @@ import {
   TrangThaiSuCo,
   TrangThaiThanhToan,
 } from '@lvtn/shared';
+import { Prisma } from '../../../generated/prisma/client.js';
 import {
   dateToIsoDateOnly,
   isoDateOnlyToDate,
@@ -17,7 +18,6 @@ import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import { prisma } from '../../lib/prisma.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
-import { computeInvoiceAmounts } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
 import type { ThongKeQuery } from './thong-ke.validation.js';
 
 export interface ThongKePhongDto {
@@ -173,47 +173,117 @@ export async function getThongKe(
   const inPeriodDateOnly = (iso: string) =>
     (!tuNgay || iso >= tuNgay) && (!denNgay || iso <= denNgay);
 
-  const [invoices, khoanThuChiRows, landlordIncidentRows, activeContracts, rooms, openIncidentCount] =
-    await Promise.all([
-      prisma.phieuBaoPhi.findMany({
-        where: {
-          hopDong: { phong: { maNhaTro: { in: houseIds } } },
-          trangThai: {
-            in: [
-              TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
-              TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
-            ],
+  const confirmedTimeRange = {
+    ...(startUtc ? { gte: startUtc } : {}),
+    ...(endUtc ? { lte: endUtc } : {}),
+  };
+  const confirmedPaymentFilter =
+    startUtc || endUtc
+      ? {
+          trangThai: TrangThaiThanhToan.DA_XAC_NHAN,
+          OR: [
+            { thoiDiemXacNhan: confirmedTimeRange },
+            { thoiDiemXacNhan: null, thoiDiemTao: confirmedTimeRange },
+          ],
+        }
+      : { trangThai: TrangThaiThanhToan.DA_XAC_NHAN };
+
+  const issuedDateFilter =
+    tuNgay || denNgay
+      ? {
+          not: null,
+          ...(tuNgay ? { gte: isoDateOnlyToDate(tuNgay) } : {}),
+          ...(denNgay ? { lte: isoDateOnlyToDate(denNgay) } : {}),
+        }
+      : { not: null };
+
+  const [
+    invoices,
+    debtRows,
+    khoanThuChiRows,
+    landlordIncidentRows,
+    activeContracts,
+    rooms,
+    openIncidentCount,
+  ] = await Promise.all([
+    prisma.phieuBaoPhi.findMany({
+      where: {
+        hopDong: { phong: { maNhaTro: { in: houseIds } } },
+        trangThai: {
+          in: [
+            TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+            TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
+          ],
+        },
+        OR: [
+          { thanhToan: { some: confirmedPaymentFilter } },
+          {
+            loaiPhieu: LoaiPhieu.THANH_LY,
+            trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+            ngayPhatHanh: issuedDateFilter,
+          },
+        ],
+      },
+      select: {
+        maPhieu: true,
+        loaiPhieu: true,
+        trangThai: true,
+        ngayPhatHanh: true,
+        hopDong: {
+          select: {
+            tienCoc: true,
+            phong: { select: { maNhaTro: true } },
           },
         },
-        select: {
-          maPhieu: true,
-          loaiPhieu: true,
-          trangThai: true,
-          ngayPhatHanh: true,
-          hanThanhToan: true,
-          hopDong: {
-            select: {
-              tienCoc: true,
-              phong: { select: { maNhaTro: true } },
-            },
-          },
-          chiTietPhieu: {
-            select: { soTien: true },
-          },
-          thanhToan: {
-            where: { trangThai: TrangThaiThanhToan.DA_XAC_NHAN },
-            orderBy: [{ thoiDiemXacNhan: 'asc' }, { maThanhToan: 'asc' }],
-            select: {
-              maThanhToan: true,
-              hinhThuc: true,
-              soTien: true,
-              trangThai: true,
-              thoiDiemTao: true,
-              thoiDiemXacNhan: true,
-            },
+        chiTietPhieu: {
+          select: { soTien: true },
+        },
+        thanhToan: {
+          where: { trangThai: TrangThaiThanhToan.DA_XAC_NHAN },
+          orderBy: [{ thoiDiemXacNhan: 'asc' }, { maThanhToan: 'asc' }],
+          select: {
+            maThanhToan: true,
+            hinhThuc: true,
+            soTien: true,
+            trangThai: true,
+            thoiDiemTao: true,
+            thoiDiemXacNhan: true,
           },
         },
-      }),
+      },
+    }),
+    prisma.$queryRaw<
+      Array<{
+        maNhaTro: number;
+        hanThanhToan: Date | string | null;
+        tongTien: Prisma.Decimal | number | string | bigint;
+        soDaTra: Prisma.Decimal | number | string | bigint;
+      }>
+    >`
+      SELECT
+        p.maNhaTro,
+        pbp.hanThanhToan,
+        COALESCE(ct.tongTien, 0) AS tongTien,
+        COALESCE(tt.soDaTra, 0) AS soDaTra
+      FROM PHIEUBAOPHI pbp
+      INNER JOIN HOPDONG hd ON hd.maHopDong = pbp.maHopDong
+      INNER JOIN PHONG p ON p.maPhong = hd.maPhong
+      LEFT JOIN (
+        SELECT maPhieu, SUM(soTien) AS tongTien
+        FROM CHITIETPHIEU
+        GROUP BY maPhieu
+      ) ct ON ct.maPhieu = pbp.maPhieu
+      LEFT JOIN (
+        SELECT maPhieu, SUM(soTien) AS soDaTra
+        FROM THANHTOAN
+        WHERE trangThai = ${TrangThaiThanhToan.DA_XAC_NHAN}
+        GROUP BY maPhieu
+      ) tt ON tt.maPhieu = pbp.maPhieu
+      WHERE p.maNhaTro IN (${Prisma.join(houseIds)})
+        AND pbp.trangThai = ${TrangThaiPhieuBaoPhi.DA_PHAT_HANH}
+        AND COALESCE(ct.tongTien, 0) > 0
+        AND COALESCE(ct.tongTien, 0) > COALESCE(tt.soDaTra, 0)
+    `,
       prisma.khoanThuChi.findMany({
         where: {
           maNhaTro: { in: houseIds },
@@ -332,20 +402,26 @@ export async function getThongKe(
         }
       }
     }
+  }
 
-    // Công nợ hiện tại không phụ thuộc bộ lọc thời gian.
-    if (phieu.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH) {
-      const amounts = computeInvoiceAmounts(phieu, todayVN);
-      if (amounts.soConThieu > 0) {
-        tongCongNo += amounts.soConThieu;
-        soPhieuConNo += 1;
-        if (amounts.daQuaHan) {
-          soPhieuQuaHan += 1;
-        }
-        if (houseBucket) {
-          houseBucket.tongCongNo += amounts.soConThieu;
-        }
-      }
+  // Công nợ hiện tại tổng hợp trực tiếp từ DB, không phụ thuộc bộ lọc thời gian.
+  for (const debt of debtRows) {
+    const soConThieu = toVnd(debt.tongTien) - toVnd(debt.soDaTra);
+    if (soConThieu <= 0) continue;
+    tongCongNo += soConThieu;
+    soPhieuConNo += 1;
+    const dueStr =
+      debt.hanThanhToan instanceof Date
+        ? dateToIsoDateOnly(debt.hanThanhToan)
+        : debt.hanThanhToan
+          ? String(debt.hanThanhToan).slice(0, 10)
+          : null;
+    if (dueStr !== null && todayVN > dueStr) {
+      soPhieuQuaHan += 1;
+    }
+    const houseBucket = byHouse.get(debt.maNhaTro);
+    if (houseBucket) {
+      houseBucket.tongCongNo += soConThieu;
     }
   }
 

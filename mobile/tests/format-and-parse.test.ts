@@ -60,6 +60,15 @@ describe('formatUnitDisplay & tiền tệ / parser số nguyên', () => {
     expect(formatVndInput('abc12x34', '')).toBe('1.234');
     expect(formatVndInput('-50000', '', true)).toBe('-50.000');
 
+    // Xóa nhiều ký tự 0 cuối không bị cắt nhầm phần sau dấu chấm hàng nghìn
+    expect(formatVndInput('10.0', '10.000')).toBe('100');
+    expect(formatVndInput('100.0', '100.000')).toBe('1.000');
+    expect(formatVndInput('1.0', '1.000')).toBe('10');
+    expect(formatVndInput('10.', '10.000')).toBe('10');
+    // Dán hàng loạt số có phần thập phân vẫn cắt 2 chữ số lẻ đúng cách
+    expect(formatVndInput('1500000.00', '')).toBe('1.500.000');
+    expect(formatVndInput('1,500,000.50', '10')).toBe('1.500.000');
+
     expect(formatVndByUnit(3500)).toBe('3 nghìn 500 đồng');
     expect(formatVndByUnit(1500000)).toBe('1 triệu 500 nghìn đồng');
     expect(formatVndByUnit(0)).toBe('0 đồng');

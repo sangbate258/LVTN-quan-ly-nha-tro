@@ -11,9 +11,14 @@ import {
   formatTenPhongDisplay,
 } from '@lvtn/shared';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { dateToIsoDateOnly, formatKyThangVi, todayVietnamDateOnly } from '../../lib/date.js';
+import {
+  dateToIsoDateOnly,
+  formatDateVi,
+  formatKyThangVi,
+  todayVietnamDateOnly,
+} from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
-import { toVnd } from '../../lib/money.js';
+import { formatVndPlain, toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import { computeInvoiceAmounts } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
@@ -25,10 +30,6 @@ import type {
   TuChoiThanhToanInput,
   XacNhanThanhToanInput,
 } from './thanh-toan.validation.js';
-
-function formatVndPlain(amount: number): string {
-  return `${new Intl.NumberFormat('vi-VN').format(amount)} đ`;
-}
 
 function serializePayment(tt: {
   maThanhToan: number;
@@ -333,7 +334,7 @@ export async function confirmTransferReport(
       INNER JOIN PHONG p ON p.maPhong = hd.maPhong
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
       WHERE pbp.maPhieu = ${paymentRef.maPhieu}
-      FOR UPDATE`;
+      FOR UPDATE OF pbp`;
 
     const row = locked[0];
     if (!row || row.trangThaiPhieu === TrangThaiPhieuBaoPhi.DA_BO) {
@@ -429,7 +430,7 @@ export async function rejectTransferReport(
       INNER JOIN PHONG p ON p.maPhong = hd.maPhong
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
       WHERE pbp.maPhieu = ${paymentRef.maPhieu}
-      FOR UPDATE`;
+      FOR UPDATE OF pbp`;
 
     const row = locked[0];
     if (!row || row.trangThaiPhieu === TrangThaiPhieuBaoPhi.DA_BO) {
@@ -506,7 +507,7 @@ export async function recordCashPayment(
       INNER JOIN PHONG p ON p.maPhong = hd.maPhong
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
       WHERE pbp.maPhieu = ${maPhieu}
-      FOR UPDATE`;
+      FOR UPDATE OF pbp`;
 
     const row = locked[0];
     if (!row || row.trangThai === TrangThaiPhieuBaoPhi.DA_BO) {
@@ -916,7 +917,7 @@ export async function reconcileBankTransaction(
         INNER JOIN PHONG p ON p.maPhong = hd.maPhong
         INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
         WHERE tt.maThanhToan = ${input.maThanhToan}
-        FOR UPDATE`;
+        FOR UPDATE OF tt`;
 
       const ttRow = lockedPayment[0];
       if (!ttRow) {
@@ -974,7 +975,7 @@ export async function reconcileBankTransaction(
       INNER JOIN PHONG p ON p.maPhong = hd.maPhong
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
       WHERE pbp.maPhieu = ${input.maPhieu}
-      FOR UPDATE`;
+      FOR UPDATE OF pbp`;
 
     const invRow = lockedInvoice[0];
     if (!invRow || invRow.trangThai === TrangThaiPhieuBaoPhi.DA_BO) {
@@ -1211,7 +1212,7 @@ export async function sendDebtReminder(maPhieu: number, landlordId: number) {
   }
 
   const dueLabel = phieu.hanThanhToan
-    ? dateToIsoDateOnly(phieu.hanThanhToan).split('-').reverse().join('/')
+    ? formatDateVi(dateToIsoDateOnly(phieu.hanThanhToan))
     : '';
 
   const phongUpper = formatTenPhongDisplay(phieu.hopDong.phong.tenPhong, true);

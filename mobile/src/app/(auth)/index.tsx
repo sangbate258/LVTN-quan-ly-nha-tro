@@ -44,7 +44,7 @@ export default function WelcomeScreen() {
   const router = useRouter();
 
   return (
-    <Screen title="Chào mừng" hideTitle centered>
+    <Screen title="Chào mừng" hideTitle centered safeTop>
       <View style={styles.heroCard}>
         <View style={styles.heroBadge}>
           <SymbolView

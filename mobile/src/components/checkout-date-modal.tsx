@@ -1,19 +1,16 @@
 // SCR-42
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   Body,
   Button,
+  DialogModal,
   FormError,
   theme,
 } from '@/components/auth-ui';
@@ -63,9 +60,10 @@ function CheckoutDateContent({
   const [dateInput, setDateInput] = useState(formatDateVi(initialIso));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const savingRef = useRef(false);
 
   async function handleSave() {
-    if (saving) return;
+    if (savingRef.current || saving) return;
     setError('');
     const parsedIso = parseDateViToIso(dateInput);
     if (!parsedIso) {
@@ -84,6 +82,7 @@ function CheckoutDateContent({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const updated = isTenant
@@ -93,6 +92,7 @@ function CheckoutDateContent({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -117,79 +117,70 @@ function CheckoutDateContent({
   ];
 
   return (
-    <Modal
-      visible
-      transparent
+    <DialogModal
+      maxWidth={460}
+      scrollable={false}
+      fixedLayout
+      dialogStyle={styles.dialogFixed}
       onRequestClose={() => {
         if (!saving) onClose();
       }}
     >
-      <SafeAreaView style={styles.overlay}>
-        <KeyboardAvoidingView
-          style={styles.fill}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <View style={styles.center}>
-            <View accessibilityViewIsModal style={styles.dialog}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {isTenant ? 'Báo dự kiến trả phòng' : 'Ghi nhận ngày trả phòng'}
-              </Text>
-              <Body>{formatTenPhongDisplay(tenPhong)}</Body>
+      <Text accessibilityRole="header" style={styles.title}>
+        {isTenant ? 'Báo dự kiến trả phòng' : 'Ghi nhận ngày trả phòng'}
+      </Text>
+      <Body>{formatTenPhongDisplay(tenPhong)}</Body>
 
-              <ScrollView
-                style={styles.scroll}
-                contentContainerStyle={styles.scrollContent}
-                keyboardShouldPersistTaps="handled"
-              >
-                <InfoBanner
-                  message={
-                    isTenant
-                      ? 'Hợp đồng vẫn còn hiệu lực bình thường cho tới khi Chủ trọ xác nhận và phát hành phiếu thanh lý.'
-                      : 'Ghi nhận ngày chấm dứt hợp đồng không làm chấm dứt hợp đồng ngay. Từ ngày này trở đi, bạn mới có thể lập phiếu thanh lý và tất toán phòng.'
-                  }
-                />
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <InfoBanner
+          message={
+            isTenant
+              ? 'Hợp đồng vẫn còn hiệu lực bình thường cho tới khi Chủ trọ xác nhận và phát hành phiếu thanh lý.'
+              : 'Ghi nhận ngày chấm dứt hợp đồng không làm chấm dứt hợp đồng ngay. Từ ngày này trở đi, bạn mới có thể lập phiếu thanh lý và tất toán phòng.'
+          }
+        />
 
-                {!isTenant && ngayDuKienTra ? (
-                  <Body>
-                    Ngày khách đã báo dự kiến: {formatDateVi(ngayDuKienTra)}
-                  </Body>
-                ) : null}
+        {!isTenant && ngayDuKienTra ? (
+          <Body>
+            Ngày khách đã báo dự kiến: {formatDateVi(ngayDuKienTra)}
+          </Body>
+        ) : null}
 
-                <DateInput
-                  label={
-                    isTenant
-                      ? 'Ngày dự kiến trả phòng (DD/MM/YYYY)'
-                      : 'Ngày chấm dứt hợp đồng (DD/MM/YYYY)'
-                  }
-                  value={dateInput}
-                  onChangeText={setDateInput}
-                  editable={!saving}
-                  quickOptions={quickOptions}
-                  minDate={isTenant ? todayIso : ngayBatDau}
-                />
-              </ScrollView>
+        <DateInput
+          label={
+            isTenant
+              ? 'Ngày dự kiến trả phòng (DD/MM/YYYY)'
+              : 'Ngày chấm dứt hợp đồng (DD/MM/YYYY)'
+          }
+          value={dateInput}
+          onChangeText={setDateInput}
+          editable={!saving}
+          quickOptions={quickOptions}
+          minDate={isTenant ? todayIso : ngayBatDau}
+        />
+      </ScrollView>
 
-              <FormError message={error} />
+      <FormError message={error} />
 
-              <View style={styles.actions}>
-                <Button
-                  title={
-                    saving
-                      ? 'Đang lưu…'
-                      : isTenant
-                        ? 'Gửi báo trả phòng'
-                        : 'Xác nhận ngày chấm dứt'
-                  }
-                  disabled={saving}
-                  onPress={handleSave}
-                />
-                <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
-              </View>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+      <View style={styles.actions}>
+        <Button
+          title={
+            saving
+              ? 'Đang lưu…'
+              : isTenant
+                ? 'Gửi báo trả phòng'
+                : 'Xác nhận ngày chấm dứt'
+          }
+          disabled={saving}
+          onPress={handleSave}
+        />
+        <Button title="Đóng" secondary disabled={saving} onPress={onClose} />
+      </View>
+    </DialogModal>
   );
 }
 
@@ -232,27 +223,9 @@ export function CheckoutDateModal({
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    justifyContent: 'center',
-    padding: space.medium,
-  },
-  fill: { flex: 1 },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  dialog: {
-    width: '100%',
-    maxWidth: 460,
+  dialogFixed: {
     maxHeight: '88%',
-    backgroundColor: color.surface,
-    borderRadius: theme.radius.xl,
-    padding: space.large,
     gap: space.small,
-    ...theme.shadow.modal,
   },
   title: { fontSize: 19, fontWeight: '700', color: color.text },
   scroll: { maxHeight: 360 },

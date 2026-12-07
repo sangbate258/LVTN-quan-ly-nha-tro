@@ -31,7 +31,6 @@ import { InvoiceAdjustModal } from '@/components/invoice-adjust-modal';
 import { PaymentHistoryModal } from '@/components/payment-history-modal';
 import {
   Card,
-  DangerButton,
   ErrorRetryBox,
   InfoBanner,
   KeyValueRow,
@@ -47,11 +46,15 @@ import { TransferReviewModal } from '@/components/transfer-review-modal';
 import { errorMessage, resolveUploadUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
+  classifyInvoicePollChange,
   deleteDraftPhieu,
   formatKyThangVi,
   formatVnd,
+  getInvoiceRefundAmount,
   getPhieuDetail,
   getPhieuStatusMeta,
+  isLiquidationRefundInvoice,
+  isLiquidationZeroSettlement,
   publishPhieu,
   sendDebtReminder,
   shiftKyThang,
@@ -118,19 +121,36 @@ export default function InvoiceDetailScreen() {
         try {
           const next = await getPhieuDetail(request, maPhieu);
           if (!active || !invoiceRef.current) return;
-          if (next.soConThieu <= 0 && invoiceRef.current.soConThieu > 0) {
-            invoiceRef.current = next;
-            setInvoice(next);
-            setStatusMessage('Đã thanh toán thành công!');
-          } else if (next.soConThieu < invoiceRef.current.soConThieu) {
-            const delta = Math.max(
-              next.soDaTra - invoiceRef.current.soDaTra,
-              invoiceRef.current.soConThieu - next.soConThieu,
-            );
+          if (next.trangThai !== invoiceRef.current.trangThai) {
             invoiceRef.current = next;
             setInvoice(next);
             setStatusMessage(
-              `Đã nhận thêm ${formatVnd(delta)}. Còn thiếu ${formatVnd(next.soConThieu)}.`,
+              next.trangThai === TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY
+                ? 'Phiếu này đã được chuyển vào phiếu thanh lý, vui lòng thanh toán tại phiếu thanh lý.'
+                : 'Trạng thái phiếu báo phí vừa được cập nhật.',
+            );
+            return;
+          }
+          const change = classifyInvoicePollChange(invoiceRef.current, next);
+          if (change.kind === 'paid_full') {
+            invoiceRef.current = next;
+            setInvoice(next);
+            setStatusMessage('Đã thanh toán thành công!');
+          } else if (change.kind === 'adjusted_settled') {
+            invoiceRef.current = next;
+            setInvoice(next);
+            setStatusMessage('Phiếu báo phí vừa được Chủ trọ điều chỉnh và đã tất toán.');
+          } else if (change.kind === 'partial_payment') {
+            invoiceRef.current = next;
+            setInvoice(next);
+            setStatusMessage(
+              `Đã nhận thêm ${formatVnd(change.receivedAmount)}. Còn thiếu ${formatVnd(next.soConThieu)}.`,
+            );
+          } else if (change.kind === 'amount_changed') {
+            invoiceRef.current = next;
+            setInvoice(next);
+            setStatusMessage(
+              `Phiếu báo phí vừa được Chủ trọ cập nhật. Còn thiếu ${formatVnd(next.soConThieu)}.`,
             );
           }
         } catch {
@@ -351,9 +371,9 @@ export default function InvoiceDetailScreen() {
         {invoice.ghiChu ? <KeyValueRow label="Ghi chú" value={invoice.ghiChu} /> : null}
       </Card>
 
-      {isLiquidation && invoice.tongTien <= 0 ? (
+      {isLiquidationRefundInvoice(invoice) || isLiquidationZeroSettlement(invoice) ? (
         (() => {
-          const refundAmount = invoice.soTienDu > 0 ? invoice.soTienDu : Math.abs(invoice.tongTien);
+          const refundAmount = getInvoiceRefundAmount(invoice);
           return (
             <InfoBanner
               message={
@@ -404,7 +424,7 @@ export default function InvoiceDetailScreen() {
           message={`Có ${pendingReports.length} báo chuyển khoản đang chờ Chủ trọ xác nhận. Số tiền còn thiếu chỉ giảm sau khi Chủ trọ xác nhận hoặc ngân hàng tự khớp.`}
         />
       ) : null}
-      {invoice.soTienDu > 0 && !(isLiquidation && invoice.tongTien <= 0) ? (
+      {invoice.soTienDu > 0 && !isLiquidationRefundInvoice(invoice) ? (
         <InfoBanner
           message={`Khách đã thanh toán dư ${formatVnd(invoice.soTienDu)} (Dư – cần hoàn cho khách ngoài ứng dụng).`}
         />
@@ -482,17 +502,15 @@ export default function InvoiceDetailScreen() {
       ))}
 
       <Card>
-        {isLiquidation && invoice.tongTien < 0 ? (
+        {isLiquidationRefundInvoice(invoice) ? (
           <>
             <KeyValueRow
               label="Chủ trọ cần hoàn lại cho khách"
-              value={formatVnd(
-                invoice.soTienDu > 0 ? invoice.soTienDu : Math.abs(invoice.tongTien),
-              )}
+              value={formatVnd(getInvoiceRefundAmount(invoice))}
             />
             <KeyValueRow label="Khách cần đóng thêm" value="0 đ" />
           </>
-        ) : isLiquidation && invoice.tongTien === 0 ? (
+        ) : isLiquidationZeroSettlement(invoice) ? (
           <>
             <KeyValueRow label="Tổng quyết toán sau khấu trừ cọc" value="0 đ (Đã tất toán)" />
             <KeyValueRow label="Khách cần đóng thêm" value="0 đ" />
@@ -542,8 +560,9 @@ export default function InvoiceDetailScreen() {
               disabled={acting}
               onPress={() => setAdjustOpen(true)}
             />
-            <DangerButton
+            <Button
               title="Xóa phiếu nháp"
+              variant="danger"
               disabled={acting}
               onPress={() => setConfirmAction('delete')}
             />

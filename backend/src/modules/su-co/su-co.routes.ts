@@ -1,6 +1,4 @@
-import { TrangThaiSuCo } from '@lvtn/shared';
 import { Router, type Request } from 'express';
-import { z } from 'zod';
 import { parsePositiveIntParam } from '../../lib/money.js';
 import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import * as suCoService from './su-co.service.js';
@@ -33,9 +31,7 @@ export const khachThueSuCoRouter = Router();
 khachThueSuCoRouter.use(requireAuth);
 
 khachThueSuCoRouter.get('/', async (req, res) => {
-  const query = z
-    .object({ trangThai: z.enum(TrangThaiSuCo).optional() })
-    .parse(req.query);
+  const query = listSuCoQuerySchema.pick({ trangThai: true }).parse(req.query);
   const result = await suCoService.listSuCoKhachThue(req.auth!.maTaiKhoan, query);
   res.json(result);
 });

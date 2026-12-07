@@ -4,6 +4,7 @@ import {
   LoaiDichVu,
   taoTenPhong,
   TrangThaiDichVu,
+  TrangThaiHopDong,
   TrangThaiPhong,
   type VietQrBank,
 } from '@lvtn/shared';
@@ -70,7 +71,7 @@ export interface ActiveContractSummaryDto {
   ngayChamDut: string | null;
   giaThue: number;
   tienCoc: number;
-  trangThai: string;
+  trangThai: TrangThaiHopDong;
   nguoiDungTen: string | null;
   soThanhVien: number;
 }
@@ -248,7 +249,7 @@ export function formatVndInput(next: string, current: string, allowNegative = fa
   const withoutUnit = next.replace(/[đ₫]/gi, '').trim();
   if (!withoutUnit) return '';
 
-  const isBulkInput = current === '' || Math.abs(next.length - current.length) > 1;
+  const isBulkInput = current === '' || next.length - current.length > 1;
   const candidate = stripDecimalTailOnPaste(withoutUnit, isBulkInput);
 
   let negative = false;
@@ -474,10 +475,6 @@ export function createDichVu(
   },
 ) {
   return request<DichVuDto>(`/api/nha-tro/${maNhaTro}/dich-vu`, input);
-}
-
-export function updateDonGia(request: RequestFn, maDichVu: number, donGia: number) {
-  return request<DichVuDto>(`/api/dich-vu/${maDichVu}/don-gia`, { donGia }, 'PATCH');
 }
 
 export function updateDichVu(

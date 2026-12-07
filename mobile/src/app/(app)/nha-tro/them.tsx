@@ -16,7 +16,7 @@ export default function AddNhaTroScreen() {
   const params = useLocalSearchParams<{ firstHouse?: string }>();
   const isFirstHouse = params.firstHouse === '1';
   const { request } = useAuth();
-  const { houses, refreshHouses } = useNhaTro();
+  const { houses, refreshHouses, upsertHouseCache } = useNhaTro();
   const { busy, error, run } = useAuthAction();
 
   useEffect(() => {
@@ -32,7 +32,8 @@ export default function AddNhaTroScreen() {
     void run(async () => {
       const wasEmpty = houses.length === 0;
       const created = await createNhaTro(request, values);
-      await refreshHouses(created.maNhaTro);
+      upsertHouseCache?.(created, true);
+      void refreshHouses(created.maNhaTro);
       if (wasEmpty || isFirstHouse) {
         router.replace('/trang-chu');
       } else {

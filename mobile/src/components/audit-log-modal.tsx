@@ -1,8 +1,8 @@
 // SCR-62
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { LoaiDoiTuongNhatKy } from '@lvtn/shared';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, theme } from '@/components/auth-ui';
+import { Body, Button, DialogModal, theme } from '@/components/auth-ui';
 import { Card } from '@/components/property-ui';
 import {
   formatDateTimeVi,
@@ -10,6 +10,10 @@ import {
   type NhatKyThayDoiDto,
 } from '@/lib/contract-api';
 import { formatVnd } from '@/lib/property-api';
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
 
 function readString(obj: Record<string, unknown>, key: string): string {
   const val = obj[key];
@@ -19,6 +23,11 @@ function readString(obj: Record<string, unknown>, key: string): string {
 function readNumber(obj: Record<string, unknown>, key: string): number | null {
   const val = obj[key];
   return typeof val === 'number' ? val : null;
+}
+
+function readObjectArray(val: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(val)) return [];
+  return val.filter(isPlainObject);
 }
 
 function summarizeMeterChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
@@ -53,8 +62,8 @@ function summarizeInvoiceChanges(before: Record<string, unknown>, after: Record<
     lines.push('Cập nhật ghi chú phiếu');
   }
 
-  const oldItems = (Array.isArray(before.chiTiet) ? before.chiTiet : []) as Record<string, unknown>[];
-  const newItems = (Array.isArray(after.chiTiet) ? after.chiTiet : []) as Record<string, unknown>[];
+  const oldItems = readObjectArray(before.chiTiet);
+  const newItems = readObjectArray(after.chiTiet);
   const oldById = new Map<number, Record<string, unknown>>();
   for (const item of oldItems) {
     const id = readNumber(item, 'maChiTiet');
@@ -84,12 +93,27 @@ function summarizeInvoiceChanges(before: Record<string, unknown>, after: Record<
   return lines.length > 0 ? lines : ['Đã điều chỉnh thông tin phiếu báo phí'];
 }
 
-function summarizeChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
-  if ('chiSoDien' in before || 'chiSoNuoc' in before || 'chiSoDien' in after || 'chiSoNuoc' in after) {
+function summarizeChanges(
+  before: unknown,
+  after: unknown,
+  loaiDoiTuong?: LoaiDoiTuongNhatKy,
+): string[] {
+  if (!isPlainObject(before) || !isPlainObject(after)) {
+    return ['Đã cập nhật dữ liệu'];
+  }
+  if (loaiDoiTuong === LoaiDoiTuongNhatKy.CHI_SO) {
     return summarizeMeterChanges(before, after);
   }
-  if ('chiTiet' in before || 'chiTiet' in after || ('tongTien' in before && 'tongTien' in after)) {
+  if (loaiDoiTuong === LoaiDoiTuongNhatKy.PHIEU_BAO_PHI) {
     return summarizeInvoiceChanges(before, after);
+  }
+  if (loaiDoiTuong !== LoaiDoiTuongNhatKy.HOP_DONG) {
+    if ('chiSoDien' in before || 'chiSoNuoc' in before || 'chiSoDien' in after || 'chiSoNuoc' in after) {
+      return summarizeMeterChanges(before, after);
+    }
+    if ('chiTiet' in before || 'chiTiet' in after || ('tongTien' in before && 'tongTien' in after)) {
+      return summarizeInvoiceChanges(before, after);
+    }
   }
 
   const lines: string[] = [];
@@ -128,14 +152,8 @@ function summarizeChanges(before: Record<string, unknown>, after: Record<string,
   }
 
   if (JSON.stringify(before.thanhVien ?? []) !== JSON.stringify(after.thanhVien ?? [])) {
-    const oldMembers = (Array.isArray(before.thanhVien) ? before.thanhVien : []) as Record<
-      string,
-      unknown
-    >[];
-    const newMembers = (Array.isArray(after.thanhVien) ? after.thanhVien : []) as Record<
-      string,
-      unknown
-    >[];
+    const oldMembers = readObjectArray(before.thanhVien);
+    const newMembers = readObjectArray(after.thanhVien);
     const oldActive = oldMembers.filter((m) => m.ngayRoi == null).length;
     const newActive = newMembers.filter((m) => m.ngayRoi == null).length;
     const oldSigner = oldMembers.find((m) => m.laNguoiDungTen === true)?.hoTen;
@@ -173,62 +191,52 @@ export function AuditLogModal({
   if (!visible) return null;
 
   return (
-    <Modal visible transparent onRequestClose={onClose}>
-      <SafeAreaView style={styles.overlay}>
-        <View style={styles.center}>
-          <View accessibilityViewIsModal style={styles.dialog}>
-            <Text accessibilityRole="header" style={styles.title}>
-              {title}
-            </Text>
-            <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-              {logs.length === 0 ? (
-                <Body>{emptyText}</Body>
-              ) : (
-                logs.map((log) => {
-                  const changes = summarizeChanges(log.duLieuTruoc, log.duLieuSau);
-                  return (
-                    <Card key={log.maNhatKy}>
-                      <View style={styles.metaRow}>
-                        <Text style={styles.actor}>{log.tenNguoiThucHien}</Text>
-                        <Text style={styles.time}>{formatDateTimeVi(log.ngayTao)}</Text>
-                      </View>
-                      {log.lyDo ? (
-                        <Text style={styles.reason}>Lý do: {log.lyDo}</Text>
-                      ) : null}
-                      <View style={styles.bullets}>
-                        {changes.map((line, index) => (
-                          <Text key={`${index}-${line}`} style={styles.changeLine}>
-                            • {line}
-                          </Text>
-                        ))}
-                      </View>
-                    </Card>
-                  );
-                })
-              )}
-            </ScrollView>
-            <Button title="Đóng" secondary onPress={onClose} />
-          </View>
-        </View>
-      </SafeAreaView>
-    </Modal>
+    <DialogModal
+      maxWidth={460}
+      scrollable={false}
+      avoidKeyboard={false}
+      fixedLayout
+      dialogStyle={styles.dialogLimit}
+      onRequestClose={onClose}
+    >
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+        {logs.length === 0 ? (
+          <Body>{emptyText}</Body>
+        ) : (
+          logs.map((log) => {
+            const changes = summarizeChanges(log.duLieuTruoc, log.duLieuSau, log.loaiDoiTuong);
+            return (
+              <Card key={log.maNhatKy}>
+                <View style={styles.metaRow}>
+                  <Text style={styles.actor}>{log.tenNguoiThucHien}</Text>
+                  <Text style={styles.time}>{formatDateTimeVi(log.ngayTao)}</Text>
+                </View>
+                {log.lyDo ? (
+                  <Text style={styles.reason}>Lý do: {log.lyDo}</Text>
+                ) : null}
+                <View style={styles.bullets}>
+                  {changes.map((line, index) => (
+                    <Text key={`${index}-${line}`} style={styles.changeLine}>
+                      • {line}
+                    </Text>
+                  ))}
+                </View>
+              </Card>
+            );
+          })
+        )}
+      </ScrollView>
+      <Button title="Đóng" secondary onPress={onClose} />
+    </DialogModal>
   );
 }
 
 const { color, font, space } = theme;
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.medium },
-  dialog: {
-    width: '100%',
-    maxWidth: 460,
-    maxHeight: '86%',
-    borderRadius: theme.radius.xl,
-    backgroundColor: color.surface,
-    padding: space.large,
-    gap: space.medium,
-    ...theme.shadow.modal,
-  },
+  dialogLimit: { maxHeight: '86%' },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
   list: { flexGrow: 0, maxHeight: 420 },
   listContent: { gap: space.small },

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { findVietQrBankByBin, TrangThaiHopDong, VaiTro } from '@lvtn/shared';
-import type { TaiKhoan } from '../../../generated/prisma/client.js';
+import { Prisma, type TaiKhoan } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import {
   TOKEN_TTL,
@@ -9,7 +9,13 @@ import {
   signRefreshToken,
   verifyReAuthToken,
 } from '../../lib/jwt.js';
-import { hashPassword, verifyPassword } from '../../lib/password.js';
+import {
+  assertPasswordAttemptAllowed,
+  hashPassword,
+  recordPasswordFailure,
+  resetPasswordFailures,
+  verifyPassword,
+} from '../../lib/password.js';
 import { prisma, registerPostCommitHook } from '../../lib/prisma.js';
 import { safeUnlinkUploadFiles } from '../../lib/upload.js';
 import type { AuthContext } from '../../middlewares/auth.js';
@@ -82,6 +88,9 @@ export async function changePassword(
   auth: AuthContext,
   input: { matKhauHienTai: string; matKhauMoi: string },
 ) {
+  const throttleKey = `password-check:${auth.maTaiKhoan}`;
+  assertPasswordAttemptAllowed(throttleKey);
+
   const tk = await prisma.taiKhoan.findUnique({
     where: { maTaiKhoan: auth.maTaiKhoan },
   });
@@ -90,8 +99,10 @@ export async function changePassword(
   }
 
   if (!(await verifyPassword(input.matKhauHienTai, tk.matKhau))) {
+    recordPasswordFailure(throttleKey);
     throw new AppError(400, 'MAT_KHAU_HIEN_TAI_SAI', 'Mật khẩu hiện tại không chính xác.');
   }
+  resetPasswordFailures(throttleKey);
 
   const matKhauMoiBam = await hashPassword(input.matKhauMoi);
   const updated = await prisma.taiKhoan.update({
@@ -110,6 +121,9 @@ export async function changePassword(
 }
 
 export async function reAuth(auth: AuthContext, input: { matKhauHienTai: string }) {
+  const throttleKey = `password-check:${auth.maTaiKhoan}`;
+  assertPasswordAttemptAllowed(throttleKey);
+
   const tk = await prisma.taiKhoan.findUnique({
     where: { maTaiKhoan: auth.maTaiKhoan },
   });
@@ -118,8 +132,10 @@ export async function reAuth(auth: AuthContext, input: { matKhauHienTai: string 
   }
 
   if (!(await verifyPassword(input.matKhauHienTai, tk.matKhau))) {
+    recordPasswordFailure(throttleKey);
     throw new AppError(401, 'MAT_KHAU_HIEN_TAI_SAI', 'Mật khẩu hiện tại không chính xác.');
   }
+  resetPasswordFailures(throttleKey);
 
   return {
     reAuthToken: signReAuthToken(tk.maTaiKhoan, auth.vaiTro),
@@ -367,7 +383,12 @@ export async function deleteLandlordAccount(
     });
     const houseIds = houses.map((h) => h.maNhaTro);
     if (houseIds.length > 0) {
-      await tx.$queryRaw`SELECT maNhaTro FROM NHATRO WHERE maTaiKhoan = ${auth.maTaiKhoan} FOR UPDATE`;
+      await tx.$queryRaw`
+        SELECT maNhaTro FROM NHATRO WHERE maTaiKhoan = ${auth.maTaiKhoan} ORDER BY maNhaTro ASC FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT maPhong FROM PHONG WHERE maNhaTro IN (${Prisma.join(houseIds)}) ORDER BY maPhong ASC FOR UPDATE
+      `;
     }
 
     const blockingMap = await loadBlockingCountsByHouseIds(houseIds, tx);

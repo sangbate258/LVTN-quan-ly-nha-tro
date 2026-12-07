@@ -4,7 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Screen, TextField, theme } from '@/components/auth-ui';
+import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import {
   Card,
   Chip,
@@ -28,7 +28,14 @@ export default function RoomsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ trangThai?: string }>();
   const { request } = useAuth();
-  const { selectedHouse, selectedHouseId, houses, loading: houseLoading } = useNhaTro();
+  const {
+    selectedHouse,
+    selectedHouseId,
+    houses = [],
+    loading: houseLoading = false,
+    error: houseError = '',
+    refreshHouses,
+  } = useNhaTro();
 
   const rawParamTrangThai = typeof params.trangThai === 'string' ? params.trangThai : '';
   const matchedParamTrangThai = Object.values(TrangThaiPhong).find(
@@ -138,9 +145,12 @@ export default function RoomsScreen() {
   }
 
   function clearFilters() {
+    if (params.trangThai !== undefined) {
+      router.setParams({ trangThai: undefined });
+    }
     setFilterState({
       houseId: selectedHouseId,
-      paramKey: rawParamTrangThai,
+      paramKey: '',
       trangThai: undefined,
       khuDay: undefined,
       tuKhoa: '',
@@ -152,6 +162,14 @@ export default function RoomsScreen() {
     return (
       <Screen title="Phòng" inTab>
         <LoadingBox label="Đang tải nhà trọ…" />
+      </Screen>
+    );
+  }
+
+  if (houseError && !selectedHouse) {
+    return (
+      <Screen title="Phòng" inTab>
+        <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
       </Screen>
     );
   }
@@ -188,6 +206,18 @@ export default function RoomsScreen() {
         <Button title="Thêm phòng" compact onPress={() => router.push('/phong/them')} />
       </View>
 
+      {houseError ? (
+        <View style={{ gap: 8 }}>
+          <FormError message={houseError} />
+          <Button
+            title="Thử lại tải nhà trọ"
+            variant="secondary"
+            compact
+            onPress={() => void refreshHouses?.()}
+          />
+        </View>
+      ) : null}
+
       {(stats?.tongSo ?? 0) > 0 || hasFilters ? (
         <Card>
           <TextField
@@ -215,15 +245,18 @@ export default function RoomsScreen() {
               <Chip
                 label={`Tất cả${stats ? ` (${stats.tongSo})` : ''}`}
                 selected={trangThaiFilter === undefined}
-                onPress={() =>
+                onPress={() => {
+                  if (params.trangThai !== undefined) {
+                    router.setParams({ trangThai: undefined });
+                  }
                   setFilterState({
                     houseId: selectedHouseId,
-                    paramKey: rawParamTrangThai,
+                    paramKey: '',
                     trangThai: undefined,
                     khuDay: khuDayFilter,
                     tuKhoa,
-                  })
-                }
+                  });
+                }}
               />
               {(
                 [
@@ -237,15 +270,18 @@ export default function RoomsScreen() {
                   key={status}
                   label={`${PHONG_STATUS_META[status].label}${stats ? ` (${stats[status]})` : ''}`}
                   selected={trangThaiFilter === status}
-                  onPress={() =>
+                  onPress={() => {
+                    if (params.trangThai !== undefined) {
+                      router.setParams({ trangThai: undefined });
+                    }
                     setFilterState({
                       houseId: selectedHouseId,
-                      paramKey: rawParamTrangThai,
+                      paramKey: '',
                       trangThai: trangThaiFilter === status ? undefined : status,
                       khuDay: khuDayFilter,
                       tuKhoa,
-                    })
-                  }
+                    });
+                  }}
                 />
               ))}
             </ScrollView>
@@ -297,7 +333,10 @@ export default function RoomsScreen() {
       {(loading || isPendingHouse) && !currentData && !visibleError ? (
         <LoadingBox label="Đang tải danh sách phòng…" />
       ) : null}
-      {visibleError && !currentData ? <ErrorRetryBox message={visibleError} onRetry={retry} /> : null}
+      {visibleError && !currentData ? (
+        <ErrorRetryBox message={visibleError} onRetry={retry} />
+      ) : null}
+      {visibleError && currentData ? <FormError message={visibleError} /> : null}
 
       {currentData && currentData.danhSach.length === 0 ? (
         hasFilters ? (
