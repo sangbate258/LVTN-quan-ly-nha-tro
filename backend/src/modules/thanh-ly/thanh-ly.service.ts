@@ -8,6 +8,7 @@ import {
   LoaiPhieu,
   LoaiThongBao,
   TrangThaiDichVu,
+  TrangThaiDuyet,
   TrangThaiHopDong,
   TrangThaiPhieuBaoPhi,
   TrangThaiSuCo,
@@ -28,6 +29,10 @@ import { AppError } from '../../lib/errors.js';
 import { formatVndPlain, toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { normalizeMeterImages, toDbMeterImages } from '../../lib/upload.js';
+import {
+  getContractMinMeterMonth,
+  selectContractMeterSegment,
+} from '../chi-so/chi-so.service.js';
 import {
   fetchFullContractInTx,
   fetchLandlordAuditLogs,
@@ -155,37 +160,23 @@ async function resolveLatestContractMetersInTx(
   tx: DbClient,
   hd: { maHopDong: number; maPhong: number; ngayBatDau: Date; ngayTao: Date },
 ): Promise<{ maxDien: number | null; maxNuoc: number | null }> {
-  const prevContractReading = await tx.chiSoDienNuoc.findFirst({
+  const minContractMonth = getContractMinMeterMonth(hd);
+  const allApprovedRows = await tx.chiSoDienNuoc.findMany({
     where: {
       maPhong: hd.maPhong,
-      maHopDong: { not: null, lt: hd.maHopDong },
-    },
-    orderBy: [{ maChiSo: 'desc' }],
-    select: { maChiSo: true },
-  });
-
-  const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
-  const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
-  const minContractMonth = startMonth < entryMonth ? entryMonth : startMonth;
-
-  const rows = await tx.chiSoDienNuoc.findMany({
-    where: {
-      maPhong: hd.maPhong,
-      OR: [{ maHopDong: hd.maHopDong }, { maHopDong: null }],
-      ...(prevContractReading ? { maChiSo: { gt: prevContractReading.maChiSo } } : {}),
+      trangThai: TrangThaiDuyet.DA_DUYET,
     },
     orderBy: [{ ngayGhi: 'desc' }, { maChiSo: 'desc' }],
+  });
+  const scopedRows = selectContractMeterSegment(allApprovedRows, {
+    targetHopDongId: hd.maHopDong,
+    minContractMonth,
   });
 
   let maxDien: number | null = null;
   let maxNuoc: number | null = null;
-  for (const row of rows) {
-    const isThisContract =
-      (row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU && row.maHopDong === hd.maHopDong) ||
-      (row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY &&
-        row.kyThang !== null &&
-        row.kyThang >= minContractMonth);
-    if (!isThisContract) continue;
+  for (const row of scopedRows) {
+    if (row.loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG) continue;
     if (row.chiSoDien !== null && (maxDien === null || row.chiSoDien > maxDien)) {
       maxDien = row.chiSoDien;
     }
@@ -498,13 +489,23 @@ export async function setLandlordTerminationDate(
   });
 }
 
-/** Chủ trọ hủy báo trả phòng, xóa ngayDuKienTra và ngayChamDut (2.3.1.31). */
+/** Chủ trọ hoặc Khách thuê (trước khi Chủ trọ xác nhận ngày chấm dứt) hủy báo trả phòng (2.3.1.31). */
 export async function cancelCheckoutNotice(maHopDong: number, maTaiKhoan: number) {
   return prisma.$transaction(async (tx) => {
     const locked = await lockContractRowInTx(tx, maHopDong);
-    if (locked.chuSoHuu !== maTaiKhoan) {
-      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền thao tác hợp đồng này.');
+    const isLandlord = locked.chuSoHuu === maTaiKhoan;
+    let tenantMember: { maThanhVien: number; hoTen: string } | null = null;
+
+    if (!isLandlord) {
+      tenantMember = await tx.thanhVienHopDong.findFirst({
+        where: { maHopDong, maTaiKhoan, ngayRoi: null },
+        select: { maThanhVien: true, hoTen: true },
+      });
+      if (!tenantMember) {
+        throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền thao tác hợp đồng này.');
+      }
     }
+
     if (locked.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
       throw new AppError(
         409,
@@ -525,6 +526,42 @@ export async function cancelCheckoutNotice(maHopDong: number, maTaiKhoan: number
       );
     }
 
+    const phongLower = formatTenPhongDisplay(locked.tenPhong, false);
+
+    if (!isLandlord) {
+      if (locked.ngayChamDut !== null) {
+        throw new AppError(
+          409,
+          'DA_XAC_NHAN_NGAY_CHAM_DUT',
+          'Chủ trọ đã xác nhận ngày chấm dứt hợp đồng. Vui lòng liên hệ Chủ trọ nếu muốn hủy lịch trả phòng.',
+        );
+      }
+      if (!locked.ngayDuKienTra) {
+        throw new AppError(
+          409,
+          'CHUA_BAO_TRA_PHONG',
+          'Hợp đồng chưa có yêu cầu dự kiến trả phòng nào để hủy.',
+        );
+      }
+
+      await tx.hopDong.update({
+        where: { maHopDong },
+        data: { ngayDuKienTra: null },
+      });
+
+      await createNotificationInTx(tx, {
+        maNhaTro: locked.maNhaTro,
+        loaiThongBao: LoaiThongBao.HOP_DONG,
+        tieuDe: `${formatTenPhongDisplay(locked.tenPhong, true)} hủy báo trả phòng`,
+        noiDung: `${tenantMember!.hoTen} (${phongLower}) đã hủy yêu cầu dự kiến trả phòng. Hợp đồng tiếp tục hiệu lực bình thường.`,
+        maDoiTuong: maHopDong,
+        recipientAccountIds: [locked.chuSoHuu],
+      });
+
+      const full = await fetchFullContractInTx(tx, maHopDong);
+      return serializeContractDetail(full!, maTaiKhoan, 'KHACH_THUE', []);
+    }
+
     if (!locked.ngayDuKienTra && !locked.ngayChamDut) {
       throw new AppError(
         409,
@@ -541,7 +578,6 @@ export async function cancelCheckoutNotice(maHopDong: number, maTaiKhoan: number
       },
     });
 
-    const phongLower = formatTenPhongDisplay(locked.tenPhong, false);
     const tenantAccountIds = await getActiveTenantAccountIdsInTx(tx, maHopDong);
     await createNotificationInTx(tx, {
       maNhaTro: locked.maNhaTro,
@@ -1028,7 +1064,7 @@ export async function createThanhLyDraft(
           maPhieu: phieu.maPhieu,
           maSuCo: sc.maSuCo,
           loaiKhoan: LoaiKhoan.SU_CO,
-          noiDung: `Chi phí sự cố #${sc.maSuCo}: ${sc.moTa.slice(0, 180)}`,
+          noiDung: `Chi phí sự cố: ${sc.moTa.slice(0, 180)}`,
           soLuong: 1,
           donGia: cost,
           soTien: cost,

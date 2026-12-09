@@ -16,7 +16,9 @@ import {
   hopDongRouter,
   khachThueHopDongRouter,
   nhaTroHopDongRouter,
+  nhaTroYeuCauThanhVienRouter,
   phongHopDongRouter,
+  yeuCauThanhVienRouter,
 } from './modules/hop-dong/hop-dong.routes.js';
 import {
   hopDongPhieuRouter,
@@ -71,6 +73,7 @@ export function createApp() {
   app.use('/api/nha-tro/:maNhaTro/phong', nhaTroPhongRouter);
   app.use('/api/nha-tro/:maNhaTro/dich-vu', nhaTroDichVuRouter);
   app.use('/api/nha-tro/:maNhaTro/hop-dong', nhaTroHopDongRouter);
+  app.use('/api/nha-tro/:maNhaTro/yeu-cau-thanh-vien', nhaTroYeuCauThanhVienRouter);
   app.use('/api/nha-tro/:maNhaTro/chi-so', nhaTroChiSoRouter);
   app.use('/api/nha-tro/:maNhaTro/phieu-bao-phi', nhaTroPhieuRouter);
   app.use('/api/nha-tro/:maNhaTro/su-co', nhaTroSuCoRouter);
@@ -89,6 +92,7 @@ export function createApp() {
   app.use('/api/hop-dong/:maHopDong/phieu-bao-phi', hopDongPhieuRouter);
   app.use('/api/hop-dong', thanhLyRouter);
   app.use('/api/hop-dong', hopDongRouter);
+  app.use('/api/yeu-cau-thanh-vien', yeuCauThanhVienRouter);
   app.use('/api/phieu-bao-phi', phieuThanhToanRouter);
   app.use('/api/phieu-bao-phi', phieuRouter);
   app.use('/api/thanh-toan', thanhToanRouter);

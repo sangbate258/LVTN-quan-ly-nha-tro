@@ -151,6 +151,15 @@ export async function handleBankWebhook(
   }
 
   const parsed = parseWebhookBody(rawBody, now);
+  const extractedMaPhieu = extractMaPhieuFromContent(parsed.noiDungDayDu);
+  if (extractedMaPhieu === null) {
+    return {
+      ok: true,
+      success: true,
+      ignored: true,
+      reason: 'Bỏ qua giao dịch không chứa mã tham chiếu phiếu báo phí.',
+    };
+  }
 
   const existing = await prisma.giaoDichNganHang.findUnique({
     where: {
@@ -165,31 +174,8 @@ export async function handleBankWebhook(
     return { ok: true, success: true, duplicate: true, maGiaoDich: existing.maGiaoDich };
   }
 
-  const extractedMaPhieu = extractMaPhieuFromContent(parsed.noiDungDayDu);
-
   try {
     return await prisma.$transaction(async (tx) => {
-      if (extractedMaPhieu === null) {
-        const created = await tx.giaoDichNganHang.create({
-          data: {
-            maTaiKhoan,
-            maGiaoDichNganHang: parsed.maGiaoDichNganHang,
-            soTien: parsed.soTien,
-            thoiDiemGiaoDich: parsed.thoiDiemGiaoDich,
-            noiDungChuyenKhoan: parsed.noiDungLuu,
-            trangThaiDoiChieu: TrangThaiDoiChieu.KHONG_GHI_NHAN,
-            lyDo: 'Nội dung chuyển khoản không chứa mã tham chiếu phiếu báo phí của ứng dụng.',
-          },
-        });
-        return {
-          ok: true,
-          success: true,
-          maGiaoDich: created.maGiaoDich,
-          trangThaiDoiChieu: created.trangThaiDoiChieu,
-          maThanhToan: null,
-        };
-      }
-
       // Khóa bản ghi PHIEUBAOPHI làm truy vấn đầu tiên trong transaction để tuần tự với xác nhận tay
       const locked = await tx.$queryRaw<
         Array<{

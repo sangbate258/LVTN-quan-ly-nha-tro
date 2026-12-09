@@ -20,7 +20,6 @@ import {
   Body,
   Button,
   FormError,
-  FormStatus,
   Screen,
   theme,
 } from '@/components/auth-ui';
@@ -63,6 +62,7 @@ import {
   type ThanhToanDto,
 } from '@/lib/billing-api';
 import { formatDateTimeVi, formatDateVi } from '@/lib/contract-api';
+import { formatInvoiceShareText, shareTextMessage } from '@/lib/contact-actions';
 import { formatTenPhongDisplay, formatUnitDisplay } from '@/lib/property-api';
 
 export default function InvoiceDetailScreen() {
@@ -72,6 +72,7 @@ export default function InvoiceDetailScreen() {
   const maPhieu = Number(params.maPhieu);
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
@@ -90,6 +91,7 @@ export default function InvoiceDetailScreen() {
   >(null);
   const [acting, setActing] = useState(false);
   const [remindedPhieuId, setRemindedPhieuId] = useState<number | null>(null);
+  const actingRef = useRef(false);
   const pollingRef = useRef(false);
   const invoiceRef = useRef<PhieuDetailDto | null>(null);
 
@@ -197,6 +199,25 @@ export default function InvoiceDetailScreen() {
       .finally(() => setLoading(false));
   }
 
+  const handleRefresh = useCallback(() => {
+    setError('');
+    setAccessDenied(false);
+    setRefreshing(true);
+    void loadDetail()
+      .then((res) => {
+        setInvoice(res);
+        setError('');
+        setAccessDenied(false);
+      })
+      .catch((err) => {
+        const denied = isAccessUnavailableError(err);
+        setAccessDenied(denied);
+        if (denied) setInvoice(null);
+        setError(errorMessage(err));
+      })
+      .finally(() => setRefreshing(false));
+  }, [loadDetail]);
+
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -254,8 +275,22 @@ export default function InvoiceDetailScreen() {
     );
   }
 
+  async function handleShareInvoice() {
+    if (!invoice) return;
+    const titleText = `${formatTenPhongDisplay(invoice.tenPhong)} · ${formatKyThangVi(invoice.kyThang)}`;
+    const outcome = await shareTextMessage(formatInvoiceShareText(invoice), titleText);
+    setStatusMessage(
+      outcome === 'copied'
+        ? 'Đã sao chép bảng kê phiếu — có thể dán vào Zalo/Messenger.'
+        : outcome === 'shared'
+          ? 'Đã mở bảng chia sẻ bảng kê phiếu.'
+          : 'Không thể chia sẻ bảng kê phiếu tự động trên thiết bị này.',
+    );
+  }
+
   async function handleConfirmedAction() {
-    if (!invoice || !confirmAction || acting) return;
+    if (!invoice || !confirmAction || actingRef.current || acting) return;
+    actingRef.current = true;
     setActing(true);
     setError('');
     try {
@@ -290,6 +325,7 @@ export default function InvoiceDetailScreen() {
       setConfirmAction(null);
       setError(errorMessage(err));
     } finally {
+      actingRef.current = false;
       setActing(false);
     }
   }
@@ -337,9 +373,15 @@ export default function InvoiceDetailScreen() {
     : `${roomDisplay} · ${formatKyThangVi(invoice.kyThang)}`;
 
   return (
-    <Screen title={screenTitle} hideTitle>
+    <Screen
+      title={screenTitle}
+      hideTitle
+      refreshing={refreshing}
+      onRefresh={handleRefresh}
+      floatingStatus={statusMessage}
+      onDismissStatus={() => setStatusMessage('')}
+    >
       <Stack.Screen options={{ title: screenTitle }} />
-      <FormStatus message={statusMessage} />
 
       <Card>
         <View style={styles.headerRow}>
@@ -355,12 +397,19 @@ export default function InvoiceDetailScreen() {
           <StatusBadge meta={getPhieuStatusMeta(invoice)} />
         </View>
 
-        <View style={styles.refRow}>
-          <KeyValueRow label="Mã tham chiếu VietQR" value={invoice.maThamChieu} selectable />
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={handleCopyRef}>
-            <Text style={styles.copyLink}>Sao chép mã</Text>
-          </Pressable>
-        </View>
+        {!isDraft ? (
+          <View style={styles.refRow}>
+            <KeyValueRow label="Mã tham chiếu VietQR" value={invoice.maThamChieu} selectable />
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={handleCopyRef}
+              style={styles.copyBtn}
+            >
+              <Text style={styles.copyLink}>Sao chép mã</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {invoice.ngayPhatHanh ? (
           <KeyValueRow label="Ngày phát hành" value={formatDateVi(invoice.ngayPhatHanh)} />
@@ -485,6 +534,7 @@ export default function InvoiceDetailScreen() {
                     source={{ uri: resolveUploadUrl(uri) }}
                     contentFit="cover"
                     style={styles.thumbSmall}
+                    accessibilityLabel={`Ảnh công tơ ${idx + 1}`}
                   />
                 </Pressable>
               ))}
@@ -504,10 +554,12 @@ export default function InvoiceDetailScreen() {
       <Card>
         {isLiquidationRefundInvoice(invoice) ? (
           <>
-            <KeyValueRow
-              label="Chủ trọ cần hoàn lại cho khách"
-              value={formatVnd(getInvoiceRefundAmount(invoice))}
-            />
+            <View style={styles.balanceRow}>
+              <Text style={styles.balanceLabel}>Chủ trọ cần hoàn lại cho khách</Text>
+              <Text style={[styles.balanceValue, styles.balanceRefund]}>
+                {formatVnd(getInvoiceRefundAmount(invoice))}
+              </Text>
+            </View>
             <KeyValueRow label="Khách cần đóng thêm" value="0 đ" />
           </>
         ) : isLiquidationZeroSettlement(invoice) ? (
@@ -519,7 +571,18 @@ export default function InvoiceDetailScreen() {
           <>
             <KeyValueRow label="Tổng cộng phiếu" value={formatVnd(invoice.tongTien)} />
             <KeyValueRow label="Đã xác nhận thanh toán" value={formatVnd(invoice.soDaTra)} />
-            <KeyValueRow label="Còn thiếu" value={formatVnd(invoice.soConThieu)} />
+            <View style={styles.totalDivider} />
+            <View style={styles.balanceRow}>
+              <Text style={styles.balanceLabel}>Còn thiếu</Text>
+              <Text
+                style={[
+                  styles.balanceValue,
+                  invoice.soConThieu > 0 ? styles.balanceDue : styles.balanceSettled,
+                ]}
+              >
+                {invoice.soConThieu === 0 ? '0 đ · Đã đủ' : formatVnd(invoice.soConThieu)}
+              </Text>
+            </View>
             {invoice.soTienDu > 0 ? (
               <KeyValueRow label="Tiền dư cần hoàn" value={formatVnd(invoice.soTienDu)} />
             ) : null}
@@ -627,6 +690,13 @@ export default function InvoiceDetailScreen() {
             />
           </>
         ) : null}
+
+        <Button
+          title="Chia sẻ bảng kê phiếu"
+          variant="soft"
+          disabled={acting}
+          onPress={() => void handleShareInvoice()}
+        />
 
         {(() => {
           const secondaryRows: {
@@ -804,7 +874,21 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '700', color: color.text },
   sub: { fontSize: 14, color: color.muted },
   refRow: { gap: 4, marginTop: 4 },
+  copyBtn: { minHeight: 36, justifyContent: 'center', alignSelf: 'flex-start' },
   copyLink: { fontSize: 14, fontWeight: '700', color: color.primary },
+  totalDivider: { height: 1, backgroundColor: color.divider, marginVertical: 2 },
+  balanceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 2,
+  },
+  balanceLabel: { fontSize: 15, fontWeight: '700', color: color.text, flex: 1 },
+  balanceValue: { fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  balanceDue: { color: color.error },
+  balanceSettled: { color: color.success },
+  balanceRefund: { color: color.primary },
   lineTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -813,10 +897,10 @@ const styles = StyleSheet.create({
   },
   lineTitle: { fontSize: 15, fontWeight: '700', color: color.text, flex: 1 },
   lineAmount: { fontSize: 16, fontWeight: '700', color: color.text },
-  negativeAmount: { color: '#065F46' },
+  negativeAmount: { color: color.successStrong },
   mutedAmount: { color: color.muted },
   lineMeta: { fontSize: 13, color: color.muted },
   reasonText: { fontSize: 13, fontWeight: '600', color: color.primary },
   photoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6 },
-  thumbSmall: { width: 44, height: 44, borderRadius: 6, backgroundColor: '#E2E8F0' },
+  thumbSmall: { width: 44, height: 44, borderRadius: 6, backgroundColor: color.disabled },
 });

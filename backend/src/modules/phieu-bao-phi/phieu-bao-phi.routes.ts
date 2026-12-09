@@ -4,6 +4,8 @@ import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import * as phieuService from './phieu-bao-phi.service.js';
 import {
   adjustIssuedPhieuSchema,
+  batchCreatePhieuSchema,
+  batchPublishPhieuSchema,
   createManualPhieuSchema,
   listPhieuQuerySchema,
   updateDraftPhieuSchema,
@@ -19,6 +21,20 @@ nhaTroPhieuRouter.get('/', async (req: Request<NhaTroParams>, res) => {
   const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
   const query = listPhieuQuerySchema.parse(req.query);
   const result = await phieuService.listPhieuByNhaTro(maNhaTro, req.auth!.maTaiKhoan, query);
+  res.json(result);
+});
+
+nhaTroPhieuRouter.post('/lap-hang-loat', async (req: Request<NhaTroParams>, res) => {
+  const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
+  const input = batchCreatePhieuSchema.parse(req.body ?? {});
+  const result = await phieuService.createPhieuBatch(maNhaTro, req.auth!.maTaiKhoan, input);
+  res.json(result);
+});
+
+nhaTroPhieuRouter.post('/phat-hanh-hang-loat', async (req: Request<NhaTroParams>, res) => {
+  const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
+  const input = batchPublishPhieuSchema.parse(req.body ?? {});
+  const result = await phieuService.publishPhieuBatch(maNhaTro, req.auth!.maTaiKhoan, input);
   res.json(result);
 });
 

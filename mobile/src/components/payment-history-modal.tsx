@@ -17,6 +17,7 @@ import {
 import { errorMessage, resolveUploadUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
+  formatKyThangVi,
   formatVnd,
   getPaymentStatusMeta,
   getPhieuDetail,
@@ -103,7 +104,7 @@ function PaymentHistoryContent({
                   <Card>
                     <KeyValueRow
                       label="Phiếu"
-                      value={`${formatTenPhongDisplay(detail.tenPhong)} • ${detail.kyThang} (${detail.maThamChieu})`}
+                      value={`${formatTenPhongDisplay(detail.tenPhong)} · ${formatKyThangVi(detail.kyThang)}`}
                     />
                     <KeyValueRow label="Tổng tiền phiếu" value={formatVnd(detail.tongTien)} />
                     <KeyValueRow label="Đã xác nhận" value={formatVnd(detail.soDaTra)} />
@@ -117,10 +118,7 @@ function PaymentHistoryContent({
                   </Card>
 
                   {detail.thanhToan.length === 0 ? (
-                    <EmptyBox
-                      title="Chưa có giao dịch nào"
-                      description="Phiếu này chưa có khoản thu tiền mặt hay báo chuyển khoản nào."
-                    />
+                    <EmptyBox title="Chưa có giao dịch nào" />
                   ) : (
                     detail.thanhToan.map((tt) => (
                       <Card key={tt.maThanhToan}>
@@ -148,6 +146,7 @@ function PaymentHistoryContent({
                           >
                             <Image
                               source={{ uri: resolveUploadUrl(tt.hinhAnhChungTu) }}
+                              accessibilityLabel="Ảnh chứng từ chuyển khoản"
                               contentFit="cover"
                               style={styles.thumb}
                             />
@@ -187,6 +186,6 @@ const styles = StyleSheet.create({
   rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   amount: { fontSize: 17, fontWeight: '700', color: color.text },
   rejectReason: { fontSize: 14, color: color.error, fontWeight: '600' },
-  thumb: { width: '100%', height: 140, borderRadius: 8, marginTop: 6, backgroundColor: '#E2E8F0' },
+  thumb: { width: '100%', height: 140, borderRadius: 8, marginTop: 6, backgroundColor: color.disabled },
   photoLink: { fontSize: 13, color: color.primary, fontWeight: '600', marginTop: 4 },
 });

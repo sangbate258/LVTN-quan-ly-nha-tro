@@ -1,18 +1,25 @@
 import {
+  KHU_DAY_TANG_SEPARATOR,
   LoaiDoiTuongNhatKy,
+  LoaiThongBao,
   TrangThaiHopDong,
   TrangThaiPhong,
+  compareKhuDayNatural,
+  formatTenPhongDisplay,
+  matchesKhuDayFilter,
+  parseKhuDay,
   taoTenPhong,
 } from '@lvtn/shared';
 import { Prisma, type Phong } from '../../../generated/prisma/client.js';
 import { dateToIsoDateOnly } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
-import { toVnd } from '../../lib/money.js';
+import { formatVndPlain, toVnd } from '../../lib/money.js';
 import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
 import { normalizeMeterImages, safeUnlinkUploadFiles } from '../../lib/upload.js';
 import { compareNatural } from '../../lib/validation.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
-import type { UpdatePhongInput } from './phong.validation.js';
+import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
+import type { AdjustRentBatchInput, RenameDayInput, UpdatePhongInput } from './phong.validation.js';
 
 export interface PhongDto {
   maPhong: number;
@@ -25,6 +32,18 @@ export interface PhongDto {
   trangThai: TrangThaiPhong;
   ghiChu: string | null;
   ghiChuGiuCho: string | null;
+  coDuLieuLichSu?: boolean;
+  nguoiDungTen?: string | null;
+  soThanhVienDangO?: number;
+}
+
+function normalizeSearchText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim();
 }
 
 function serializePhong(p: Phong): PhongDto {
@@ -43,7 +62,7 @@ function serializePhong(p: Phong): PhongDto {
 }
 
 function comparePhongNatural(a: Pick<Phong, 'khuDay' | 'tenPhong'>, b: Pick<Phong, 'khuDay' | 'tenPhong'>): number {
-  const cmpKhu = compareNatural(a.khuDay, b.khuDay);
+  const cmpKhu = compareKhuDayNatural(a.khuDay, b.khuDay);
   if (cmpKhu !== 0) return cmpKhu;
   return compareNatural(a.tenPhong, b.tenPhong);
 }
@@ -103,6 +122,19 @@ export async function listPhong(
 
   const allRooms = await prisma.phong.findMany({
     where: { maNhaTro },
+    include: {
+      hopDong: {
+        where: { trangThai: TrangThaiHopDong.DANG_HIEU_LUC },
+        take: 1,
+        select: {
+          thanhVien: {
+            where: { ngayRoi: null },
+            select: { hoTen: true, laNguoiDungTen: true },
+            orderBy: [{ laNguoiDungTen: 'desc' }, { maThanhVien: 'asc' }],
+          },
+        },
+      },
+    },
   });
 
   const khuDaySet = new Set<string>();
@@ -122,26 +154,74 @@ export async function listPhong(
     thongKeTrangThai[status] += 1;
   }
 
-  const keywordLower = query.tuKhoa?.toLowerCase();
-  const filtered = allRooms
+  const keywordNorm = query.tuKhoa ? normalizeSearchText(query.tuKhoa) : '';
+  const filteredRooms = allRooms
     .filter((room) => {
       if (query.trangThai && room.trangThai !== query.trangThai) {
         return false;
       }
-      if (query.khuDay && room.khuDay !== query.khuDay) {
+      if (query.khuDay && !matchesKhuDayFilter(room.khuDay, query.khuDay)) {
         return false;
       }
-      if (keywordLower && !room.tenPhong.toLowerCase().includes(keywordLower)) {
-        return false;
+      if (keywordNorm) {
+        const activeMembers = room.hopDong[0]?.thanhVien ?? [];
+        const matchesRoomName =
+          normalizeSearchText(room.tenPhong).includes(keywordNorm) ||
+          normalizeSearchText(formatTenPhongDisplay(room.tenPhong)).includes(keywordNorm);
+        const matchesTenant = activeMembers.some((tv) =>
+          normalizeSearchText(tv.hoTen).includes(keywordNorm),
+        );
+        if (!matchesRoomName && !matchesTenant) {
+          return false;
+        }
       }
       return true;
     })
-    .sort(comparePhongNatural)
-    .map(serializePhong);
+    .sort(comparePhongNatural);
+
+  const filteredIds = filteredRooms.map((room) => room.maPhong);
+  const historyRoomIds = new Set<number>();
+  if (filteredIds.length > 0) {
+    const [hdRooms, csRooms, scRooms] = await Promise.all([
+      prisma.hopDong.findMany({
+        where: { maPhong: { in: filteredIds } },
+        distinct: ['maPhong'],
+        select: { maPhong: true },
+      }),
+      prisma.chiSoDienNuoc.findMany({
+        where: { maPhong: { in: filteredIds } },
+        distinct: ['maPhong'],
+        select: { maPhong: true },
+      }),
+      prisma.suCo.findMany({
+        where: { maPhong: { in: filteredIds } },
+        distinct: ['maPhong'],
+        select: { maPhong: true },
+      }),
+    ]);
+    for (const r of hdRooms) historyRoomIds.add(r.maPhong);
+    for (const r of csRooms) historyRoomIds.add(r.maPhong);
+    for (const r of scRooms) {
+      if (r.maPhong !== null) historyRoomIds.add(r.maPhong);
+    }
+  }
+
+  const filtered = filteredRooms.map((room) => {
+    const { hopDong, ...plainRoom } = room;
+    const activeMembers = hopDong[0]?.thanhVien ?? [];
+    const nguoiDungTen =
+      activeMembers.find((tv) => tv.laNguoiDungTen)?.hoTen ?? activeMembers[0]?.hoTen ?? null;
+    return {
+      ...serializePhong(plainRoom),
+      coDuLieuLichSu: historyRoomIds.has(room.maPhong),
+      nguoiDungTen,
+      soThanhVienDangO: activeMembers.length,
+    };
+  });
 
   return {
     danhSach: filtered,
-    khuDayList: Array.from(khuDaySet).sort(compareNatural),
+    khuDayList: Array.from(khuDaySet).sort(compareKhuDayNatural),
     thongKeTrangThai,
   };
 }
@@ -236,7 +316,12 @@ export async function getPhongDetail(maPhong: number, maTaiKhoan: number) {
       include: {
         thanhVien: {
           where: { ngayRoi: null },
-          select: { hoTen: true, laNguoiDungTen: true },
+          select: {
+            hoTen: true,
+            laNguoiDungTen: true,
+            taiKhoan: { select: { soDienThoai: true } },
+          },
+          orderBy: [{ laNguoiDungTen: 'desc' }, { maThanhVien: 'asc' }],
         },
       },
     }),
@@ -244,6 +329,15 @@ export async function getPhongDetail(maPhong: number, maTaiKhoan: number) {
     prisma.chiSoDienNuoc.count({ where: { maPhong } }),
     prisma.suCo.count({ where: { maPhong } }),
   ]);
+
+  const activeSigner = activeContract
+    ? activeContract.thanhVien.find((tv) => tv.laNguoiDungTen) ?? activeContract.thanhVien[0] ?? null
+    : null;
+  const activeSignerPhone = activeContract
+    ? activeSigner?.taiKhoan?.soDienThoai ??
+      activeContract.thanhVien.find((tv) => tv.taiKhoan?.soDienThoai)?.taiKhoan?.soDienThoai ??
+      null
+    : null;
 
   const hopDongHienTai = activeContract
     ? {
@@ -256,8 +350,8 @@ export async function getPhongDetail(maPhong: number, maTaiKhoan: number) {
       giaThue: toVnd(activeContract.giaThue),
       tienCoc: toVnd(activeContract.tienCoc),
       trangThai: activeContract.trangThai as TrangThaiHopDong,
-      nguoiDungTen:
-        activeContract.thanhVien.find((tv) => tv.laNguoiDungTen)?.hoTen ?? null,
+      nguoiDungTen: activeSigner?.hoTen ?? null,
+      soDienThoaiNguoiDungTen: activeSignerPhone,
       soThanhVien: activeContract.thanhVien.length,
     }
     : null;
@@ -583,6 +677,7 @@ export async function cascadeDeletePhongsInTx(
   if (hopDongIds.length > 0) {
     await tx.hinhAnhHopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
     await tx.dichVuHopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
+    await tx.yeuCauThanhVien.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
     await tx.thanhVienHopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
     await tx.hopDong.deleteMany({ where: { maHopDong: { in: hopDongIds } } });
   }
@@ -646,5 +741,391 @@ export async function deletePhong(
       registerPostCommitHook(() => safeUnlinkUploadFiles(uploadPaths));
     }
     return { ok: true as const, maPhong };
+  });
+}
+
+export async function deletePhongsBatch(
+  maNhaTro: number,
+  maTaiKhoan: number,
+  maPhongList: number[],
+): Promise<{ ok: true; deletedCount: number; deletedIds: number[] }> {
+  const uniqueIds = Array.from(new Set(maPhongList)).sort((a, b) => a - b);
+
+  return prisma.$transaction(async (tx) => {
+    const houses = await tx.$queryRaw<Array<{ maNhaTro: number; maTaiKhoan: number }>>`
+      SELECT maNhaTro, maTaiKhoan FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE
+    `;
+    const house = houses[0];
+    if (!house) {
+      throw new AppError(404, 'KHONG_TIM_THAY_NHA_TRO', 'Không tìm thấy nhà trọ.');
+    }
+    if (house.maTaiKhoan !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập nhà trọ này.');
+    }
+
+    const lockedRooms = await tx.$queryRaw<
+      Array<{ maPhong: number; tenPhong: string; trangThai: string }>
+    >`SELECT maPhong, tenPhong, trangThai
+      FROM PHONG
+      WHERE maNhaTro = ${maNhaTro} AND maPhong IN (${Prisma.join(uniqueIds)})
+      ORDER BY maPhong ASC
+      FOR UPDATE`;
+
+    if (lockedRooms.length !== uniqueIds.length) {
+      throw new AppError(
+        404,
+        'KHONG_TIM_THAY_PHONG',
+        'Một hoặc nhiều phòng không tồn tại trong nhà trọ này.',
+      );
+    }
+
+    const activeContracts = await tx.hopDong.findMany({
+      where: { maPhong: { in: uniqueIds }, trangThai: TrangThaiHopDong.DANG_HIEU_LUC },
+      select: { maPhong: true },
+    });
+    const activeIds = new Set(activeContracts.map((c) => c.maPhong));
+
+    const rentedNames = lockedRooms
+      .filter((r) => r.trangThai === TrangThaiPhong.DANG_THUE || activeIds.has(r.maPhong))
+      .map((r) => r.tenPhong);
+    if (rentedNames.length > 0) {
+      throw new AppError(
+        409,
+        'PHONG_DANG_THUE',
+        `Không thể xóa vì các phòng sau đang có hợp đồng hiệu lực: ${rentedNames.join(', ')}.`,
+        { tenPhongDangThue: rentedNames },
+      );
+    }
+
+    const heldNames = lockedRooms
+      .filter((r) => r.trangThai === TrangThaiPhong.DA_GIU_CHO)
+      .map((r) => r.tenPhong);
+    if (heldNames.length > 0) {
+      throw new AppError(
+        409,
+        'PHONG_DA_GIU_CHO',
+        `Không thể xóa vì các phòng sau đang được giữ chỗ: ${heldNames.join(', ')}.`,
+        { tenPhongGiuCho: heldNames },
+      );
+    }
+
+    const uploadPaths = await cascadeDeletePhongsInTx(tx, uniqueIds);
+    if (uploadPaths.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(uploadPaths));
+    }
+
+    return {
+      ok: true as const,
+      deletedCount: uniqueIds.length,
+      deletedIds: uniqueIds,
+    };
+  });
+}
+
+export async function renameDay(
+  maNhaTro: number,
+  maTaiKhoan: number,
+  input: RenameDayInput,
+): Promise<{
+  ok: true;
+  tenDayCu: string;
+  tenDayMoi: string;
+  soPhongCapNhat: number;
+  soPhongDoiTen: number;
+}> {
+  const { tenDayCu, tenDayMoi, tienToPhongMoi } = input;
+
+  return prisma.$transaction(async (tx) => {
+    const houses = await tx.$queryRaw<Array<{ maNhaTro: number; maTaiKhoan: number }>>`
+      SELECT maNhaTro, maTaiKhoan FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE
+    `;
+    const house = houses[0];
+    if (!house) {
+      throw new AppError(404, 'KHONG_TIM_THAY_NHA_TRO', 'Không tìm thấy nhà trọ.');
+    }
+    if (house.maTaiKhoan !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập nhà trọ này.');
+    }
+
+    const allRooms = await tx.$queryRaw<
+      Array<{ maPhong: number; tenPhong: string; khuDay: string }>
+    >`SELECT maPhong, tenPhong, khuDay
+      FROM PHONG
+      WHERE maNhaTro = ${maNhaTro}
+      ORDER BY maPhong ASC
+      FOR UPDATE`;
+
+    const targetRooms = allRooms.filter((r) => parseKhuDay(r.khuDay).day === tenDayCu);
+    if (targetRooms.length === 0) {
+      throw new AppError(
+        404,
+        'KHONG_TIM_THAY_DAY',
+        `Không tìm thấy dãy "${tenDayCu}" trong nhà trọ này.`,
+      );
+    }
+
+    const targetIdSet = new Set(targetRooms.map((r) => r.maPhong));
+    const outsideNames = new Set(
+      allRooms
+        .filter((r) => !targetIdSet.has(r.maPhong))
+        .map((r) => r.tenPhong.trim().toLowerCase()),
+    );
+
+    const plans = targetRooms.map((room) => {
+      const parsed = parseKhuDay(room.khuDay);
+      const nextKhuDay = parsed.tang
+        ? `${tenDayMoi}${KHU_DAY_TANG_SEPARATOR}${parsed.tang}`
+        : tenDayMoi;
+      if (nextKhuDay.length > 50) {
+        throw new AppError(
+          400,
+          'KHU_DAY_QUA_DAI',
+          `Khu hoặc dãy "${nextKhuDay}" vượt quá 50 ký tự, vui lòng đặt tên dãy ngắn hơn.`,
+        );
+      }
+
+      let nextTenPhong = room.tenPhong;
+      if (tienToPhongMoi) {
+        const digits = room.tenPhong.trim().match(/[0-9]+$/)?.[0];
+        nextTenPhong = digits ? `${tienToPhongMoi}${digits}` : room.tenPhong;
+      }
+      if (nextTenPhong.length > 50) {
+        throw new AppError(
+          400,
+          'TEN_PHONG_QUA_DAI',
+          `Tên phòng "${nextTenPhong}" vượt quá 50 ký tự, vui lòng dùng tiền tố ngắn hơn.`,
+        );
+      }
+
+      return {
+        maPhong: room.maPhong,
+        currentKhuDay: room.khuDay,
+        currentTenPhong: room.tenPhong,
+        nextKhuDay,
+        nextTenPhong,
+      };
+    });
+
+    const seenBatch = new Set<string>();
+    const duplicates: string[] = [];
+    for (const plan of plans) {
+      const key = plan.nextTenPhong.trim().toLowerCase();
+      if (outsideNames.has(key) || seenBatch.has(key)) {
+        if (!duplicates.includes(plan.nextTenPhong)) {
+          duplicates.push(plan.nextTenPhong);
+        }
+      }
+      seenBatch.add(key);
+    }
+    if (duplicates.length > 0) {
+      throw new AppError(
+        409,
+        'TEN_PHONG_DA_TON_TAI',
+        `Không thể đổi vì tên phòng sau bị trùng trong nhà trọ: ${duplicates.join(', ')}.`,
+        { tenPhongTrung: duplicates },
+      );
+    }
+
+    const nameChanged = plans.filter((p) => p.nextTenPhong !== p.currentTenPhong);
+    const targetOldNames = new Set(plans.map((p) => p.currentTenPhong.trim().toLowerCase()));
+    const needsTwoPass = nameChanged.some((p) => {
+      const nextKey = p.nextTenPhong.trim().toLowerCase();
+      return targetOldNames.has(nextKey) && nextKey !== p.currentTenPhong.trim().toLowerCase();
+    });
+
+    if (needsTwoPass) {
+      const stamp = Date.now().toString(36);
+      for (const plan of nameChanged) {
+        await tx.phong.update({
+          where: { maPhong: plan.maPhong },
+          data: { tenPhong: `__tmp_${plan.maPhong}_${stamp}` },
+        });
+      }
+    }
+
+    const changedPlans = plans.filter(
+      (p) => p.nextKhuDay !== p.currentKhuDay || p.nextTenPhong !== p.currentTenPhong,
+    );
+    for (const plan of changedPlans) {
+      await tx.phong.update({
+        where: { maPhong: plan.maPhong },
+        data: {
+          khuDay: plan.nextKhuDay,
+          tenPhong: plan.nextTenPhong,
+        },
+      });
+    }
+
+    return {
+      ok: true as const,
+      tenDayCu,
+      tenDayMoi,
+      soPhongCapNhat: changedPlans.length,
+      soPhongDoiTen: nameChanged.length,
+    };
+  });
+}
+
+const MAX_RENT_AMOUNT = 999_999_999_999;
+
+export async function adjustRentBatch(
+  maNhaTro: number,
+  maTaiKhoan: number,
+  input: AdjustRentBatchInput,
+) {
+  const uniqueIds = Array.from(new Set(input.maPhongList)).sort((a, b) => a - b);
+
+  return prisma.$transaction(async (tx) => {
+    const houses = await tx.$queryRaw<
+      Array<{ maNhaTro: number; maTaiKhoan: number; tenNhaTro: string }>
+    >`SELECT maNhaTro, maTaiKhoan, tenNhaTro FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE`;
+    const house = houses[0];
+    if (!house) {
+      throw new AppError(404, 'KHONG_TIM_THAY_NHA_TRO', 'Không tìm thấy nhà trọ.');
+    }
+    if (house.maTaiKhoan !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập nhà trọ này.');
+    }
+
+    const lockedRooms = await tx.$queryRaw<
+      Array<{ maPhong: number; tenPhong: string; giaThueNiemYet: Prisma.Decimal }>
+    >`SELECT maPhong, tenPhong, giaThueNiemYet
+      FROM PHONG
+      WHERE maNhaTro = ${maNhaTro} AND maPhong IN (${Prisma.join(uniqueIds)})
+      ORDER BY maPhong ASC
+      FOR UPDATE`;
+
+    if (lockedRooms.length !== uniqueIds.length) {
+      throw new AppError(
+        404,
+        'KHONG_TIM_THAY_PHONG',
+        'Một hoặc nhiều phòng không tồn tại trong nhà trọ này.',
+      );
+    }
+
+    const computeNextRent = (currentAmount: number, roomName: string, kind: 'phòng' | 'hợp đồng') => {
+      const next = input.kieuDieuChinh === 'DAT_GIA_MOI' ? input.giaTri : currentAmount + input.giaTri;
+      if (next < 0 || next > MAX_RENT_AMOUNT) {
+        throw new AppError(
+          400,
+          'GIA_THUE_KHONG_HOP_LE',
+          `${formatTenPhongDisplay(roomName, true)}: Giá thuê ${kind} sau điều chỉnh phải nằm trong khoảng 0 đến 999.999.999.999 đồng.`,
+        );
+      }
+      return next;
+    };
+
+    const roomPlans = lockedRooms.map((room) => ({
+      maPhong: room.maPhong,
+      tenPhong: room.tenPhong,
+      nextListedPrice: computeNextRent(toVnd(room.giaThueNiemYet), room.tenPhong, 'phòng'),
+    }));
+    const roomById = new Map(lockedRooms.map((r) => [r.maPhong, r]));
+
+    // Khóa hợp đồng đang hiệu lực thuộc các phòng đã chọn trước khi đọc để snapshot REPEATABLE READ thấy trạng thái mới nhất.
+    if (input.apDungHopDongDangThue) {
+      await tx.$queryRaw`
+        SELECT maHopDong
+        FROM HOPDONG
+        WHERE maPhong IN (${Prisma.join(uniqueIds)})
+          AND trangThai = ${TrangThaiHopDong.DANG_HIEU_LUC}
+        ORDER BY maHopDong ASC
+        FOR UPDATE
+      `;
+    }
+
+    const activeContracts = await tx.hopDong.findMany({
+      where: {
+        maPhong: { in: uniqueIds },
+        trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+      },
+      orderBy: [{ maHopDong: 'asc' }],
+      include: {
+        thanhVien: {
+          where: { ngayRoi: null },
+          select: { maTaiKhoan: true },
+        },
+        phieuBaoPhi: {
+          where: { loaiPhieu: 'THANH_LY' },
+          select: { maPhieu: true },
+          take: 1,
+        },
+      },
+    });
+
+    let soHopDongCapNhat = 0;
+    let boQuaHopDongThanhLy = 0;
+    if (input.apDungHopDongDangThue) {
+      for (const hd of activeContracts) {
+        if (hd.phieuBaoPhi.length > 0) {
+          boQuaHopDongThanhLy += 1;
+          continue;
+        }
+        const roomName = roomById.get(hd.maPhong)?.tenPhong ?? '';
+        const oldRent = toVnd(hd.giaThue);
+        const nextRent = computeNextRent(oldRent, roomName, 'hợp đồng');
+        if (nextRent !== oldRent) {
+          await tx.hopDong.update({
+            where: { maHopDong: hd.maHopDong },
+            data: { giaThue: nextRent },
+          });
+          await tx.nhatKyThayDoi.create({
+            data: {
+              maTaiKhoan,
+              loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
+              maDoiTuong: hd.maHopDong,
+              duLieuTruoc: { giaThue: oldRent },
+              duLieuSau: { giaThue: nextRent },
+              lyDo: input.lyDo ?? 'Điều chỉnh giá thuê hàng loạt',
+            },
+          });
+          soHopDongCapNhat += 1;
+        }
+      }
+    }
+
+    for (const plan of roomPlans) {
+      await tx.phong.update({
+        where: { maPhong: plan.maPhong },
+        data: { giaThueNiemYet: plan.nextListedPrice },
+      });
+    }
+
+    let soNguoiNhanThongBao = 0;
+    if (input.guiThongBao) {
+      const recipientIds = Array.from(
+        new Set(
+          activeContracts
+            .filter((hd) => hd.phieuBaoPhi.length === 0)
+            .flatMap((hd) =>
+              hd.thanhVien
+                .map((tv) => tv.maTaiKhoan)
+                .filter((id): id is number => id !== null),
+            ),
+        ),
+      );
+      if (recipientIds.length > 0) {
+        const defaultBody =
+          input.kieuDieuChinh === 'DAT_GIA_MOI'
+            ? `Giá thuê phòng mới tại ${house.tenNhaTro} là ${formatVndPlain(input.giaTri)}${input.apDungHopDongDangThue ? ', áp dụng cho hợp đồng từ kỳ phiếu báo phí tiếp theo.' : '.'}`
+            : `Giá thuê phòng tại ${house.tenNhaTro} được điều chỉnh ${input.giaTri >= 0 ? `tăng ${formatVndPlain(input.giaTri)}` : `giảm ${formatVndPlain(Math.abs(input.giaTri))}`}${input.apDungHopDongDangThue ? ', áp dụng cho hợp đồng từ kỳ phiếu báo phí tiếp theo.' : '.'}`;
+        await createNotificationInTx(tx, {
+          maNhaTro,
+          loaiThongBao: LoaiThongBao.CHUNG,
+          tieuDe: input.tieuDeThongBao ?? 'Thông báo điều chỉnh giá thuê phòng',
+          noiDung: input.noiDungThongBao ?? defaultBody,
+          recipientAccountIds: recipientIds,
+        });
+        soNguoiNhanThongBao = recipientIds.length;
+      }
+    }
+
+    return {
+      ok: true as const,
+      soPhongCapNhat: roomPlans.length,
+      soHopDongCapNhat,
+      boQuaHopDongThanhLy,
+      soNguoiNhanThongBao,
+    };
   });
 }

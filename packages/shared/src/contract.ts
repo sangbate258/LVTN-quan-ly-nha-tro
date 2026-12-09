@@ -9,6 +9,17 @@ export enum LoaiGhiNhanChiSo {
   TRA_PHONG = 'TRA_PHONG',
 }
 
+export enum TrangThaiDuyet {
+  CHO_DUYET = 'CHO_DUYET',
+  DA_DUYET = 'DA_DUYET',
+  TU_CHOI = 'TU_CHOI',
+}
+
+export enum LoaiYeuCauThanhVien {
+  THEM = 'THEM',
+  SUA = 'SUA',
+}
+
 export enum LoaiHinhAnhHopDong {
   CHUNG_TU = 'CHUNG_TU',
   BAN_GIAO_NHAN = 'BAN_GIAO_NHAN',

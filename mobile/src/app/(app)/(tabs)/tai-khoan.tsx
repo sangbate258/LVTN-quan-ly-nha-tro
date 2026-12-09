@@ -131,10 +131,18 @@ export default function SignedInScreen() {
               hint={
                 selectedHouse
                   ? `Đang làm việc: ${selectedHouse.tenNhaTro} (${houses.length} nhà trọ)`
-                  : 'Thêm hoặc cập nhật nhà trọ'
+                  : undefined
               }
               disabled={busy}
               onPress={() => router.push('/nha-tro')}
+            />
+            <SettingRow
+              grouped
+              icon={{ ios: 'building', android: 'meeting_room' }}
+              label="Danh sách phòng"
+              hint={selectedHouse ? undefined : 'Cần chọn hoặc tạo nhà trọ trước'}
+              disabled={busy}
+              onPress={() => router.push('/phong')}
             />
             <SettingRow
               grouped
@@ -143,11 +151,7 @@ export default function SignedInScreen() {
               iconTint={color.warning}
               iconBg={color.warningSoft}
               label="Dịch vụ & đơn giá"
-              hint={
-                selectedHouse
-                  ? 'Điện, nước và các dịch vụ khác'
-                  : 'Cần chọn hoặc tạo nhà trọ trước'
-              }
+              hint={selectedHouse ? undefined : 'Cần chọn hoặc tạo nhà trọ trước'}
               disabled={busy}
               onPress={() => router.push('/dich-vu')}
             />
@@ -161,7 +165,6 @@ export default function SignedInScreen() {
               iconTint={color.success}
               iconBg={color.successSoft}
               label="Tài khoản nhận tiền"
-              hint="Ngân hàng nhận VietQR dùng chung mọi nhà trọ"
               disabled={busy}
               onPress={() => router.push('/tai-khoan-ngan-hang')}
             />
@@ -170,7 +173,6 @@ export default function SignedInScreen() {
               isLast
               icon={{ ios: 'arrow.left.arrow.right', android: 'swap_horiz' }}
               label="Kết nối thông báo biến động số dư"
-              hint="Webhook tự động ghi nhận chuyển khoản"
               disabled={busy}
               onPress={() => router.push('/webhook')}
             />
@@ -180,19 +182,10 @@ export default function SignedInScreen() {
           <SettingGroup>
             <SettingRow
               grouped
-              icon={{ ios: 'chart.bar', android: 'bar_chart' }}
-              label="Thống kê thu chi"
-              hint="Tổng hợp thực thu, công nợ, tiền cọc và phòng"
-              disabled={busy}
-              onPress={() => router.push('/thong-ke')}
-            />
-            <SettingRow
-              grouped
               icon={{ ios: 'creditcard', android: 'payments' }}
               iconTint={color.warning}
               iconBg={color.warningSoft}
               label="Khoản thu chi khác"
-              hint="Thu chi phát sinh ngoài phiếu báo phí"
               disabled={busy}
               onPress={() => router.push('/thu-chi')}
             />
@@ -201,7 +194,6 @@ export default function SignedInScreen() {
               isLast
               icon={{ ios: 'bell', android: 'notifications' }}
               label="Thông báo"
-              hint="Hộp thư thông báo và lịch sử tin đã gửi"
               disabled={busy}
               onPress={() => router.push('/thong-bao/danh-sach')}
             />
@@ -216,7 +208,6 @@ export default function SignedInScreen() {
               isLast
               icon={{ ios: 'building.2', android: 'apartment' }}
               label="Hợp đồng & Phòng của tôi"
-              hint="Hợp đồng hiệu lực, lịch sử thuê, bàn giao và chỉ số"
               disabled={busy}
               onPress={() => router.push('/khach-thue/hop-dong')}
             />
@@ -287,7 +278,6 @@ export default function SignedInScreen() {
       />
       <ConfirmDialog
         visible={confirmLogout}
-        destructive
         title="Đăng xuất tài khoản"
         message="Bạn có chắc muốn đăng xuất khỏi tài khoản hiện tại?"
         confirmTitle={busy && action === 'logout' ? 'Đang đăng xuất…' : 'Đăng xuất'}
@@ -402,14 +392,14 @@ const styles = StyleSheet.create({
     color: color.text,
   },
   editButton: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
     backgroundColor: color.primarySoft,
   },
-  pressed: { backgroundColor: '#DBEAFE' },
+  pressed: { backgroundColor: color.primaryBadgePressed },
   phoneText: {
     fontSize: 14,
     color: color.subtle,

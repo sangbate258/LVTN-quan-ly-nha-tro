@@ -48,6 +48,7 @@ export default function TaoSuCoScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const reqIdRef = useRef(0);
+  const submittingRef = useRef(false);
 
   const scopeKey = isLandlord ? `L:${selectedHouseId ?? 'none'}` : 'T';
   const needsFetch = !isLandlord || selectedHouseId !== null;
@@ -142,7 +143,7 @@ export default function TaoSuCoScreen() {
   );
 
   async function handleSubmit() {
-    if (submitting || uploading) return;
+    if (submittingRef.current || submitting || uploading) return;
     if (effectiveSelectedRoomId === null) {
       setSubmitError('Vui lòng chọn phòng xảy ra sự cố.');
       return;
@@ -158,6 +159,7 @@ export default function TaoSuCoScreen() {
     }
 
     setSubmitError('');
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const payload = {
@@ -172,6 +174,7 @@ export default function TaoSuCoScreen() {
     } catch (err) {
       setSubmitError(errorMessage(err));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -188,7 +191,6 @@ export default function TaoSuCoScreen() {
       {!effectiveLoading && !visibleError && isLandlord && selectedHouse === null ? (
         <EmptyBox
           title="Chưa có nhà trọ"
-          description="Vui lòng tạo nhà trọ trước."
           actionTitle="Tạo nhà trọ"
           onAction={() => router.push('/nha-tro/them')}
         />

@@ -3,10 +3,13 @@ import { parsePositiveIntParam } from '../../lib/money.js';
 import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import * as phongService from './phong.service.js';
 import {
+  adjustRentBatchSchema,
   createPhongSchema,
+  deletePhongsBatchSchema,
   giuChoSchema,
   listPhongQuerySchema,
   parseUpdatePhongInput,
+  renameDaySchema,
 } from './phong.validation.js';
 
 type NhaTroParams = { maNhaTro: string };
@@ -27,6 +30,27 @@ nhaTroPhongRouter.post('/', async (req: Request<NhaTroParams>, res) => {
   const input = createPhongSchema.parse(req.body);
   const result = await phongService.createPhong(maNhaTro, req.auth!.maTaiKhoan, input);
   res.status(201).json(result);
+});
+
+nhaTroPhongRouter.post('/xoa-hang-loat', async (req: Request<NhaTroParams>, res) => {
+  const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
+  const input = deletePhongsBatchSchema.parse(req.body ?? {});
+  const result = await phongService.deletePhongsBatch(maNhaTro, req.auth!.maTaiKhoan, input.maPhongList);
+  res.json(result);
+});
+
+nhaTroPhongRouter.patch('/doi-ten-day', async (req: Request<NhaTroParams>, res) => {
+  const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
+  const input = renameDaySchema.parse(req.body ?? {});
+  const result = await phongService.renameDay(maNhaTro, req.auth!.maTaiKhoan, input);
+  res.json(result);
+});
+
+nhaTroPhongRouter.patch('/dieu-chinh-gia', async (req: Request<NhaTroParams>, res) => {
+  const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
+  const input = adjustRentBatchSchema.parse(req.body ?? {});
+  const result = await phongService.adjustRentBatch(maNhaTro, req.auth!.maTaiKhoan, input);
+  res.json(result);
 });
 
 export const phongRouter = Router();

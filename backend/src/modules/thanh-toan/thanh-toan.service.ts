@@ -1246,3 +1246,54 @@ export async function sendDebtReminder(maPhieu: number, landlordId: number) {
     thoiDiemGui: sent.thoiDiemGui,
   };
 }
+
+export async function sendDebtReminderBatch(
+  maNhaTro: number,
+  landlordId: number,
+  maPhieuList?: number[],
+) {
+  const congNo = await listCongNoByNhaTro(maNhaTro, landlordId);
+  const filterSet = maPhieuList && maPhieuList.length > 0 ? new Set(maPhieuList) : null;
+  const targets = congNo.danhSach.filter(
+    (item) => item.coTaiKhoanNhanNhacNo && (!filterSet || filterSet.has(item.maPhieu)),
+  );
+
+  if (targets.length === 0) {
+    throw new AppError(
+      400,
+      'KHONG_CO_PHIEU_NHAC_NO',
+      'Không có phiếu còn nợ nào có tài khoản Khách thuê đủ điều kiện nhận lời nhắc.',
+    );
+  }
+
+  const maPhieuDaNhac: number[] = [];
+  let soNguoiNhan = 0;
+  let thoiDiemGui: string | null = null;
+
+  for (const item of targets) {
+    try {
+      const sent = await sendDebtReminder(item.maPhieu, landlordId);
+      maPhieuDaNhac.push(item.maPhieu);
+      soNguoiNhan += sent.soNguoiNhan;
+      thoiDiemGui = sent.thoiDiemGui;
+    } catch (err) {
+      if (
+        err instanceof AppError &&
+        (err.code === 'PHIEU_DA_THANH_TOAN_DU' ||
+          err.code === 'PHIEU_KHONG_CAN_NHAC_NO' ||
+          err.code === 'KHONG_CO_TAI_KHOAN_KHACH_THUE')
+      ) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  return {
+    ok: true as const,
+    soPhieuDaNhac: maPhieuDaNhac.length,
+    soNguoiNhan,
+    maPhieuDaNhac,
+    thoiDiemGui: thoiDiemGui ?? new Date().toISOString(),
+  };
+}

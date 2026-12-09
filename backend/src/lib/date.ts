@@ -85,12 +85,15 @@ export function formatDateVi(ymd: string): string {
   return `${d}/${m}/${y}`;
 }
 
-/** Parse thời điểm giao dịch (ISO có offset hoặc 'YYYY-MM-DD HH:mm:ss' theo +07:00 của SePay). */
+/** Parse thời điểm giao dịch (ISO có offset hoặc 'YYYY-MM-DD[ T]HH:mm:ss' theo +07:00 của SePay). */
 export function parseVietnamDateTime(raw: string): Date | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)) {
-    const dt = new Date(`${trimmed.replace(' ', 'T')}+07:00`);
+  const localMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/.exec(trimmed);
+  if (localMatch) {
+    const [, ymd, hms] = localMatch;
+    if (!ymd || !hms || !isValidIsoDateOnly(ymd)) return null;
+    const dt = new Date(`${ymd}T${hms}+07:00`);
     return Number.isNaN(dt.getTime()) ? null : dt;
   }
   const dt = new Date(trimmed);

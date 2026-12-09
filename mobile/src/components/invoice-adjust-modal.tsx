@@ -352,7 +352,7 @@ function InvoiceAdjustContent({
         {isDraft ? 'Điều chỉnh phiếu nháp' : 'Chỉnh sửa phiếu đã phát hành'}
       </Text>
               <Body>
-                {formatTenPhongDisplay(invoice.tenPhong)} · {formatKyThangVi(invoice.kyThang)} ({invoice.maThamChieu})
+                {formatTenPhongDisplay(invoice.tenPhong)} · {formatKyThangVi(invoice.kyThang)}
               </Body>
 
             {!isDraft ? (
@@ -414,9 +414,9 @@ function InvoiceAdjustContent({
                         </Pressable>
                       ) : null}
                     </View>
-                    <Text style={styles.lineHint}>{lineDefaultLabel}</Text>
                     {editable ? (
                       <>
+                        <Text style={styles.lineHint}>{lineDefaultLabel}</Text>
                         <TextField
                           label={isAdj ? 'Số tiền điều chỉnh (+ hoặc - đồng)' : 'Số tiền mới (đồng)'}
                           money={isAdj ? 'signed' : true}
@@ -513,7 +513,7 @@ function InvoiceAdjustContent({
               {newAdjustments.map((row, idx) => (
                 <Card key={row.tempId}>
                   <View style={styles.lineTop}>
-                    <Text style={styles.lineTitle}>Khoản điều chỉnh mới #{idx + 1}</Text>
+                    <Text style={styles.lineTitle}>Khoản điều chỉnh mới {idx + 1}</Text>
                     <Pressable
                       accessibilityRole="button"
                       hitSlop={8}

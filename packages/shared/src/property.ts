@@ -118,3 +118,137 @@ export function formatTenPhongDisplay(tenPhong: string, capitalize = true): stri
   }
   return capitalize ? `Phòng ${norm}` : `phòng ${norm}`;
 }
+
+export const KHU_DAY_TANG_SEPARATOR = ' - ';
+export const TANG_TRET_LABEL = 'Tầng trệt';
+export const MAX_SO_DAY_KHOI_TAO_PHONG = 50;
+export const MAX_SO_TANG_MOI_DAY_KHOI_TAO_PHONG = 50;
+export const MAX_KHOI_TAO_PHONG_NHA_TRO = 200;
+export const SO_NGUOI_TOI_DA_MAC_DINH = 2;
+
+export interface GeneratedRoomPreviewItem {
+  khuDay: string;
+  tenPhong: string;
+}
+
+export interface ParsedKhuDay {
+  day: string;
+  tang: string | null;
+}
+
+/** Tách chuỗi khuDay dạng "Dãy A - Tầng 1" thành dãy và tầng; giữ nguyên nếu không có phân cách. */
+export function parseKhuDay(khuDay: string): ParsedKhuDay {
+  const trimmed = khuDay.trim();
+  const sepIndex = trimmed.indexOf(KHU_DAY_TANG_SEPARATOR);
+  if (sepIndex === -1) {
+    return { day: trimmed, tang: null };
+  }
+  const day = trimmed.slice(0, sepIndex).trim();
+  const tang = trimmed.slice(sepIndex + KHU_DAY_TANG_SEPARATOR.length).trim();
+  if (!day || !tang) {
+    return { day: trimmed, tang: null };
+  }
+  return { day, tang };
+}
+
+/** Kiểm tra một phòng thuộc khuDay có khớp bộ lọc (lọc cả theo Dãy hoặc chính xác theo Dãy - Tầng). */
+export function matchesKhuDayFilter(roomKhuDay: string, filterKhuDay: string): boolean {
+  const roomTrimmed = roomKhuDay.trim();
+  const filterTrimmed = filterKhuDay.trim();
+  if (!filterTrimmed) return true;
+  if (roomTrimmed === filterTrimmed) return true;
+  return parseKhuDay(roomTrimmed).day === filterTrimmed;
+}
+
+function getFloorOrder(segment: string): number | null {
+  const norm = segment.trim().toLowerCase();
+  if (norm === 'tầng trệt' || norm === 'trệt') return 0;
+  const match = norm.match(/^(?:tầng|lầu)\s*(\d+)$/);
+  if (match?.[1]) {
+    return Number(match[1]);
+  }
+  return null;
+}
+
+function compareZoneSegment(a: string, b: string): number {
+  const ordA = getFloorOrder(a);
+  const ordB = getFloorOrder(b);
+  if (ordA !== null && ordB !== null) {
+    if (ordA !== ordB) return ordA - ordB;
+  } else if (ordA !== null) {
+    return -1;
+  } else if (ordB !== null) {
+    return 1;
+  }
+  return a.localeCompare(b, 'vi', { numeric: true, sensitivity: 'base' });
+}
+
+/** Sắp xếp khuDay tự nhiên, luôn ưu tiên "Tầng trệt" trước "Tầng 1", "Tầng 2"... */
+export function compareKhuDayNatural(a: string, b: string): number {
+  const parsedA = parseKhuDay(a);
+  const parsedB = parseKhuDay(b);
+  const cmpDay = compareZoneSegment(parsedA.day, parsedB.day);
+  if (cmpDay !== 0) return cmpDay;
+  if (parsedA.tang === null && parsedB.tang === null) return 0;
+  if (parsedA.tang === null) return -1;
+  if (parsedB.tang === null) return 1;
+  return compareZoneSegment(parsedA.tang, parsedB.tang);
+}
+
+/** Diễn giải số tầng lầu nhập vào (0 = chỉ có tầng trệt; N >= 1 = tầng trệt + N tầng lầu). */
+export function formatSoTangMoTa(soTangMoiDay: number): string {
+  if (!Number.isInteger(soTangMoiDay) || soTangMoiDay < 0) return '';
+  if (soTangMoiDay === 0) return 'Chỉ có tầng trệt';
+  if (soTangMoiDay === 1) return 'Gồm tầng trệt và tầng 1';
+  if (soTangMoiDay === 2) return 'Gồm tầng trệt, tầng 1 và tầng 2';
+  return `Gồm tầng trệt và tầng 1 đến tầng ${soTangMoiDay} (${soTangMoiDay + 1} tầng)`;
+}
+
+/** Sinh danh sách phòng theo cấu trúc Dãy -> Tầng -> Phòng khi khởi tạo nhà trọ. */
+export function taoDanhSachPhongTheoDayTang(
+  soDay: number,
+  soTangMoiDay: number,
+  soPhongMoiTang: number,
+): GeneratedRoomPreviewItem[] {
+  if (
+    !Number.isInteger(soDay) ||
+    !Number.isInteger(soTangMoiDay) ||
+    !Number.isInteger(soPhongMoiTang) ||
+    soDay < 1 ||
+    soDay > MAX_SO_DAY_KHOI_TAO_PHONG ||
+    soTangMoiDay < 0 ||
+    soTangMoiDay > MAX_SO_TANG_MOI_DAY_KHOI_TAO_PHONG ||
+    soPhongMoiTang < 1 ||
+    soDay * (soTangMoiDay + 1) * soPhongMoiTang > MAX_KHOI_TAO_PHONG_NHA_TRO
+  ) {
+    return [];
+  }
+
+  const items: GeneratedRoomPreviewItem[] = [];
+  const floorPad = soPhongMoiTang >= 100 ? 3 : 2;
+
+  for (let day = 1; day <= soDay; day += 1) {
+    const letter = day <= 26 ? String.fromCharCode(64 + day) : null;
+    const dayName = letter ? `Dãy ${letter}` : `Dãy ${day}`;
+    const roomPrefix = letter ?? `D${day}-`;
+
+    if (soTangMoiDay === 0) {
+      for (let room = 1; room <= soPhongMoiTang; room += 1) {
+        items.push({ khuDay: dayName, tenPhong: `${roomPrefix}${room}` });
+      }
+      continue;
+    }
+
+    for (let tang = 0; tang <= soTangMoiDay; tang += 1) {
+      const tangLabel = tang === 0 ? TANG_TRET_LABEL : `Tầng ${tang}`;
+      const khuDay = `${dayName}${KHU_DAY_TANG_SEPARATOR}${tangLabel}`;
+      for (let room = 1; room <= soPhongMoiTang; room += 1) {
+        const roomPad = String(room).padStart(floorPad, '0');
+        const tenPhong = tang === 0 ? `${roomPrefix}${roomPad}` : `${roomPrefix}${tang}${roomPad}`;
+        items.push({ khuDay, tenPhong });
+      }
+    }
+  }
+
+  return items;
+}

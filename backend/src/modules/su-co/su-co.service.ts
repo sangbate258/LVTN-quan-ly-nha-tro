@@ -550,7 +550,7 @@ export async function updateSuCoAsLandlord(
               ? `Sự cố đã hoàn tất - ${phongUpper}`
               : `Chủ trọ đã tiếp nhận sự cố - ${phongUpper}`,
           noiDung: customerCostUpdatedOnDone
-            ? `Chi phí sự cố #${updated.maSuCo} tại ${phongLower} đã được cập nhật.${costNote}`
+            ? `Chi phí sự cố tại ${phongLower} đã được cập nhật.${costNote}`
             : isDone
               ? `Sự cố tại ${phongLower} đã hoàn tất.${updated.ketQua ? ` Kết quả: ${updated.ketQua}.` : ''}${costNote}`
               : `Chủ trọ đang xử lý yêu cầu sự cố tại ${phongLower}.`,
@@ -615,7 +615,7 @@ export async function cancelSuCoByCreator(
         maNhaTro: canceled.phong.maNhaTro,
         loaiThongBao: LoaiThongBao.SU_CO,
         tieuDe: `Đã hủy yêu cầu sự cố - ${phongUpper}`,
-        noiDung: `${canceled.nguoiBao.hoTen} đã hủy yêu cầu sự cố #${canceled.maSuCo} tại ${phongLower}.`,
+        noiDung: `${canceled.nguoiBao.hoTen} đã hủy yêu cầu sự cố tại ${phongLower}.`,
         maDoiTuong: canceled.maSuCo,
         recipientAccountIds: recipients,
       });

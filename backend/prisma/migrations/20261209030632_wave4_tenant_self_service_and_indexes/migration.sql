@@ -1,0 +1,53 @@
+-- AlterTable
+ALTER TABLE `CHISODIENNUOC` ADD COLUMN `lyDoTuChoi` VARCHAR(255) NULL,
+    ADD COLUMN `maNguoiGui` INTEGER NULL,
+    ADD COLUMN `thoiDiemDuyet` DATETIME(0) NULL,
+    ADD COLUMN `trangThai` ENUM('CHO_DUYET', 'DA_DUYET', 'TU_CHOI') NOT NULL DEFAULT 'DA_DUYET';
+
+-- CreateTable
+CREATE TABLE `YEUCAUTHANHVIEN` (
+    `maYeuCau` INTEGER NOT NULL AUTO_INCREMENT,
+    `maHopDong` INTEGER NOT NULL,
+    `maNguoiGui` INTEGER NULL,
+    `loaiYeuCau` ENUM('THEM', 'SUA') NOT NULL,
+    `maThanhVienMucTieu` INTEGER NULL,
+    `hoTen` VARCHAR(100) NOT NULL,
+    `soDienThoai` VARCHAR(15) NULL,
+    `ngaySinh` DATE NULL,
+    `soGiayTo` VARCHAR(20) NULL,
+    `queQuan` VARCHAR(255) NULL,
+    `trangThai` ENUM('CHO_DUYET', 'DA_DUYET', 'TU_CHOI') NOT NULL DEFAULT 'CHO_DUYET',
+    `lyDoTuChoi` VARCHAR(255) NULL,
+    `thoiDiemTao` DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP(0),
+    `thoiDiemXuLy` DATETIME(0) NULL,
+
+    INDEX `YEUCAUTHANHVIEN_maHopDong_trangThai_idx`(`maHopDong`, `trangThai`),
+    PRIMARY KEY (`maYeuCau`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateIndex
+CREATE INDEX `CHISODIENNUOC_maPhong_ngayGhi_maChiSo_idx` ON `CHISODIENNUOC`(`maPhong`, `ngayGhi`, `maChiSo`);
+
+-- CreateIndex
+CREATE INDEX `CHISODIENNUOC_trangThai_kyThang_idx` ON `CHISODIENNUOC`(`trangThai`, `kyThang`);
+
+-- CreateIndex
+CREATE INDEX `KHOANTHUCHI_maNhaTro_ngayPhatSinh_idx` ON `KHOANTHUCHI`(`maNhaTro`, `ngayPhatSinh`);
+
+-- CreateIndex
+CREATE INDEX `THANHTOAN_trangThai_thoiDiemXacNhan_idx` ON `THANHTOAN`(`trangThai`, `thoiDiemXacNhan`);
+
+-- CreateIndex
+CREATE INDEX `THANHVIENHOPDONG_maTaiKhoan_ngayRoi_idx` ON `THANHVIENHOPDONG`(`maTaiKhoan`, `ngayRoi`);
+
+-- AddForeignKey
+ALTER TABLE `YEUCAUTHANHVIEN` ADD CONSTRAINT `YEUCAUTHANHVIEN_maHopDong_fkey` FOREIGN KEY (`maHopDong`) REFERENCES `HOPDONG`(`maHopDong`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `YEUCAUTHANHVIEN` ADD CONSTRAINT `YEUCAUTHANHVIEN_maNguoiGui_fkey` FOREIGN KEY (`maNguoiGui`) REFERENCES `TAIKHOAN`(`maTaiKhoan`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `YEUCAUTHANHVIEN` ADD CONSTRAINT `YEUCAUTHANHVIEN_maThanhVienMucTieu_fkey` FOREIGN KEY (`maThanhVienMucTieu`) REFERENCES `THANHVIENHOPDONG`(`maThanhVien`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `CHISODIENNUOC` ADD CONSTRAINT `CHISODIENNUOC_maNguoiGui_fkey` FOREIGN KEY (`maNguoiGui`) REFERENCES `TAIKHOAN`(`maTaiKhoan`) ON DELETE RESTRICT ON UPDATE CASCADE;

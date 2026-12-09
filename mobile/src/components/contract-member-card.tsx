@@ -142,6 +142,7 @@ export function ContractMemberCard({
           )}
           <Pressable
             accessibilityRole="button"
+            hitSlop={4}
             onPress={() => onChange({ showExtended: !member.showExtended })}
             style={styles.toggleLink}
           >
@@ -196,7 +197,7 @@ const styles = StyleSheet.create({
   },
   memberTitle: { fontSize: 17, fontWeight: '700', color: color.text },
   memberActionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
-  toggleLink: { minHeight: 40, justifyContent: 'center' },
+  toggleLink: { minHeight: 44, justifyContent: 'center' },
   toggleLinkText: { fontSize: 14, fontWeight: '600', color: color.primary },
   extendedBox: { gap: space.small, paddingTop: 4 },
 });

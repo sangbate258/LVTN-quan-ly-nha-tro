@@ -21,6 +21,7 @@ import {
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
+  formatKyThangVi,
   formatVnd,
   getReconcileSuggestions,
   reconcileBankTransaction,
@@ -255,7 +256,7 @@ function ReconcileTxContent({
                                 {formatTenPhongDisplay(item.tenPhong)} ({item.maThamChieu}) • {formatVnd(item.soTien)}
                               </Text>
                               <Text style={styles.pickSub}>
-                                {item.tenNhaTro} • Kỳ {item.kyThang}
+                                {item.tenNhaTro} • {formatKyThangVi(item.kyThang)}
                                 {item.tenNguoiTra ? ` • ${item.tenNguoiTra}` : ''}
                                 {item.khopGoiY ? ' • Gợi ý khớp' : ''}
                               </Text>
@@ -267,10 +268,7 @@ function ReconcileTxContent({
                   ) : (
                     <View style={styles.pickList}>
                       {suggestions.phieuHopLe.length === 0 ? (
-                        <EmptyBox
-                          title="Không có phiếu đang phát hành"
-                          description="Hiện chưa có phiếu báo phí Đã phát hành thuộc nhà trọ của bạn."
-                        />
+                        <EmptyBox title="Không có phiếu đang phát hành" />
                       ) : (
                         suggestions.phieuHopLe.map((inv) => {
                           const active = selectedInvoiceId === inv.maPhieu;
@@ -283,7 +281,8 @@ function ReconcileTxContent({
                               style={[styles.pickCard, active && styles.pickCardActive]}
                             >
                               <Text style={styles.pickTitle}>
-                                {formatTenPhongDisplay(inv.tenPhong)} • {inv.maThamChieu} ({inv.kyThang})
+                                {formatTenPhongDisplay(inv.tenPhong)} • {inv.maThamChieu} (
+                                {formatKyThangVi(inv.kyThang)})
                               </Text>
                               <Text style={styles.pickSub}>
                                 {inv.tenNhaTro}

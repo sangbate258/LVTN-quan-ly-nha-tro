@@ -53,7 +53,7 @@ const styles = StyleSheet.create({
     height: 18,
     paddingHorizontal: 4,
     borderRadius: 9,
-    backgroundColor: '#DC2626',
+    backgroundColor: theme.color.badgeDanger,
     borderWidth: 1.5,
     borderColor: theme.color.surface,
     alignItems: 'center',

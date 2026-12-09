@@ -3,16 +3,20 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import * as ImagePicker from 'expo-image-picker';
 
 import { AddThuChiModal } from '@/components/add-thu-chi-modal';
+import { BankPickerModal } from '@/components/bank-picker-modal';
 import { CashPaymentModal } from '@/components/cash-payment-modal';
 import { CheckoutDateModal } from '@/components/checkout-date-modal';
 import { InvoiceAdjustModal } from '@/components/invoice-adjust-modal';
 import { ReconcileTxModal } from '@/components/reconcile-tx-modal';
 import { ReportTransferModal } from '@/components/report-transfer-modal';
+import { DoiSoatTabView } from '@/components/thu-phi/doi-soat-tab-view';
+import { PhieuPhiTabView } from '@/components/thu-phi/phieu-phi-tab-view';
 import { TransferReviewModal } from '@/components/transfer-review-modal';
 import type {
   BankTransactionDto,
   PendingTransferReportDto,
   PhieuDetailDto,
+  PhieuSummaryDto,
   ReconcileSuggestionsDto,
 } from '@/lib/billing-api';
 
@@ -459,5 +463,133 @@ describe('Chặn bấm đúp đồng bộ trên các modal thanh toán / điều
       resolveSave();
     });
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  test('DoiSoatTabView ẩn chip Không ghi nhận khi số lượng = 0 và chỉ hiện phụ đề nhiều nhà trọ khi >= 2', async () => {
+    const { rerender } = await render(
+      <DoiSoatTabView
+        pendingReports={[]}
+        bankTxData={{
+          danhSach: [],
+          demTrangThai: { CAN_DOI_CHIEU: 0, DA_KHOP: 1, KHONG_GHI_NHAN: 0 },
+        }}
+        doiChieuFilter={TrangThaiDoiChieu.CAN_DOI_CHIEU}
+        houseCount={1}
+        onSelectFilter={jest.fn()}
+        onReviewReport={jest.fn()}
+        onReconcileTx={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Cần đối chiếu (0)')).toBeTruthy();
+    expect(screen.getByText('Đã thanh toán (1)')).toBeTruthy();
+    expect(screen.queryByText(/Không ghi nhận/)).toBeNull();
+    expect(screen.queryByText('Dùng chung cho tất cả nhà trọ')).toBeNull();
+
+    await rerender(
+      <DoiSoatTabView
+        pendingReports={[]}
+        bankTxData={{
+          danhSach: [],
+          demTrangThai: { CAN_DOI_CHIEU: 0, DA_KHOP: 1, KHONG_GHI_NHAN: 2 },
+        }}
+        doiChieuFilter={TrangThaiDoiChieu.CAN_DOI_CHIEU}
+        houseCount={2}
+        onSelectFilter={jest.fn()}
+        onReviewReport={jest.fn()}
+        onReconcileTx={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Không ghi nhận (2)')).toBeTruthy();
+    expect(screen.getByText('Dùng chung cho tất cả nhà trọ')).toBeTruthy();
+  });
+
+  test('PhieuPhiTabView ẩn chip Thiếu chỉ số và Thanh lý khi số lượng = 0', async () => {
+    const baseItem: PhieuSummaryDto = {
+      maPhieu: 1,
+      maHopDong: 10,
+      maPhong: 101,
+      tenPhong: 'A1',
+      khuDay: 'A',
+      maNhaTro: 1,
+      tenNhaTro: 'Sang',
+      nguoiDungTen: 'Nguyễn Văn A',
+      coTaiKhoanNhanNhacNo: true,
+      loaiPhieu: LoaiPhieu.DINH_KY,
+      kyThang: '2026-12',
+      trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+      ngayPhatHanh: '2026-12-05',
+      hanThanhToan: '2026-12-10',
+      ghiChu: null,
+      maThamChieu: 'PBP000001',
+      tongTien: 2000000,
+      soDaTra: 0,
+      soConThieu: 2000000,
+      soTienDu: 0,
+      daQuaHan: false,
+      thieuChiSo: false,
+      khoanThieuChiSo: [],
+      daDieuChinh: false,
+      coTheSuaDaPhatHanh: true,
+    };
+
+    const { rerender } = await render(
+      <PhieuPhiTabView
+        kyThang="2026-12"
+        items={[baseItem]}
+        eligibleCount={0}
+        filter="ALL"
+        onSelectFilter={jest.fn()}
+        onOpenCreate={jest.fn()}
+        onOpenInvoice={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Tất cả (1)')).toBeTruthy();
+    expect(screen.queryByText(/Thiếu chỉ số/)).toBeNull();
+    expect(screen.queryByText(/Thanh lý/)).toBeNull();
+
+    await rerender(
+      <PhieuPhiTabView
+        kyThang="2026-12"
+        items={[
+          baseItem,
+          {
+            ...baseItem,
+            maPhieu: 2,
+            loaiPhieu: LoaiPhieu.THANH_LY,
+            thieuChiSo: true,
+          },
+        ]}
+        eligibleCount={0}
+        filter="ALL"
+        onSelectFilter={jest.fn()}
+        onOpenCreate={jest.fn()}
+        onOpenInvoice={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Thiếu chỉ số (1)')).toBeTruthy();
+    expect(screen.getByText('Thanh lý (1)')).toBeTruthy();
+  });
+
+  test('BankPickerModal hiển thị danh sách qua FlatList và lọc theo từ khóa', async () => {
+    const onSelect = jest.fn();
+    await render(
+      <BankPickerModal visible selectedBin="" onSelect={onSelect} onClose={jest.fn()} />,
+    );
+
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Ví dụ: Vietcombank, MBBank, VCB...'),
+      'VCB',
+    );
+
+    const vcbRow = await screen.findByText(/Vietcombank \(VCB\)/);
+    expect(vcbRow).toBeTruthy();
+    expect(screen.queryByText(/MBBank/)).toBeNull();
+
+    await fireEvent.press(vcbRow);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ code: 'VCB' }));
   });
 });

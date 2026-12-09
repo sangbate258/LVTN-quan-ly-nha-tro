@@ -36,22 +36,6 @@ export const requireAuth: RequestHandler = (req, _res, next) => {
   next();
 };
 
-export function requireRole(...roles: VaiTro[]): RequestHandler {
-  return (req, _res, next) => {
-    if (!req.auth) {
-      throw new AppError(401, 'CHUA_DANG_NHAP', 'Vui lòng đăng nhập để tiếp tục.');
-    }
-    if (!roles.includes(req.auth.vaiTro)) {
-      throw new AppError(
-        403,
-        'KHONG_CO_QUYEN',
-        'Tài khoản không có quyền thực hiện thao tác này với vai trò hiện tại.',
-      );
-    }
-    next();
-  };
-}
-
 /** Phân quyền theo dữ liệu tài khoản (`laChuTro`), không phụ thuộc vai trò giao diện đang chọn (4.1.13 TC 1 d). */
 export const requireLandlordAccount: RequestHandler = async (req, _res, next) => {
   if (!req.auth) {

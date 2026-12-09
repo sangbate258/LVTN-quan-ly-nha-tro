@@ -1,14 +1,20 @@
 // SCR-48
 import { LoaiKhoanThuChi, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
 
 import { AccessUnavailableView } from '@/components/access-unavailable-view';
-import { Button, FormError, Screen, theme } from '@/components/auth-ui';
-import { DateInput } from '@/components/date-input';
 import { AddThuChiModal } from '@/components/add-thu-chi-modal';
+import { Button, FormError, Screen, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import {
+  PeriodFilterBar,
+  createDefaultPeriodState,
+  resolvePeriodBounds,
+  type PeriodState,
+} from '@/components/period-filter-bar';
 import {
   Card,
   Chip,
@@ -21,17 +27,33 @@ import {
 } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { formatDateVi, parseDateViToIso } from '@/lib/contract-api';
+import { formatDateVi, todayIsoLocal } from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   LOAI_THU_CHI_LABEL,
   deleteThuChi,
+  groupCashItemsByDay,
   listThuChiByNhaTro,
   type KhoanThuChiDto,
 } from '@/lib/operations-api';
 import { formatVnd } from '@/lib/property-api';
+import { STATUS_TONES } from '@/lib/theme';
 
 type TypeFilter = 'ALL' | LoaiKhoanThuChi;
+
+const webNoOutline: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
+
+function normalizeViSearch(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim();
+}
 
 export default function ThuChiListScreen() {
   const { session } = useAuth();
@@ -57,16 +79,12 @@ function LandlordThuChiList() {
   } = useNhaTro();
 
   const [loaiFilter, setLoaiFilter] = useState<TypeFilter>('ALL');
-  const [tuNgayInput, setTuNgayInput] = useState('');
-  const [denNgayInput, setDenNgayInput] = useState('');
-  const [appliedRange, setAppliedRange] = useState<{ tuNgay?: string; denNgay?: string }>({});
+  const [period, setPeriod] = useState<PeriodState>(() => createDefaultPeriodState());
+  const [searchText, setSearchText] = useState('');
 
   const [items, setItems] = useState<KhoanThuChiDto[]>([]);
-  const [tongThuKhac, setTongThuKhac] = useState(0);
-  const [tongChiKhac, setTongChiKhac] = useState(0);
-  const [chenhLech, setChenhLech] = useState(0);
-
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [settledKey, setSettledKey] = useState('');
   const [actionError, setActionError] = useState('');
@@ -77,18 +95,34 @@ function LandlordThuChiList() {
   const [itemToDelete, setItemToDelete] = useState<KhoanThuChiDto | null>(null);
   const reqIdRef = useRef(0);
 
-  const scopeKey = `${selectedHouseId ?? 'none'}:${loaiFilter}:${appliedRange.tuNgay ?? ''}:${appliedRange.denNgay ?? ''}`;
+  const bounds = resolvePeriodBounds(period);
+  const scopeKey = `${selectedHouseId ?? 'none'}:${loaiFilter}:${bounds.tuNgay ?? ''}:${bounds.denNgay ?? ''}`;
   const isStale = selectedHouseId !== null && settledKey !== scopeKey;
   const effectiveLoading = houseLoading
     ? true
     : selectedHouseId === null
       ? false
-      : loading || isStale;
+      : (loading || isStale) && !refreshing;
   const visibleError = isStale ? '' : loadError;
-  const visibleItems = isStale ? [] : items;
-  const visibleTongThu = isStale ? 0 : tongThuKhac;
-  const visibleTongChi = isStale ? 0 : tongChiKhac;
-  const visibleChenhLech = isStale ? 0 : chenhLech;
+  const rawItems = isStale ? [] : items;
+
+  const queryNorm = normalizeViSearch(searchText);
+  const visibleItems = queryNorm
+    ? rawItems.filter((item) => {
+        const hay = normalizeViSearch(`${item.noiDung} ${item.ghiChu ?? ''}`);
+        return hay.includes(queryNorm);
+      })
+    : rawItems;
+
+  let visibleTongThu = 0;
+  let visibleTongChi = 0;
+  for (const item of visibleItems) {
+    if (item.loai === LoaiKhoanThuChi.THU) visibleTongThu += item.soTien;
+    else visibleTongChi += item.soTien;
+  }
+  const visibleChenhLech = visibleTongThu - visibleTongChi;
+  const dayGroups = groupCashItemsByDay(visibleItems, (item) => item.ngayPhatSinh);
+  const todayIso = todayIsoLocal();
 
   const fetchItems = useCallback(async () => {
     if (selectedHouseId === null) {
@@ -101,33 +135,37 @@ function LandlordThuChiList() {
     }
     return listThuChiByNhaTro(request, selectedHouseId, {
       ...(loaiFilter !== 'ALL' ? { loai: loaiFilter } : {}),
-      ...(appliedRange.tuNgay ? { tuNgay: appliedRange.tuNgay } : {}),
-      ...(appliedRange.denNgay ? { denNgay: appliedRange.denNgay } : {}),
+      ...(bounds.tuNgay ? { tuNgay: bounds.tuNgay } : {}),
+      ...(bounds.denNgay ? { denNgay: bounds.denNgay } : {}),
     });
-  }, [appliedRange, loaiFilter, request, selectedHouseId]);
+  }, [bounds.denNgay, bounds.tuNgay, loaiFilter, request, selectedHouseId]);
 
-  const reload = useCallback(async () => {
-    if (houseLoading || selectedHouseId === null) return;
-    const reqId = ++reqIdRef.current;
-    const targetKey = scopeKey;
-    setLoadError('');
-    setLoading(true);
-    try {
-      const res = await fetchItems();
-      if (reqId !== reqIdRef.current) return;
-      setItems(res.danhSach);
-      setTongThuKhac(res.tongThuKhac);
-      setTongChiKhac(res.tongChiKhac);
-      setChenhLech(res.chenhLech);
-      setSettledKey(targetKey);
-    } catch (err) {
-      if (reqId !== reqIdRef.current) return;
-      setLoadError(errorMessage(err));
-      setSettledKey(targetKey);
-    } finally {
-      if (reqId === reqIdRef.current) setLoading(false);
-    }
-  }, [fetchItems, houseLoading, scopeKey, selectedHouseId]);
+  const reload = useCallback(
+    async (opts?: { showRefreshing?: boolean }) => {
+      if (houseLoading || selectedHouseId === null) return;
+      const reqId = ++reqIdRef.current;
+      const targetKey = scopeKey;
+      setLoadError('');
+      if (opts?.showRefreshing) setRefreshing(true);
+      else setLoading(true);
+      try {
+        const res = await fetchItems();
+        if (reqId !== reqIdRef.current) return;
+        setItems(res.danhSach);
+        setSettledKey(targetKey);
+      } catch (err) {
+        if (reqId !== reqIdRef.current) return;
+        setLoadError(errorMessage(err));
+        setSettledKey(targetKey);
+      } finally {
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [fetchItems, houseLoading, scopeKey, selectedHouseId],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -139,9 +177,6 @@ function LandlordThuChiList() {
         .then((res) => {
           if (!active || reqId !== reqIdRef.current) return;
           setItems(res.danhSach);
-          setTongThuKhac(res.tongThuKhac);
-          setTongChiKhac(res.tongChiKhac);
-          setChenhLech(res.chenhLech);
           setLoadError('');
           setSettledKey(targetKey);
         })
@@ -158,35 +193,6 @@ function LandlordThuChiList() {
       };
     }, [fetchItems, houseLoading, scopeKey, selectedHouseId]),
   );
-
-  function handleApplyDateFilter() {
-    setActionError('');
-    let tuNgay: string | undefined;
-    let denNgay: string | undefined;
-
-    if (tuNgayInput.trim()) {
-      const parsed = parseDateViToIso(tuNgayInput);
-      if (!parsed) {
-        setActionError('Từ ngày không hợp lệ (định dạng DD/MM/YYYY).');
-        return;
-      }
-      tuNgay = parsed;
-    }
-    if (denNgayInput.trim()) {
-      const parsed = parseDateViToIso(denNgayInput);
-      if (!parsed) {
-        setActionError('Đến ngày không hợp lệ (định dạng DD/MM/YYYY).');
-        return;
-      }
-      denNgay = parsed;
-    }
-    if (tuNgay && denNgay && tuNgay > denNgay) {
-      setActionError('Từ ngày không được sau đến ngày.');
-      return;
-    }
-
-    setAppliedRange({ tuNgay, denNgay });
-  }
 
   async function handleConfirmDelete() {
     if (!itemToDelete || busy) return;
@@ -206,7 +212,12 @@ function LandlordThuChiList() {
   }
 
   return (
-    <Screen title="Thu chi khác" hideTitle>
+    <Screen
+      title="Thu chi khác"
+      hideTitle
+      refreshing={refreshing}
+      onRefresh={selectedHouse !== null ? () => void reload({ showRefreshing: true }) : undefined}
+    >
       {selectedHouse ? (
         <Button
           title="+ Thêm khoản thu / chi"
@@ -224,7 +235,6 @@ function LandlordThuChiList() {
       {selectedHouse === null && !houseLoading && !houseError ? (
         <EmptyBox
           title="Chưa có nhà trọ"
-          description="Vui lòng tạo nhà trọ trước."
           actionTitle="Tạo nhà trọ"
           onAction={() => router.push('/nha-tro/them')}
         />
@@ -247,8 +257,36 @@ function LandlordThuChiList() {
               />
             </View>
           ) : null}
+
           <Card>
-            <SectionHeader title="Bộ lọc" />
+            <SectionHeader title="Tìm kiếm & bộ lọc" />
+            <View style={styles.searchWrap}>
+              <SymbolView
+                name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                size={16}
+                tintColor={color.subtle}
+              />
+              <TextInput
+                accessibilityLabel="Tìm kiếm khoản thu chi"
+                placeholder="Tìm theo nội dung hoặc ghi chú…"
+                placeholderTextColor={color.subtle}
+                value={searchText}
+                onChangeText={setSearchText}
+                style={[styles.searchInput, webNoOutline]}
+              />
+              {searchText ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Xóa từ khóa"
+                  hitSlop={8}
+                  onPress={() => setSearchText('')}
+                  style={styles.clearBtn}
+                >
+                  <Text style={styles.clearBtnText}>×</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
             <View style={styles.chipRow}>
               <Chip
                 label="Tất cả"
@@ -267,41 +305,7 @@ function LandlordThuChiList() {
               />
             </View>
 
-            <View style={styles.dateRow}>
-              <View style={styles.dateCol}>
-                <DateInput
-                  label="Từ ngày"
-                  value={tuNgayInput}
-                  onChangeText={setTuNgayInput}
-                  clearable
-                  maxDate={parseDateViToIso(denNgayInput) ?? undefined}
-                />
-              </View>
-              <View style={styles.dateCol}>
-                <DateInput
-                  label="Đến ngày"
-                  value={denNgayInput}
-                  onChangeText={setDenNgayInput}
-                  clearable
-                  minDate={parseDateViToIso(tuNgayInput) ?? undefined}
-                />
-              </View>
-            </View>
-
-            <View style={styles.chipRow}>
-              <Button title="Lọc theo ngày" secondary onPress={handleApplyDateFilter} />
-              {(appliedRange.tuNgay || appliedRange.denNgay) ? (
-                <Button
-                  title="Xóa lọc ngày"
-                  secondary
-                  onPress={() => {
-                    setTuNgayInput('');
-                    setDenNgayInput('');
-                    setAppliedRange({});
-                  }}
-                />
-              ) : null}
-            </View>
+            <PeriodFilterBar value={period} onChange={setPeriod} />
           </Card>
 
           <FormError message={actionError} />
@@ -317,65 +321,75 @@ function LandlordThuChiList() {
                 <SectionHeader title="Tổng hợp thu chi khác" />
                 <KeyValueRow label="Tổng thu khác" value={formatVnd(visibleTongThu)} />
                 <KeyValueRow label="Tổng chi khác" value={formatVnd(visibleTongChi)} />
-                <KeyValueRow label="Chênh lệch" value={formatVnd(visibleChenhLech)} />
+                <KeyValueRow label="Chênh lệch" value={formatVnd(visibleChenhLech)} highlight />
               </Card>
 
-              {visibleItems.length === 0 ? (
+              {dayGroups.length === 0 ? (
                 <EmptyBox
                   icon={{ ios: 'creditcard', android: 'payments' }}
-                  title="Chưa có khoản thu chi nào"
-                  description="Ghi nhận các khoản thu chi ngoài phiếu báo phí và chi phí sửa chữa tại đây."
+                  title={queryNorm ? 'Không tìm thấy khoản thu chi khớp từ khóa' : 'Chưa có khoản thu chi nào'}
+                  description={
+                    queryNorm
+                      ? 'Thử nhập từ khóa khác hoặc bấm xóa tìm kiếm.'
+                      : 'Ghi nhận các khoản thu chi ngoài phiếu báo phí và chi phí sửa chữa tại đây.'
+                  }
                 />
               ) : (
-                visibleItems.map((item) => (
-                  <Card key={item.maKhoanThuChi}>
-                    <View style={styles.itemHeader}>
-                      <Text style={styles.itemTitle}>{item.noiDung}</Text>
-                      <StatusBadge
-                        meta={
-                          item.loai === LoaiKhoanThuChi.THU
-                            ? {
-                                label: LOAI_THU_CHI_LABEL[item.loai],
-                                bg: color.successSoft,
-                                border: color.successBorder,
-                                text: color.success,
-                              }
-                            : {
-                                label: LOAI_THU_CHI_LABEL[item.loai],
-                                bg: color.errorSoft,
-                                border: color.errorBorder,
-                                text: color.error,
-                              }
-                        }
-                      />
+                dayGroups.map((group) => (
+                  <View key={group.ngay} style={styles.dayGroup}>
+                    <View style={styles.dayHeader}>
+                      <Text style={styles.dayTitle}>
+                        {group.ngay === todayIso
+                          ? `Hôm nay · ${formatDateVi(group.ngay)}`
+                          : formatDateVi(group.ngay)}
+                      </Text>
+                      <Text style={styles.dayTotals}>
+                        {group.thu > 0 ? `+${formatVnd(group.thu)}` : ''}
+                        {group.thu > 0 && group.chi > 0 ? ' · ' : ''}
+                        {group.chi > 0 ? `-${formatVnd(group.chi)}` : ''}
+                      </Text>
                     </View>
 
-                    <KeyValueRow label="Số tiền" value={formatVnd(item.soTien)} />
-                    <KeyValueRow label="Ngày phát sinh" value={formatDateVi(item.ngayPhatSinh)} />
-                    {item.ghiChu ? <KeyValueRow label="Ghi chú" value={item.ghiChu} /> : null}
+                    {group.items.map((item) => (
+                      <Card key={item.maKhoanThuChi}>
+                        <View style={styles.itemHeader}>
+                          <Text style={styles.itemTitle}>{item.noiDung}</Text>
+                          <StatusBadge
+                            meta={
+                              item.loai === LoaiKhoanThuChi.THU
+                                ? { label: LOAI_THU_CHI_LABEL[item.loai], ...STATUS_TONES.success }
+                                : { label: LOAI_THU_CHI_LABEL[item.loai], ...STATUS_TONES.error }
+                            }
+                          />
+                        </View>
 
-                    <View style={styles.actionRow}>
-                      <View style={styles.actionBtnWrap}>
-                        <Button
-                          title="Sửa"
-                          secondary
-                          disabled={busy}
-                          onPress={() => {
-                            setEditingItem(item);
-                            setModalVisible(true);
-                          }}
-                        />
-                      </View>
-                      <View style={styles.actionBtnWrap}>
-                        <Button
-                          title="Xóa"
-                          variant="danger"
-                          disabled={busy}
-                          onPress={() => setItemToDelete(item)}
-                        />
-                      </View>
-                    </View>
-                  </Card>
+                        <KeyValueRow label="Số tiền" value={formatVnd(item.soTien)} />
+                        {item.ghiChu ? <KeyValueRow label="Ghi chú" value={item.ghiChu} /> : null}
+
+                        <View style={styles.actionRow}>
+                          <View style={styles.actionBtnWrap}>
+                            <Button
+                              title="Sửa"
+                              secondary
+                              disabled={busy}
+                              onPress={() => {
+                                setEditingItem(item);
+                                setModalVisible(true);
+                              }}
+                            />
+                          </View>
+                          <View style={styles.actionBtnWrap}>
+                            <Button
+                              title="Xóa"
+                              variant="danger"
+                              disabled={busy}
+                              onPress={() => setItemToDelete(item)}
+                            />
+                          </View>
+                        </View>
+                      </Card>
+                    ))}
+                  </View>
                 ))
               )}
             </>
@@ -416,11 +430,60 @@ function LandlordThuChiList() {
   );
 }
 
-const { color, space } = theme;
+const { color, radius, space } = theme;
 const styles = StyleSheet.create({
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 46,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: color.inputBorder,
+    backgroundColor: color.surfaceMuted,
+    paddingHorizontal: 12,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    color: color.text,
+    paddingVertical: 10,
+  },
+  clearBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  clearBtnText: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: color.subtle,
+    lineHeight: 22,
+  },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
-  dateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
-  dateCol: { flexBasis: 224, flexGrow: 1 },
+  dayGroup: {
+    gap: space.small,
+  },
+  dayHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    paddingTop: 4,
+  },
+  dayTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: color.muted,
+  },
+  dayTotals: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: color.subtle,
+    fontVariant: ['tabular-nums'],
+  },
   itemHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

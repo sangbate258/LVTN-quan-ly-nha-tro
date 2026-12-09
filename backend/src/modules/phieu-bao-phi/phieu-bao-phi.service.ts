@@ -9,11 +9,13 @@ import {
   LoaiPhieu,
   LoaiThongBao,
   TrangThaiDichVu,
+  TrangThaiDuyet,
   TrangThaiHopDong,
   TrangThaiPhong,
   TrangThaiPhieuBaoPhi,
   TrangThaiSuCo,
   TrangThaiThanhToan,
+  findVietQrBankByBin,
   formatTenPhongDisplay,
 } from '@lvtn/shared';
 import { Prisma } from '../../../generated/prisma/client.js';
@@ -28,7 +30,7 @@ import {
 } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
 import { formatVndPlain, toVnd } from '../../lib/money.js';
-import { prisma, type DbClient } from '../../lib/prisma.js';
+import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
 import {
   normalizeMeterImages,
   safeUnlinkUploadFiles,
@@ -231,6 +233,13 @@ const INVOICE_SUMMARY_INCLUDE = {
               maTaiKhoan: true,
               tenNhaTro: true,
               soNgayHanThanhToan: true,
+              chuTro: {
+                select: {
+                  maNganHang: true,
+                  soTaiKhoan: true,
+                  tenChuTaiKhoan: true,
+                },
+              },
             },
           },
         },
@@ -375,12 +384,25 @@ export async function serializeFullInvoiceDetail(
         })
       : null;
 
+  const landlordBank = invoice.hopDong.phong.nhaTro.chuTro;
+  const thongTinChuyenKhoan =
+    landlordBank.maNganHang && landlordBank.soTaiKhoan && landlordBank.tenChuTaiKhoan
+      ? {
+          maNganHang: landlordBank.maNganHang,
+          tenNganHang:
+            findVietQrBankByBin(landlordBank.maNganHang)?.shortName ?? landlordBank.maNganHang,
+          soTaiKhoan: landlordBank.soTaiKhoan,
+          tenChuTaiKhoan: landlordBank.tenChuTaiKhoan,
+        }
+      : null;
+
   return {
     vaiTroXem,
     ...summary,
     ngayBatDauHopDong: dateToIsoDateOnly(invoice.hopDong.ngayBatDau),
     dichVuCongToKySau,
     lanNhacNoGanNhat: latestReminder ? latestReminder.thoiDiemGui.toISOString() : null,
+    thongTinChuyenKhoan,
     chiTietPhieu: invoice.chiTietPhieu.map((ct) => {
       const resolvedLoai = inferLineLoaiDichVu(ct);
       return {
@@ -555,7 +577,7 @@ export async function generatePeriodicDraftInTx(
           maPhieu: phieu.maPhieu,
           maDichVu: dv.maDichVu,
           loaiKhoan: LoaiKhoan.DICH_VU,
-          noiDung: `${dv.tenDichVu} - ${formatKyThangVi(kyThang)}`,
+          noiDung: `${dv.tenDichVu} - ${formatKyThangVi(addMonthsKyThang(kyThang, -1))}`,
           soLuong: 0,
           donGia: toVnd(dv.donGia),
           soTien: 0,
@@ -609,7 +631,7 @@ export async function generatePeriodicDraftInTx(
         maPhieu: phieu.maPhieu,
         maSuCo: sc.maSuCo,
         loaiKhoan: LoaiKhoan.SU_CO,
-        noiDung: `Chi phí sự cố #${sc.maSuCo}: ${sc.moTa.slice(0, 180)}`,
+        noiDung: `Chi phí sự cố: ${sc.moTa.slice(0, 180)}`,
         soLuong: 1,
         donGia: cost,
         soTien: cost,
@@ -1250,6 +1272,41 @@ export async function publishPhieu(
         },
       });
 
+      // Tự động từ chối yêu cầu thành viên đang chờ & dọn chỉ số định kỳ chưa duyệt của phòng vừa trả
+      // để khách thuê mới dọn vào cùng tháng không bị kẹt unique (maPhong, kyThang).
+      await tx.yeuCauThanhVien.updateMany({
+        where: {
+          maHopDong: invoice.maHopDong,
+          trangThai: TrangThaiDuyet.CHO_DUYET,
+        },
+        data: {
+          trangThai: TrangThaiDuyet.TU_CHOI,
+          lyDoTuChoi: 'Hợp đồng đã thanh lý',
+          thoiDiemXuLy: new Date(),
+        },
+      });
+
+      const unapprovedMeters = await tx.chiSoDienNuoc.findMany({
+        where: {
+          maPhong: invoice.hopDong.maPhong,
+          loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
+          trangThai: { in: [TrangThaiDuyet.CHO_DUYET, TrangThaiDuyet.TU_CHOI] },
+        },
+        select: { maChiSo: true, hinhAnhDien: true, hinhAnhNuoc: true },
+      });
+      if (unapprovedMeters.length > 0) {
+        const stalePaths = unapprovedMeters.flatMap((row) => [
+          ...normalizeMeterImages(row.hinhAnhDien),
+          ...normalizeMeterImages(row.hinhAnhNuoc),
+        ]);
+        await tx.chiSoDienNuoc.deleteMany({
+          where: { maChiSo: { in: unapprovedMeters.map((r) => r.maChiSo) } },
+        });
+        if (stalePaths.length > 0) {
+          registerPostCommitHook(() => safeUnlinkUploadFiles(stalePaths));
+        }
+      }
+
       const refreshed = await fetchInvoiceWithRelations(tx, maPhieu);
       const summary = computeInvoiceAmounts(refreshed!, todayVN);
       const activeAccountIds = refreshed!.hopDong.thanhVien
@@ -1496,4 +1553,144 @@ export async function adjustIssuedPhieu(
 
     return serializeFullInvoiceDetail(tx, finalAfterInvoice, 'CHU_TRO');
   });
+}
+
+export async function createPhieuBatch(
+  maNhaTro: number,
+  maTaiKhoan: number,
+  input: { kyThang: string; maHopDongList?: number[] },
+) {
+  await assertNhaTroOwnership(maNhaTro, maTaiKhoan);
+  const { kyThang, maHopDongList } = input;
+  const maxAllowedKy = addMonthsKyThang(todayVietnamDateOnly().slice(0, 7), 1);
+  if (kyThang > maxAllowedKy) {
+    throw new AppError(
+      400,
+      'KY_PHIEU_TUONG_LAI',
+      `Chỉ được lập phiếu báo phí tối đa đến kỳ kế tiếp (${formatKyThangVi(maxAllowedKy)}).`,
+    );
+  }
+
+  const filterIds = maHopDongList && maHopDongList.length > 0 ? maHopDongList : undefined;
+  const activeContracts = await prisma.hopDong.findMany({
+    where: {
+      trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+      ...(filterIds ? { maHopDong: { in: filterIds } } : {}),
+      phong: { maNhaTro },
+      phieuBaoPhi: {
+        none: {
+          OR: [
+            { loaiPhieu: LoaiPhieu.THANH_LY },
+            {
+              loaiPhieu: LoaiPhieu.DINH_KY,
+              kyThang,
+              trangThai: { not: TrangThaiPhieuBaoPhi.DA_BO },
+            },
+          ],
+        },
+      },
+    },
+    include: {
+      phong: { select: { tenPhong: true } },
+    },
+    orderBy: [{ maHopDong: 'asc' }],
+  });
+
+  const eligible = activeContracts.filter(
+    (hd) => checkContractBillingPeriodEligibility(hd, kyThang) === null,
+  );
+
+  const maPhieuList: number[] = [];
+  const boQua: Array<{ maHopDong: number; tenPhong: string; lyDo: string }> = [];
+
+  for (const hd of eligible) {
+    try {
+      const created = await prisma.$transaction(
+        (tx) =>
+          generatePeriodicDraftInTx(tx, hd.maHopDong, kyThang, {
+            allowRecoverDaBo: true,
+          }),
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
+      maPhieuList.push(created.maPhieu);
+    } catch (err) {
+      if (err instanceof AppError) {
+        boQua.push({
+          maHopDong: hd.maHopDong,
+          tenPhong: hd.phong.tenPhong,
+          lyDo: err.message,
+        });
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return {
+    ok: true as const,
+    kyThang,
+    soDaTao: maPhieuList.length,
+    maPhieuList,
+    boQua,
+  };
+}
+
+export async function publishPhieuBatch(
+  maNhaTro: number,
+  maTaiKhoan: number,
+  input: { kyThang: string; maPhieuList?: number[] },
+) {
+  await assertNhaTroOwnership(maNhaTro, maTaiKhoan);
+  const { kyThang, maPhieuList } = input;
+  const filterIds = maPhieuList && maPhieuList.length > 0 ? maPhieuList : undefined;
+
+  const drafts = await prisma.phieuBaoPhi.findMany({
+    where: {
+      kyThang,
+      loaiPhieu: LoaiPhieu.DINH_KY,
+      trangThai: TrangThaiPhieuBaoPhi.NHAP,
+      ...(filterIds ? { maPhieu: { in: filterIds } } : {}),
+      hopDong: { phong: { maNhaTro } },
+    },
+    include: {
+      hopDong: { include: { phong: { select: { tenPhong: true } } } },
+    },
+    orderBy: [{ maPhieu: 'asc' }],
+  });
+
+  const daPhatHanh: Array<{ maPhieu: number; tenPhong: string; tongTien: number }> = [];
+  const boQua: Array<{ maPhieu: number; tenPhong: string; code: string; lyDo: string }> = [];
+  let tongTienPhatHanh = 0;
+
+  for (const draft of drafts) {
+    try {
+      const published = await publishPhieu(draft.maPhieu, maTaiKhoan);
+      daPhatHanh.push({
+        maPhieu: published.maPhieu,
+        tenPhong: draft.hopDong.phong.tenPhong,
+        tongTien: published.tongTien,
+      });
+      tongTienPhatHanh += published.tongTien;
+    } catch (err) {
+      if (err instanceof AppError) {
+        boQua.push({
+          maPhieu: draft.maPhieu,
+          tenPhong: draft.hopDong.phong.tenPhong,
+          code: err.code,
+          lyDo: err.message,
+        });
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return {
+    ok: true as const,
+    kyThang,
+    soDaPhatHanh: daPhatHanh.length,
+    tongTienPhatHanh,
+    daPhatHanh,
+    boQua,
+  };
 }

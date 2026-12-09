@@ -8,7 +8,7 @@ Nguồn gốc: tổng hợp từ bản `SPEC.md` do một AI khác soạn (đã 
 
 - Tiền tố route: `/api/<nhóm>` (vd. `/api/auth`, `/api/account`), **không** dùng `/api/v1`.
 - Thành công: trả thẳng dữ liệu bằng `res.json(result)`. Lỗi: `{ "error": { "code", "message", "details"? } }` qua `AppError` và `errorHandler` (`src/lib/errors.ts`). Thông báo lỗi bằng tiếng Việt có dấu.
-- Mã HTTP: `400` dữ liệu sai, `401` chưa đăng nhập/token sai/khóa webhook sai, `403` không có quyền với dữ liệu, `404`, `409` xung đột trạng thái hoặc trùng dữ liệu, `429` quá giới hạn gửi OTP.
+- Mã HTTP: `400` dữ liệu sai, `401` chưa đăng nhập/token sai/khóa webhook sai, `403` không có quyền với dữ liệu, `404`, `409` xung đột trạng thái hoặc trùng dữ liệu, `429` quá giới hạn gửi/thử OTP (không giới hạn số lần nhập sai mật khẩu).
 - Múi giờ nghiệp vụ `Asia/Ho_Chi_Minh` cho mọi so sánh ngày (hôm nay, quá hạn, `ngayLapPhieu`, `ngayChamDut`).
 
 ## Tác vụ chạy lịch
@@ -28,4 +28,4 @@ Chạy hằng ngày lúc 00:30 (`Asia/Ho_Chi_Minh`) bằng `node-cron`. Mỗi t�
 4. **Thực thu lũy kế** (thống kê, spec 2.3.1.34): với mỗi phiếu có thanh toán trong kỳ, duyệt các `THANHTOAN` `DA_XAC_NHAN` theo `(thoiDiemXacNhan ASC, maThanhToan ASC)`; phần hợp lệ của khoản `tt` là `max(0, min(tt.soTien, tongPhieu − luyKe))`, sau đó `luyKe += tt.soTien`. Chỉ cộng phần hợp lệ nếu `tt.thoiDiemXacNhan` nằm trong kỳ.
 5. **Tiền cọc đã dùng trên phiếu thanh lý:** `phanHoanKhach = tongPhieu < 0 ? -tongPhieu : 0`; `tienCocDaDung = tienCoc − phanHoanKhach`. Giữ nguyên số âm.
 6. **Tiền VND.** Dùng helper `toVnd(Decimal)` đổi sang số nguyên đồng. Tiền phòng kỳ lẻ (tháng đầu và thanh lý): `Math.min(giaThue, Math.round((soNgay * giaThue) / soNgayTrongThang / 1000) * 1000)` với `soNgayTrongThang` là số ngày thực tế của tháng (`28`/`29`/`30`/`31`); khi thanh lý trọn tháng đến ngày cuối tháng thì bằng đúng `giaThue`. Không dùng Float cho tiền.
-7. **Log an toàn.** Logger phải che (redact) `matKhau`, `matKhauHienTai`, `matKhauMoi`, `xacNhanMatKhau`, `maOTP`, `matKhauBanDau`, `khoaXacThucWebhook`, header `Authorization`. Lỗi dịch vụ thông báo đẩy chỉ ghi cảnh báo, không làm hỏng API nghiệp vụ.
+7. **Log an toàn.** Không ghi phần thân nhạy cảm hoặc bí mật (`matKhau`, `matKhauHienTai`, `matKhauMoi`, `xacNhanMatKhau`, `maOTP`, `matKhauBanDau`, `khoaXacThucWebhook`, header `Authorization`) ra log hay phản hồi lỗi (hiện app chỉ ghi log lỗi vận hành có kiểm soát như push/cron, không bật request-body logger). Lỗi dịch vụ thông báo đẩy chỉ ghi cảnh báo, không làm hỏng API nghiệp vụ.

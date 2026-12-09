@@ -16,6 +16,7 @@ import type { HopDongDetailDto } from '@/lib/contract-api';
 const mockRequest = jest.fn();
 const mockGetHopDongDetail = jest.fn();
 const mockGetPhieuDetail = jest.fn();
+const mockListChiSoByHopDong = jest.fn();
 const mockSendDebtReminder = jest.fn();
 
 let mockParams: Record<string, string> = { maHopDong: '12' };
@@ -66,6 +67,7 @@ jest.mock('@/lib/billing-api', () => {
   return {
     ...actual,
     getPhieuDetail: (...args: unknown[]) => mockGetPhieuDetail(...args),
+    listChiSoByHopDong: (...args: unknown[]) => mockListChiSoByHopDong(...args),
     sendDebtReminder: (...args: unknown[]) => mockSendDebtReminder(...args),
   };
 });
@@ -186,6 +188,7 @@ function buildFirstMonthInvoice(dichVuCongToKySau: string[]): PhieuDetailDto {
 describe('SCR-27 room label & SCR-34 first-month metered service banner', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockListChiSoByHopDong.mockResolvedValue({ danhSach: [] });
   });
 
   test('SCR-27 Chủ trọ chỉ hiển thị "Phòng A1", không kèm tên nhà trọ sau tên phòng', async () => {
@@ -307,5 +310,40 @@ describe('SCR-27 room label & SCR-34 first-month metered service banner', () => 
       expect(screen.getByText('Nhắc lại thanh toán')).toBeTruthy();
     });
     expect(screen.getByText(/Đã gửi lời nhắc gần nhất: /)).toBeTruthy();
+  });
+
+  test('SCR-34 ẩn Mã tham chiếu VietQR ở trạng thái Nháp và hiển thị khi Đã phát hành cùng Còn thiếu', async () => {
+    mockRole = VaiTro.CHU_TRO;
+    mockParams = { maPhieu: '16' };
+    mockGetPhieuDetail.mockResolvedValueOnce({
+      ...buildFirstMonthInvoice([]),
+      trangThai: TrangThaiPhieuBaoPhi.NHAP,
+      ngayPhatHanh: null,
+      soDaTra: 3000,
+      soConThieu: 5000,
+    });
+
+    await render(<InvoiceDetailScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Còn thiếu')).toBeTruthy();
+    });
+    expect(screen.queryByText('Mã tham chiếu VietQR')).toBeNull();
+    expect(screen.getByText('5.000 đ')).toBeTruthy();
+
+    mockGetPhieuDetail.mockResolvedValueOnce({
+      ...buildFirstMonthInvoice([]),
+      trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+      soConThieu: 0,
+      soDaTra: 8000,
+    });
+
+    await render(<InvoiceDetailScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Mã tham chiếu VietQR')).toBeTruthy();
+    });
+    expect(screen.getByText('PBP000016')).toBeTruthy();
+    expect(screen.getByText('0 đ · Đã đủ')).toBeTruthy();
   });
 });

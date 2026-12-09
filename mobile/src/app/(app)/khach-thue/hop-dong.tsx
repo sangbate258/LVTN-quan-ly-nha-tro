@@ -84,6 +84,9 @@ export default function KhachThueHopDongListScreen() {
         />
         <KeyValueRow label="Giá thuê" value={`${formatVnd(hd.giaThue)} / tháng`} />
         <KeyValueRow label="Tiền cọc" value={formatVnd(hd.tienCoc)} />
+        {hd.tenChuTro && hd.soDienThoaiChuTro ? (
+          <KeyValueRow label="Chủ trọ" value={`${hd.tenChuTro} · ${hd.soDienThoaiChuTro}`} />
+        ) : null}
         {hd.ngayChamDut ? (
           <KeyValueRow label="Ngày chấm dứt" value={formatDateVi(hd.ngayChamDut)} />
         ) : hd.ngayDuKienTra ? (

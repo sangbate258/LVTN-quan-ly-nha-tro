@@ -8,6 +8,7 @@ import {
   LoaiPhieu,
   LoaiThongBao,
   TrangThaiDichVu,
+  TrangThaiDuyet,
   TrangThaiHopDong,
   TrangThaiPhong,
   TrangThaiPhieuBaoPhi,
@@ -23,8 +24,12 @@ import {
 import { AppError } from '../../lib/errors.js';
 import { toVnd } from '../../lib/money.js';
 import { hashPassword } from '../../lib/password.js';
-import { prisma, type DbClient } from '../../lib/prisma.js';
-import { normalizeMeterImages, toDbMeterImages } from '../../lib/upload.js';
+import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
+import {
+  normalizeMeterImages,
+  safeUnlinkUploadFiles,
+  toDbMeterImages,
+} from '../../lib/upload.js';
 import { resolvePreviousAndNextReadingsInTx } from '../chi-so/chi-so.service.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import { inferLineLoaiDichVu } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
@@ -56,6 +61,8 @@ export interface HopDongSummaryDto {
   tenPhong: string;
   khuDay: string;
   tenNhaTro: string;
+  tenChuTro: string;
+  soDienThoaiChuTro: string;
   ngayBatDau: string;
   ngayKetThuc: string;
   ngayChamDut: string | null;
@@ -67,7 +74,7 @@ export interface HopDongSummaryDto {
   soThanhVienDangO: number;
 }
 
-async function resolveMemberAccountInTx(
+export async function resolveMemberAccountInTx(
   tx: DbClient,
   member: { hoTen: string; soDienThoai?: string | null },
 ): Promise<{ maTaiKhoan: number | null; ketQua: KetQuaTaiKhoanKhachThue | null }> {
@@ -231,7 +238,7 @@ async function validateContractServicesInTx(
   return { rows, hasMeteredDien, hasMeteredNuoc };
 }
 
-function assertUniquePhones(phones: Array<string | null | undefined>) {
+export function assertUniquePhones(phones: Array<string | null | undefined>) {
   const seen = new Set<string>();
   for (const phone of phones) {
     if (!phone) continue;
@@ -273,6 +280,7 @@ export async function fetchFullContractInTx(tx: DbClient, maHopDong: number) {
               maTaiKhoan: true,
               tenNhaTro: true,
               diaChi: true,
+              chuTro: { select: { hoTen: true, soDienThoai: true } },
             },
           },
         },
@@ -321,7 +329,7 @@ export async function fetchFullContractInTx(tx: DbClient, maHopDong: number) {
 
 type FullContractRow = NonNullable<Awaited<ReturnType<typeof fetchFullContractInTx>>>;
 
-function buildAuditSnapshot(contract: FullContractRow) {
+export function buildAuditSnapshot(contract: FullContractRow) {
   const banDau =
     contract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) ?? null;
   return {
@@ -472,6 +480,10 @@ export function serializeContractDetail(
       trangThai: contract.phong.trangThai as TrangThaiPhong,
       tenNhaTro: contract.phong.nhaTro.tenNhaTro,
       diaChiNhaTro: contract.phong.nhaTro.diaChi,
+    },
+    chuTro: {
+      hoTen: contract.phong.nhaTro.chuTro.hoTen,
+      soDienThoai: contract.phong.nhaTro.chuTro.soDienThoai,
     },
     ngayBatDau: dateToIsoDateOnly(contract.ngayBatDau),
     ngayKetThuc: dateToIsoDateOnly(contract.ngayKetThuc),
@@ -836,7 +848,10 @@ function serializeSummaryRow(row: {
   phong: {
     tenPhong: string;
     khuDay: string;
-    nhaTro: { tenNhaTro: string };
+    nhaTro: {
+      tenNhaTro: string;
+      chuTro: { hoTen: string; soDienThoai: string };
+    };
   };
   thanhVien: Array<{ hoTen: string; laNguoiDungTen: boolean }>;
 }): HopDongSummaryDto {
@@ -846,6 +861,8 @@ function serializeSummaryRow(row: {
     tenPhong: row.phong.tenPhong,
     khuDay: row.phong.khuDay,
     tenNhaTro: row.phong.nhaTro.tenNhaTro,
+    tenChuTro: row.phong.nhaTro.chuTro.hoTen,
+    soDienThoaiChuTro: row.phong.nhaTro.chuTro.soDienThoai,
     ngayBatDau: dateToIsoDateOnly(row.ngayBatDau),
     ngayKetThuc: dateToIsoDateOnly(row.ngayKetThuc),
     ngayChamDut: row.ngayChamDut ? dateToIsoDateOnly(row.ngayChamDut) : null,
@@ -876,7 +893,12 @@ export async function listHopDongByNhaTro(
         select: {
           tenPhong: true,
           khuDay: true,
-          nhaTro: { select: { tenNhaTro: true } },
+          nhaTro: {
+            select: {
+              tenNhaTro: true,
+              chuTro: { select: { hoTen: true, soDienThoai: true } },
+            },
+          },
         },
       },
       thanhVien: {
@@ -908,7 +930,12 @@ export async function listHopDongKhachThue(maTaiKhoan: number) {
         select: {
           tenPhong: true,
           khuDay: true,
-          nhaTro: { select: { tenNhaTro: true } },
+          nhaTro: {
+            select: {
+              tenNhaTro: true,
+              chuTro: { select: { hoTen: true, soDienThoai: true } },
+            },
+          },
         },
       },
       thanhVien: {
@@ -950,7 +977,7 @@ export async function getHopDongDetail(maHopDong: number, maTaiKhoan: number) {
   return serializeContractDetail(contract, maTaiKhoan, vaiTroXem, auditLogs, initMeterLock);
 }
 
-async function lockActiveContractForLandlord(
+export async function lockActiveContractForLandlord(
   tx: DbClient,
   maHopDong: number,
   maTaiKhoan: number,
@@ -1075,6 +1102,19 @@ async function syncContractInitialMetersInTx(
   }
 
   if (existingBanDau) {
+    const nextImgsDien =
+      input.chiSoBanDau.hinhAnhDien !== undefined
+        ? input.chiSoBanDau.hinhAnhDien
+        : normalizeMeterImages(existingBanDau.hinhAnhDien);
+    const nextImgsNuoc =
+      input.chiSoBanDau.hinhAnhNuoc !== undefined
+        ? input.chiSoBanDau.hinhAnhNuoc
+        : normalizeMeterImages(existingBanDau.hinhAnhNuoc);
+    const removedInitialImgs = [
+      ...normalizeMeterImages(existingBanDau.hinhAnhDien),
+      ...normalizeMeterImages(existingBanDau.hinhAnhNuoc),
+    ].filter((p) => !nextImgsDien.includes(p) && !nextImgsNuoc.includes(p));
+
     await tx.chiSoDienNuoc.update({
       where: { maChiSo: existingBanDau.maChiSo },
       data: {
@@ -1088,6 +1128,9 @@ async function syncContractInitialMetersInTx(
           : {}),
       },
     });
+    if (removedInitialImgs.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(removedInitialImgs));
+    }
   } else {
     await tx.chiSoDienNuoc.create({
       data: {
@@ -1128,6 +1171,31 @@ async function syncContractMembersInTx(
       data: {
         ngayRoi: isoDateOnlyToDate(today),
         laNguoiDungTen: false,
+      },
+    });
+  }
+
+  if (leavingIds.size > 0) {
+    const leavingAccountIds = Array.from(
+      new Set(
+        Array.from(leavingIds)
+          .map((id) => memberById.get(id)?.maTaiKhoan ?? null)
+          .filter((id): id is number => id !== null),
+      ),
+    );
+    await tx.yeuCauThanhVien.updateMany({
+      where: {
+        maHopDong,
+        trangThai: TrangThaiDuyet.CHO_DUYET,
+        OR: [
+          { maThanhVienMucTieu: { in: Array.from(leavingIds) } },
+          ...(leavingAccountIds.length > 0 ? [{ maNguoiGui: { in: leavingAccountIds } }] : []),
+        ],
+      },
+      data: {
+        trangThai: TrangThaiDuyet.TU_CHOI,
+        lyDoTuChoi: 'Thành viên liên quan đã rời hợp đồng',
+        thoiDiemXuLy: new Date(),
       },
     });
   }
@@ -1411,7 +1479,14 @@ export async function updateHopDong(
       },
     });
 
+    const removedContractImgs: string[] = [];
     if (input.hinhAnhChungTu !== undefined) {
+      const prevChungTu = beforeContract.hinhAnh
+        .filter((img) => img.loaiHinhAnh === LoaiHinhAnhHopDong.CHUNG_TU)
+        .map((img) => img.duongDan);
+      removedContractImgs.push(
+        ...prevChungTu.filter((p) => !input.hinhAnhChungTu!.includes(p)),
+      );
       await tx.hinhAnhHopDong.deleteMany({
         where: { maHopDong, loaiHinhAnh: LoaiHinhAnhHopDong.CHUNG_TU },
       });
@@ -1427,6 +1502,12 @@ export async function updateHopDong(
     }
 
     if (input.hinhAnhBanGiaoNhan !== undefined) {
+      const prevBanGiaoNhan = beforeContract.hinhAnh
+        .filter((img) => img.loaiHinhAnh === LoaiHinhAnhHopDong.BAN_GIAO_NHAN)
+        .map((img) => img.duongDan);
+      removedContractImgs.push(
+        ...prevBanGiaoNhan.filter((p) => !input.hinhAnhBanGiaoNhan!.includes(p)),
+      );
       await tx.hinhAnhHopDong.deleteMany({
         where: { maHopDong, loaiHinhAnh: LoaiHinhAnhHopDong.BAN_GIAO_NHAN },
       });
@@ -1439,6 +1520,9 @@ export async function updateHopDong(
           })),
         });
       }
+    }
+    if (removedContractImgs.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(removedContractImgs));
     }
 
     const result = await recordContractAuditAndNotifyInTx(
@@ -1479,6 +1563,12 @@ export async function updateBanGiaoNhan(
       },
     });
 
+    const prevBanGiaoNhan = beforeContract.hinhAnh
+      .filter((img) => img.loaiHinhAnh === LoaiHinhAnhHopDong.BAN_GIAO_NHAN)
+      .map((img) => img.duongDan);
+    const removedBanGiaoNhan = prevBanGiaoNhan.filter(
+      (p) => !input.hinhAnhBanGiaoNhan.includes(p),
+    );
     await tx.hinhAnhHopDong.deleteMany({
       where: { maHopDong, loaiHinhAnh: LoaiHinhAnhHopDong.BAN_GIAO_NHAN },
     });
@@ -1490,6 +1580,9 @@ export async function updateBanGiaoNhan(
           duongDan,
         })),
       });
+    }
+    if (removedBanGiaoNhan.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(removedBanGiaoNhan));
     }
 
     return recordContractAuditAndNotifyInTx(

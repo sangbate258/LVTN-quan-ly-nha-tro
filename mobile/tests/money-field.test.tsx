@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
 
-import { TextField } from '@/components/auth-ui';
+import { Screen, TextField } from '@/components/auth-ui';
 
 function MoneyFieldHarness({ initial = '' }: { initial?: string }) {
   const [val, setVal] = useState(initial);
@@ -35,5 +35,48 @@ describe('TextField money UI (RNTL)', () => {
 
     await fireEvent.changeText(input, '');
     expect(screen.getByLabelText('Đơn giá hiện hành (đồng)').props.value).toBe('');
+  });
+});
+
+describe('Screen floatingStatus auto-dismiss', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('tự đóng sau 3.5 giây và dọn timer khi unmount', async () => {
+    jest.useFakeTimers();
+    const onDismiss = jest.fn();
+
+    const { unmount } = await render(
+      <Screen title="Thử nghiệm" floatingStatus="Đã sao chép" onDismissStatus={onDismiss}>
+        <TextField label="Ô" value="" onChangeText={jest.fn()} />
+      </Screen>,
+    );
+
+    expect(screen.getByText('Đã sao chép')).toBeTruthy();
+
+    await act(async () => {
+      jest.advanceTimersByTime(3400);
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    const onDismissUnmount = jest.fn();
+    const view2 = await render(
+      <Screen title="Thử nghiệm 2" floatingStatus="Thông báo" onDismissStatus={onDismissUnmount}>
+        <TextField label="Ô 2" value="" onChangeText={jest.fn()} />
+      </Screen>,
+    );
+    await view2.unmount();
+
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+    });
+    expect(onDismissUnmount).not.toHaveBeenCalled();
+    await unmount();
   });
 });

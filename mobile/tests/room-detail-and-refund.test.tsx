@@ -20,6 +20,8 @@ const mockRefreshHouses = jest.fn();
 const mockGetPhongDetail = jest.fn();
 const mockListHopDongByNhaTro = jest.fn();
 const mockListPhieuByHopDong = jest.fn();
+const mockListChiSoByPhong = jest.fn();
+const mockListSuCoByNhaTro = jest.fn();
 const mockCreateManualPhieu = jest.fn();
 const mockListHopDongKhachThue = jest.fn();
 const mockListPhieuKhachThue = jest.fn();
@@ -92,8 +94,17 @@ jest.mock('@/lib/billing-api', () => {
   return {
     ...actual,
     listPhieuByHopDong: (...args: unknown[]) => mockListPhieuByHopDong(...args),
+    listChiSoByPhong: (...args: unknown[]) => mockListChiSoByPhong(...args),
     createManualPhieu: (...args: unknown[]) => mockCreateManualPhieu(...args),
     listPhieuKhachThue: (...args: unknown[]) => mockListPhieuKhachThue(...args),
+  };
+});
+
+jest.mock('@/lib/operations-api', () => {
+  const actual = jest.requireActual('@/lib/operations-api');
+  return {
+    ...actual,
+    listSuCoByNhaTro: (...args: unknown[]) => mockListSuCoByNhaTro(...args),
   };
 });
 
@@ -177,9 +188,11 @@ describe('Room Detail (SCR-22) billing shortcuts & Two-way Liquidation Refund UX
     mockRefreshHouses.mockResolvedValue(undefined);
     mockGetPhongDetail.mockResolvedValue(SAMPLE_ROOM);
     mockListHopDongByNhaTro.mockResolvedValue({ danhSach: [] });
+    mockListChiSoByPhong.mockResolvedValue({ danhSach: [] });
+    mockListSuCoByNhaTro.mockResolvedValue({ danhSach: [] });
   });
 
-  test('SCR-22 hiện nút lập phiếu báo phí, chốt chỉ số và bấm lập phiếu chuyển thẳng SCR-34', async () => {
+  test('SCR-22 hiện nút lập phiếu báo phí, chốt chỉ số trong tab Hóa đơn & Chỉ số và bấm lập phiếu chuyển thẳng SCR-34', async () => {
     const billingState: HopDongPhieuListResponse = {
       kyThangHienTai: '2026-12',
       coTheLapPhieuKyHienTai: true,
@@ -190,6 +203,11 @@ describe('Room Detail (SCR-22) billing shortcuts & Two-way Liquidation Refund UX
     mockCreateManualPhieu.mockResolvedValue({ maPhieu: 901 });
 
     await render(<PhongDetailScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Hóa đơn & Chỉ số')).toBeTruthy();
+    });
+    await fireEvent.press(screen.getByText('Hóa đơn & Chỉ số'));
 
     await waitFor(() => {
       expect(screen.getByText('Thu phí & chỉ số phòng này')).toBeTruthy();
@@ -208,7 +226,7 @@ describe('Room Detail (SCR-22) billing shortcuts & Two-way Liquidation Refund UX
     expect(mockPush).toHaveBeenCalledWith('/thu-phi/chi-so/9?kyThang=2026-12');
   });
 
-  test('SCR-22 hiện nút Mở phiếu khi kỳ hiện tại đã có phiếu và liệt kê Phiếu báo phí gần đây', async () => {
+  test('SCR-22 hiện nút Mở phiếu khi kỳ hiện tại đã có phiếu và liệt kê đầy đủ Danh sách phiếu báo phí', async () => {
     const existingDraft: PhieuSummaryDto = {
       ...LIQUIDATION_REFUND_INVOICE,
       maPhieu: 602,
@@ -229,9 +247,14 @@ describe('Room Detail (SCR-22) billing shortcuts & Two-way Liquidation Refund UX
     await render(<PhongDetailScreen />);
 
     await waitFor(() => {
+      expect(screen.getByText('Hóa đơn & Chỉ số')).toBeTruthy();
+    });
+    await fireEvent.press(screen.getByText('Hóa đơn & Chỉ số'));
+
+    await waitFor(() => {
       expect(screen.getByText('Mở phiếu Tháng 12/2026 (Nháp (thiếu chỉ số))')).toBeTruthy();
       expect(screen.getByText('Chốt chỉ số thiếu (Tháng 11/2026)')).toBeTruthy();
-      expect(screen.getByText('Phiếu báo phí gần đây')).toBeTruthy();
+      expect(screen.getByText('Danh sách phiếu báo phí (1)')).toBeTruthy();
       expect(screen.getByText('Tổng 1.850.000 đ · Còn thiếu 1.850.000 đ')).toBeTruthy();
     });
 

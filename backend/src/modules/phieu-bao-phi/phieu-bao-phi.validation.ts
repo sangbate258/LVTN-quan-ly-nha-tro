@@ -48,6 +48,30 @@ export const createManualPhieuSchema = z.object({
   kyThang: kyThangSchema,
 });
 
+export const batchCreatePhieuSchema = z
+  .object({
+    kyThang: kyThangSchema,
+    maHopDongList: z
+      .array(positiveId('Mã hợp đồng'))
+      .min(1, 'Vui lòng chọn ít nhất một hợp đồng.')
+      .max(200, 'Chỉ có thể lập tối đa 200 phiếu mỗi lần.')
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
+  })
+  .strict();
+
+export const batchPublishPhieuSchema = z
+  .object({
+    kyThang: kyThangSchema,
+    maPhieuList: z
+      .array(positiveId('Mã phiếu báo phí'))
+      .min(1, 'Vui lòng chọn ít nhất một phiếu.')
+      .max(200, 'Chỉ có thể phát hành tối đa 200 phiếu mỗi lần.')
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
+  })
+  .strict();
+
 const adjustmentAddItemSchema = z.object({
   noiDung: trimmedRequired(
     BILLING_CONFIG.NOI_DUNG_MAX_LENGTH,

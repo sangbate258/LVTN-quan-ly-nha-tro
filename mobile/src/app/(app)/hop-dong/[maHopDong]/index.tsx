@@ -1,18 +1,38 @@
 // SCR-27, SCR-60
-import { TrangThaiHopDong, TrangThaiPhieuBaoPhi, VaiTro } from '@lvtn/shared';
+import {
+  CachTinhDichVu,
+  HOP_DONG_CONFIG,
+  LoaiDichVu,
+  LoaiGhiNhanChiSo,
+  LoaiYeuCauThanhVien,
+  TrangThaiDuyet,
+  TrangThaiHopDong,
+  TrangThaiPhieuBaoPhi,
+  VaiTro,
+} from '@lvtn/shared';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AccessUnavailableView,
   isAccessUnavailableError,
 } from '@/components/access-unavailable-view';
-import { Body, Button, FormError, FormStatus, Screen, theme } from '@/components/auth-ui';
+import {
+  Body,
+  Button,
+  DialogModal,
+  FormError,
+  Screen,
+  TextField,
+  theme,
+} from '@/components/auth-ui';
 import { AuditLogModal } from '@/components/audit-log-modal';
 import { CheckoutDateModal } from '@/components/checkout-date-modal';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ImageAttachmentList } from '@/components/image-attachment-list';
+import { MeterHistoryList } from '@/components/meter-history-list';
 import {
   Card,
   ErrorRetryBox,
@@ -24,27 +44,49 @@ import {
   SettingRow,
   StatusBadge,
 } from '@/components/property-ui';
-import { errorMessage } from '@/lib/api';
+import { TenantAccountsModal } from '@/components/tenant-accounts-modal';
+import { TenantMemberRequestModal } from '@/components/tenant-member-request-modal';
+import { TenantMeterSubmitModal } from '@/components/tenant-meter-submit-modal';
+import { ApiError, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { formatKyThangVi } from '@/lib/billing-api';
+import {
+  currentKyThangVN,
+  formatKyThangVi,
+  listChiSoByHopDong,
+  type ChiSoHistoryItemDto,
+} from '@/lib/billing-api';
+import { callPhoneNumber } from '@/lib/contact-actions';
 import {
   HOP_DONG_STATUS_META,
+  approveYeuCauThanhVien,
   cancelCheckoutNotice,
+  cancelYeuCauThanhVien,
   diffDaysIso,
+  formatDateTimeVi,
   formatDateVi,
   getHopDongDetail,
+  listYeuCauThanhVienByHopDong,
+  rejectYeuCauThanhVien,
   todayIsoLocal,
   type HopDongDetailDto,
+  type KetQuaTaiKhoanKhachThue,
+  type ThanhVienHopDongDto,
+  type YeuCauThanhVienDto,
 } from '@/lib/contract-api';
 import { CACH_TINH_LABEL, formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
+import { STATUS_TONES } from '@/lib/theme';
 
 export default function HopDongDetailScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ maHopDong: string }>();
+  const params = useLocalSearchParams<{ maHopDong: string; action?: string }>();
   const maHopDong = Number(params.maHopDong);
   const { request, session } = useAuth();
 
   const [contract, setContract] = useState<HopDongDetailDto | null>(null);
+  const [meterHistory, setMeterHistory] = useState<ChiSoHistoryItemDto[]>([]);
+  const [meterError, setMeterError] = useState('');
+  const [memberRequests, setMemberRequests] = useState<YeuCauThanhVienDto[]>([]);
+  const [memberReqError, setMemberReqError] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
@@ -54,13 +96,55 @@ export default function HopDongDetailScreen() {
   );
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [cancellingCheckout, setCancellingCheckout] = useState(false);
+  const [meterModalOpen, setMeterModalOpen] = useState(false);
+  const [memberReqModal, setMemberReqModal] = useState<{
+    mode: 'THEM' | 'SUA';
+    targetMember: ThanhVienHopDongDto | null;
+  } | null>(null);
+  const [cancelReqTarget, setCancelReqTarget] = useState<YeuCauThanhVienDto | null>(null);
+  const [cancellingReq, setCancellingReq] = useState(false);
+  const [approvingReqId, setApprovingReqId] = useState<number | null>(null);
+  const [overLimitReqTarget, setOverLimitReqTarget] = useState<{
+    req: YeuCauThanhVienDto;
+    message: string;
+  } | null>(null);
+  const [rejectReqTarget, setRejectReqTarget] = useState<YeuCauThanhVienDto | null>(null);
+  const [rejectReqReason, setRejectReqReason] = useState('');
+  const [rejectReqError, setRejectReqError] = useState('');
+  const [rejectingReq, setRejectingReq] = useState(false);
+  const [createdAccountItems, setCreatedAccountItems] = useState<KetQuaTaiKhoanKhachThue[]>([]);
   const [statusMessage, setStatusMessage] = useState('');
   const [actionError, setActionError] = useState('');
+  const autoActionHandledRef = useRef(false);
+  const approvingReqRef = useRef(false);
+  const cancellingReqRef = useRef(false);
+  const rejectingReqRef = useRef(false);
+  const cancellingCheckoutRef = useRef(false);
 
   const invalidId = !Number.isInteger(maHopDong) || maHopDong <= 0;
 
   const fetchDetail = useCallback(async () => {
-    return getHopDongDetail(request, maHopDong);
+    const [detailRes, meterRes, memberReqRes] = await Promise.allSettled([
+      getHopDongDetail(request, maHopDong),
+      listChiSoByHopDong(request, maHopDong),
+      listYeuCauThanhVienByHopDong(request, maHopDong),
+    ]);
+    if (detailRes.status === 'rejected') {
+      throw detailRes.reason;
+    }
+    return {
+      contract: detailRes.value,
+      meterHistory: meterRes.status === 'fulfilled' ? (meterRes.value?.danhSach ?? []) : [],
+      meterError:
+        meterRes.status === 'rejected'
+          ? `Không thể tải lịch sử chỉ số: ${errorMessage(meterRes.reason)}`
+          : '',
+      memberRequests: memberReqRes.status === 'fulfilled' ? (memberReqRes.value?.danhSach ?? []) : [],
+      memberReqError:
+        memberReqRes.status === 'rejected'
+          ? `Không thể tải yêu cầu thành viên: ${errorMessage(memberReqRes.reason)}`
+          : '',
+    };
   }, [request, maHopDong]);
 
   useFocusEffect(
@@ -70,9 +154,31 @@ export default function HopDongDetailScreen() {
       void fetchDetail()
         .then((res) => {
           if (!active) return;
-          setContract(res);
+          setContract(res.contract);
+          setMeterHistory(res.meterHistory);
+          setMeterError(res.meterError);
+          setMemberRequests(res.memberRequests);
+          setMemberReqError(res.memberReqError);
           setLoadError('');
           setAccessDenied(false);
+          if (!autoActionHandledRef.current && params.action === 'gui-chi-so') {
+            const isLandlordView =
+              session?.vaiTro === VaiTro.CHU_TRO && res.contract.vaiTroXem === 'CHU_TRO';
+            const hasMeter = res.contract.dichVu.some(
+              (d) =>
+                (d.loaiDichVu === LoaiDichVu.DIEN || d.loaiDichVu === LoaiDichVu.NUOC) &&
+                d.cachTinh === CachTinhDichVu.THEO_CHI_SO,
+            );
+            if (
+              !isLandlordView &&
+              res.contract.trangThai === TrangThaiHopDong.DANG_HIEU_LUC &&
+              !res.contract.phieuThanhLy &&
+              hasMeter
+            ) {
+              autoActionHandledRef.current = true;
+              setMeterModalOpen(true);
+            }
+          }
         })
         .catch((err) => {
           if (!active) return;
@@ -87,17 +193,23 @@ export default function HopDongDetailScreen() {
       return () => {
         active = false;
       };
-    }, [fetchDetail, invalidId]),
+    }, [fetchDetail, invalidId, params.action, session?.vaiTro]),
   );
 
   function retry() {
     if (invalidId) return;
     setLoading(true);
     setLoadError('');
+    setMeterError('');
+    setMemberReqError('');
     setAccessDenied(false);
     void fetchDetail()
       .then((res) => {
-        setContract(res);
+        setContract(res.contract);
+        setMeterHistory(res.meterHistory);
+        setMeterError(res.meterError);
+        setMemberRequests(res.memberRequests);
+        setMemberReqError(res.memberReqError);
         setAccessDenied(false);
       })
       .catch((err) => {
@@ -107,6 +219,15 @@ export default function HopDongDetailScreen() {
         setLoadError(errorMessage(err));
       })
       .finally(() => setLoading(false));
+  }
+
+  async function handleCallPhone(phone: string) {
+    const mode = await callPhoneNumber(phone);
+    if (mode === 'copied') {
+      setStatusMessage(`Đã sao chép SĐT ${phone}.`);
+    } else if (mode === 'unavailable') {
+      setStatusMessage(`Không thể mở trình gọi tự động. SĐT: ${phone}`);
+    }
   }
 
   if (invalidId) {
@@ -152,14 +273,144 @@ export default function HopDongDetailScreen() {
   }
 
   const today = todayIsoLocal();
+  const currentKy = currentKyThangVN();
   const daysLeft = diffDaysIso(today, contract.ngayKetThuc);
   const activeMembers = contract.thanhVien.filter((tv) => tv.ngayRoi === null);
   const departedMembers = contract.thanhVien.filter((tv) => tv.ngayRoi !== null);
   const isLandlord = session?.vaiTro === VaiTro.CHU_TRO && contract.vaiTroXem === 'CHU_TRO';
   const isActive = contract.trangThai === TrangThaiHopDong.DANG_HIEU_LUC;
+  const canTenantSelfService = !isLandlord && isActive && !contract.phieuThanhLy;
+
+  const hasMeteredDien = contract.dichVu.some(
+    (d) => d.loaiDichVu === LoaiDichVu.DIEN && d.cachTinh === CachTinhDichVu.THEO_CHI_SO,
+  );
+  const hasMeteredNuoc = contract.dichVu.some(
+    (d) => d.loaiDichVu === LoaiDichVu.NUOC && d.cachTinh === CachTinhDichVu.THEO_CHI_SO,
+  );
+  const currentMonthMeter =
+    meterHistory.find(
+      (item) => item.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && item.kyThang === currentKy,
+    ) ?? null;
+
+  const prevOfficialDien =
+    currentMonthMeter?.chiSoDienTruoc ??
+    meterHistory.find(
+      (item) =>
+        (item.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET &&
+        item.kyThang !== currentKy &&
+        item.chiSoDien !== null,
+    )?.chiSoDien ??
+    contract.chiSoBanDau?.chiSoDien ??
+    null;
+  const prevOfficialNuoc =
+    currentMonthMeter?.chiSoNuocTruoc ??
+    meterHistory.find(
+      (item) =>
+        (item.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET &&
+        item.kyThang !== currentKy &&
+        item.chiSoNuoc !== null,
+    )?.chiSoNuoc ??
+    contract.chiSoBanDau?.chiSoNuoc ??
+    null;
+
+  async function refreshQuietly() {
+    try {
+      const res = await fetchDetail();
+      setContract(res.contract);
+      setMeterHistory(res.meterHistory);
+      setMeterError(res.meterError);
+      setMemberRequests(res.memberRequests);
+      setMemberReqError(res.memberReqError);
+    } catch {
+      // ignore background refresh error
+    }
+  }
+
+  async function handleApproveMemberRequest(
+    reqItem: YeuCauThanhVienDto,
+    xacNhanVuotSoNguoi = false,
+  ) {
+    if (approvingReqRef.current || approvingReqId !== null) return;
+    approvingReqRef.current = true;
+    setApprovingReqId(reqItem.maYeuCau);
+    setActionError('');
+    setStatusMessage('');
+    try {
+      const res = await approveYeuCauThanhVien(request, reqItem.maYeuCau, xacNhanVuotSoNguoi);
+      setOverLimitReqTarget(null);
+      await refreshQuietly();
+      if (res.taiKhoanKhachThue) {
+        setCreatedAccountItems([res.taiKhoanKhachThue]);
+      }
+      setStatusMessage(
+        reqItem.loaiYeuCau === LoaiYeuCauThanhVien.THEM
+          ? `Đã duyệt thêm thành viên "${res.thanhVien.hoTen}" vào hợp đồng.`
+          : `Đã duyệt cập nhật thông tin "${res.thanhVien.hoTen}".`,
+      );
+    } catch (err) {
+      if (
+        !xacNhanVuotSoNguoi &&
+        err instanceof ApiError &&
+        (err.code === 'VUOT_SO_NGUOI_TOI_DA' || err.code === 'CANH_BAO_VUOT_SO_NGUOI')
+      ) {
+        setOverLimitReqTarget({ req: reqItem, message: err.message });
+      } else {
+        setOverLimitReqTarget(null);
+        setActionError(errorMessage(err));
+      }
+    } finally {
+      approvingReqRef.current = false;
+      setApprovingReqId(null);
+    }
+  }
+
+  async function handleConfirmCancelMemberRequest() {
+    if (!cancelReqTarget || cancellingReqRef.current || cancellingReq) return;
+    cancellingReqRef.current = true;
+    setCancellingReq(true);
+    setActionError('');
+    setStatusMessage('');
+    try {
+      await cancelYeuCauThanhVien(request, cancelReqTarget.maYeuCau);
+      setCancelReqTarget(null);
+      await refreshQuietly();
+      setStatusMessage('Đã hủy yêu cầu thành viên.');
+    } catch (err) {
+      setCancelReqTarget(null);
+      setActionError(errorMessage(err));
+    } finally {
+      cancellingReqRef.current = false;
+      setCancellingReq(false);
+    }
+  }
+
+  async function handleConfirmRejectMemberRequest() {
+    if (!rejectReqTarget || rejectingReqRef.current || rejectingReq) return;
+    const reason = rejectReqReason.trim();
+    if (!reason) {
+      setRejectReqError('Vui lòng nhập lý do từ chối.');
+      return;
+    }
+    setRejectReqError('');
+    rejectingReqRef.current = true;
+    setRejectingReq(true);
+    try {
+      await rejectYeuCauThanhVien(request, rejectReqTarget.maYeuCau, reason);
+      setRejectReqTarget(null);
+      setRejectReqReason('');
+      await refreshQuietly();
+      setStatusMessage('Đã từ chối yêu cầu thành viên và thông báo tới Khách thuê.');
+    } catch (err) {
+      setRejectReqError(errorMessage(err));
+    } finally {
+      rejectingReqRef.current = false;
+      setRejectingReq(false);
+    }
+  }
 
   async function handleCancelCheckout() {
-    if (!contract || cancellingCheckout) return;
+    if (!contract || cancellingCheckoutRef.current || cancellingCheckout) return;
+    cancellingCheckoutRef.current = true;
     setCancellingCheckout(true);
     setActionError('');
     setStatusMessage('');
@@ -167,20 +418,29 @@ export default function HopDongDetailScreen() {
       const updated = await cancelCheckoutNotice(request, contract.maHopDong);
       setContract(updated);
       setCancelConfirmOpen(false);
-      setStatusMessage('Đã hủy lịch báo trả phòng và thông báo tới Khách thuê.');
+      setStatusMessage(
+        isLandlord
+          ? 'Đã hủy lịch báo trả phòng và thông báo tới Khách thuê.'
+          : 'Đã hủy yêu cầu dự kiến trả phòng và thông báo tới Chủ trọ.',
+      );
     } catch (err) {
       setCancelConfirmOpen(false);
       setActionError(errorMessage(err));
     } finally {
+      cancellingCheckoutRef.current = false;
       setCancellingCheckout(false);
     }
   }
 
   const screenTitle = `Hợp đồng · ${formatTenPhongDisplay(contract.phong.tenPhong)}`;
   return (
-    <Screen title={screenTitle} hideTitle>
+    <Screen
+      title={screenTitle}
+      hideTitle
+      floatingStatus={statusMessage}
+      onDismissStatus={() => setStatusMessage('')}
+    >
       <Stack.Screen options={{ title: screenTitle }} />
-      <FormStatus message={statusMessage} />
       <Card>
         <View style={styles.headerRow}>
           <Text style={styles.titleText}>
@@ -190,6 +450,29 @@ export default function HopDongDetailScreen() {
         </View>
         {!isLandlord ? (
           <KeyValueRow label="Nhà trọ" value={contract.phong.tenNhaTro} />
+        ) : null}
+        {!isLandlord && contract.chuTro ? (
+          <View style={styles.contactRow}>
+            <View style={styles.contactInfo}>
+              <Text style={styles.contactLabel}>Chủ trọ</Text>
+              <Text style={styles.contactValue}>
+                {contract.chuTro.hoTen} · {contract.chuTro.soDienThoai}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Gọi Chủ trọ ${contract.chuTro.hoTen}`}
+              onPress={() => void handleCallPhone(contract.chuTro!.soDienThoai)}
+              style={({ pressed }) => [styles.callPill, pressed && styles.callPillPressed]}
+            >
+              <SymbolView
+                name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
+                size={14}
+                tintColor={color.primary}
+              />
+              <Text style={styles.callPillText}>Gọi</Text>
+            </Pressable>
+          </View>
         ) : null}
         {contract.phong.khuDay ? (
           <KeyValueRow label="Khu / dãy" value={contract.phong.khuDay} />
@@ -226,12 +509,55 @@ export default function HopDongDetailScreen() {
       <SectionHeader
         title={`Thành viên đang ở (${activeMembers.length})`}
         subtitle={`Giới hạn phòng: ${contract.phong.soNguoiToiDa} người`}
+        right={
+          canTenantSelfService ? (
+            <Button
+              title="+ Thêm người"
+              variant="soft"
+              compact
+              onPress={() => {
+                setActionError('');
+                setStatusMessage('');
+                setMemberReqModal({ mode: 'THEM', targetMember: null });
+              }}
+            />
+          ) : undefined
+        }
       />
       <View style={styles.stack}>
         {activeMembers.map((tv) => (
           <Card key={tv.maThanhVien}>
             <View style={styles.memberRow}>
               <Text style={styles.memberName}>{tv.hoTen}</Text>
+              {canTenantSelfService && (tv.laBanThan || tv.maTaiKhoan === null) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Đề xuất sửa ${tv.hoTen}`}
+                  onPress={() => {
+                    setActionError('');
+                    setStatusMessage('');
+                    setMemberReqModal({ mode: 'SUA', targetMember: tv });
+                  }}
+                  style={({ pressed }) => [styles.editMemberPill, pressed && styles.callPillPressed]}
+                >
+                  <Text style={styles.editMemberPillText}>Đề xuất sửa</Text>
+                </Pressable>
+              ) : null}
+              {isLandlord && tv.soDienThoai ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Gọi ${tv.hoTen}`}
+                  onPress={() => void handleCallPhone(tv.soDienThoai!)}
+                  style={({ pressed }) => [styles.callPill, pressed && styles.callPillPressed]}
+                >
+                  <SymbolView
+                    name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
+                    size={13}
+                    tintColor={color.primary}
+                  />
+                  <Text style={styles.callPillText}>Gọi</Text>
+                </Pressable>
+              ) : null}
               {tv.laNguoiDungTen ? (
                 <View style={styles.signerBadge}>
                   <Text style={styles.signerBadgeText}>Người đứng tên</Text>
@@ -258,6 +584,97 @@ export default function HopDongDetailScreen() {
           </Card>
         ))}
       </View>
+
+      {memberRequests.length > 0 || memberReqError ? (
+        <>
+          <SectionHeader title={`Yêu cầu thành viên (${memberRequests.length})`} />
+          {memberReqError ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={memberReqError} />
+              <Button title="Thử lại" secondary compact onPress={retry} />
+            </View>
+          ) : (
+            <View style={styles.stack}>
+              {memberRequests.map((req) => {
+                const badgeMeta =
+                  req.trangThai === TrangThaiDuyet.CHO_DUYET
+                    ? { label: 'Chờ duyệt', ...STATUS_TONES.warning }
+                    : req.trangThai === TrangThaiDuyet.DA_DUYET
+                      ? { label: 'Đã duyệt', ...STATUS_TONES.success }
+                      : { label: 'Từ chối', ...STATUS_TONES.error };
+                const reqBusy = approvingReqId === req.maYeuCau;
+                return (
+                  <Card key={req.maYeuCau}>
+                    <View style={styles.memberRow}>
+                      <Text style={styles.memberName}>
+                        {req.loaiYeuCau === LoaiYeuCauThanhVien.THEM
+                          ? 'Đề xuất thêm thành viên'
+                          : `Đề xuất sửa · ${req.tenThanhVienMucTieu ?? req.hoTen}`}
+                      </Text>
+                      <StatusBadge meta={badgeMeta} />
+                    </View>
+                    <KeyValueRow label="Họ tên đề xuất" value={req.hoTen} />
+                    {req.soDienThoai ? <KeyValueRow label="Số điện thoại" value={req.soDienThoai} /> : null}
+                    {req.ngaySinh ? (
+                      <KeyValueRow label="Ngày sinh" value={formatDateVi(req.ngaySinh)} />
+                    ) : null}
+                    {req.soGiayTo ? (
+                      <KeyValueRow label="Số CCCD / Hộ chiếu" value={req.soGiayTo} />
+                    ) : null}
+                    {req.queQuan ? <KeyValueRow label="Quê quán" value={req.queQuan} /> : null}
+                    <KeyValueRow
+                      label="Người gửi"
+                      value={`${req.tenNguoiGui ?? 'Khách thuê'} · ${formatDateTimeVi(req.thoiDiemTao)}`}
+                    />
+                    {req.trangThai === TrangThaiDuyet.TU_CHOI && req.lyDoTuChoi ? (
+                      <Text style={styles.rejectNoteText}>Lý do từ chối: {req.lyDoTuChoi}</Text>
+                    ) : null}
+
+                    {req.coTheHuy ? (
+                      <Button
+                        title="Hủy yêu cầu"
+                        variant="soft"
+                        compact
+                        disabled={cancellingReq}
+                        onPress={() => setCancelReqTarget(req)}
+                      />
+                    ) : null}
+
+                    {isLandlord &&
+                    isActive &&
+                    !contract.phieuThanhLy &&
+                    req.trangThai === TrangThaiDuyet.CHO_DUYET ? (
+                      <View style={styles.reqActionRow}>
+                        <View style={styles.flexOneBtn}>
+                          <Button
+                            title={reqBusy ? 'Đang duyệt…' : 'Duyệt'}
+                            compact
+                            disabled={approvingReqId !== null || rejectingReq}
+                            onPress={() => void handleApproveMemberRequest(req, false)}
+                          />
+                        </View>
+                        <View style={styles.flexOneBtn}>
+                          <Button
+                            title="Từ chối"
+                            variant="danger"
+                            compact
+                            disabled={approvingReqId !== null || rejectingReq}
+                            onPress={() => {
+                              setRejectReqTarget(req);
+                              setRejectReqReason('');
+                              setRejectReqError('');
+                            }}
+                          />
+                        </View>
+                      </View>
+                    ) : null}
+                  </Card>
+                );
+              })}
+            </View>
+          )}
+        </>
+      ) : null}
 
       {isLandlord && departedMembers.length > 0 ? (
         <>
@@ -332,6 +749,51 @@ export default function HopDongDetailScreen() {
               />
             ) : null}
           </Card>
+        </>
+      ) : null}
+
+      {!isLandlord || meterHistory.length > 0 || meterError ? (
+        <>
+          <SectionHeader
+            title={`Lịch sử chỉ số điện nước (${meterHistory.length})`}
+            right={
+              canTenantSelfService && (hasMeteredDien || hasMeteredNuoc) ? (
+                <Button
+                  title={
+                    currentMonthMeter?.trangThai === TrangThaiDuyet.CHO_DUYET
+                      ? 'Sửa chỉ số đã gửi'
+                      : 'Gửi chỉ số'
+                  }
+                  variant="soft"
+                  compact
+                  onPress={() => {
+                    setActionError('');
+                    setStatusMessage('');
+                    setMeterModalOpen(true);
+                  }}
+                />
+              ) : undefined
+            }
+          />
+          {meterError ? (
+            <View style={{ gap: 8 }}>
+              <FormError message={meterError} />
+              <Button title="Thử lại" secondary compact onPress={retry} />
+            </View>
+          ) : (
+            <MeterHistoryList
+              items={meterHistory}
+              emptyText="Hợp đồng này chưa có bản ghi chỉ số điện nước nào."
+              onPressPeriodicItem={
+                isLandlord
+                  ? (item) =>
+                      router.push(
+                        `/thu-phi/chi-so/${contract.maPhong}?kyThang=${item.kyThang}&maChiSo=${item.maChiSo}`,
+                      )
+                  : undefined
+              }
+            />
+          )}
         </>
       ) : null}
 
@@ -556,16 +1018,30 @@ export default function HopDongDetailScreen() {
             <>
               <SectionHeader title="Trả phòng & thanh lý" />
               <View style={styles.stack}>
-                {isActive && !contract.phieuThanhLy ? (
-                  <Button
-                    title={
-                      contract.ngayDuKienTra ? 'Đổi ngày dự kiến trả phòng' : 'Báo trả phòng'
-                    }
-                    onPress={() => {
-                      setActionError('');
-                      setStatusMessage('');
-                      setCheckoutModalMode('TENANT_REQUEST');
-                    }}
+                {isActive && !contract.phieuThanhLy && !contract.ngayChamDut ? (
+                  <>
+                    <Button
+                      title={
+                        contract.ngayDuKienTra ? 'Đổi ngày dự kiến trả phòng' : 'Báo trả phòng'
+                      }
+                      onPress={() => {
+                        setActionError('');
+                        setStatusMessage('');
+                        setCheckoutModalMode('TENANT_REQUEST');
+                      }}
+                    />
+                    {contract.ngayDuKienTra ? (
+                      <Button
+                        title="Hủy yêu cầu trả phòng"
+                        variant="soft"
+                        disabled={cancellingCheckout}
+                        onPress={() => setCancelConfirmOpen(true)}
+                      />
+                    ) : null}
+                  </>
+                ) : isActive && !contract.phieuThanhLy && contract.ngayChamDut ? (
+                  <InfoBanner
+                    message={`Chủ trọ đã xác nhận ngày chấm dứt hợp đồng (${formatDateVi(contract.ngayChamDut)}). Vui lòng liên hệ Chủ trọ nếu cần thay đổi lịch trả phòng.`}
                   />
                 ) : null}
                 {contract.phieuThanhLy ? (
@@ -610,13 +1086,124 @@ export default function HopDongDetailScreen() {
 
       <ConfirmDialog
         visible={cancelConfirmOpen}
-        message="Hủy lịch báo trả phòng của hợp đồng này? Ngày dự kiến trả và ngày chấm dứt sẽ được xóa, hợp đồng tiếp tục hiệu lực bình thường."
+        message={
+          isLandlord
+            ? 'Hủy lịch báo trả phòng của hợp đồng này? Ngày dự kiến trả và ngày chấm dứt sẽ được xóa, hợp đồng tiếp tục hiệu lực bình thường.'
+            : 'Hủy yêu cầu dự kiến trả phòng bạn đã gửi? Hệ thống sẽ thông báo tới Chủ trọ và hợp đồng tiếp tục hiệu lực bình thường.'
+        }
         confirmTitle={cancellingCheckout ? 'Đang xử lý…' : 'Hủy báo trả'}
         busy={cancellingCheckout}
         onCancel={() => {
           if (!cancellingCheckout) setCancelConfirmOpen(false);
         }}
         onConfirm={handleCancelCheckout}
+      />
+
+      <TenantMeterSubmitModal
+        visible={meterModalOpen}
+        maHopDong={contract.maHopDong}
+        kyThang={currentKy}
+        canDien={hasMeteredDien}
+        canNuoc={hasMeteredNuoc}
+        prevDien={prevOfficialDien}
+        prevNuoc={prevOfficialNuoc}
+        existingReading={currentMonthMeter}
+        onClose={() => setMeterModalOpen(false)}
+        onSubmitted={() => {
+          setMeterModalOpen(false);
+          setStatusMessage('Đã gửi chỉ số điện nước chờ Chủ trọ duyệt.');
+          void refreshQuietly();
+        }}
+      />
+
+      <TenantMemberRequestModal
+        visible={memberReqModal !== null}
+        maHopDong={contract.maHopDong}
+        mode={memberReqModal?.mode ?? 'THEM'}
+        targetMember={memberReqModal?.targetMember ?? null}
+        onClose={() => setMemberReqModal(null)}
+        onSubmitted={(yc) => {
+          setMemberReqModal(null);
+          setStatusMessage(
+            yc.loaiYeuCau === LoaiYeuCauThanhVien.THEM
+              ? `Đã gửi yêu cầu thêm "${yc.hoTen}" chờ Chủ trọ duyệt.`
+              : `Đã gửi đề xuất sửa thông tin "${yc.hoTen}" chờ Chủ trọ duyệt.`,
+          );
+          void refreshQuietly();
+        }}
+      />
+
+      <ConfirmDialog
+        visible={cancelReqTarget !== null}
+        message={`Hủy yêu cầu thành viên "${cancelReqTarget?.hoTen ?? ''}" đang chờ duyệt?`}
+        confirmTitle={cancellingReq ? 'Đang hủy…' : 'Hủy yêu cầu'}
+        busy={cancellingReq}
+        onCancel={() => {
+          if (!cancellingReq) setCancelReqTarget(null);
+        }}
+        onConfirm={() => void handleConfirmCancelMemberRequest()}
+      />
+
+      <ConfirmDialog
+        visible={overLimitReqTarget !== null}
+        message={overLimitReqTarget?.message ?? ''}
+        confirmTitle={approvingReqId !== null ? 'Đang duyệt…' : 'Vẫn duyệt'}
+        busy={approvingReqId !== null}
+        onCancel={() => {
+          if (approvingReqId === null) setOverLimitReqTarget(null);
+        }}
+        onConfirm={() => {
+          if (overLimitReqTarget) {
+            void handleApproveMemberRequest(overLimitReqTarget.req, true);
+          }
+        }}
+      />
+
+      {rejectReqTarget ? (
+        <DialogModal
+          maxWidth={420}
+          onRequestClose={() => {
+            if (!rejectingReq) setRejectReqTarget(null);
+          }}
+        >
+          <View style={styles.rejectModalBox}>
+            <Text accessibilityRole="header" style={styles.memberName}>
+              Từ chối yêu cầu thành viên
+            </Text>
+            <Body>
+              Từ chối yêu cầu &ldquo;{rejectReqTarget.hoTen}&rdquo; và thông báo lại cho Khách thuê.
+            </Body>
+            <TextField
+              label="Lý do từ chối *"
+              value={rejectReqReason}
+              onChangeText={setRejectReqReason}
+              editable={!rejectingReq}
+              maxLength={HOP_DONG_CONFIG.LY_DO_MAX_LENGTH}
+              placeholder="Ví dụ: Thiếu số CCCD rõ nét"
+            />
+            <FormError message={rejectReqError} />
+            <Button
+              title={rejectingReq ? 'Đang gửi…' : 'Xác nhận từ chối'}
+              variant="danger"
+              disabled={rejectingReq}
+              onPress={() => void handleConfirmRejectMemberRequest()}
+            />
+            <Button
+              title="Hủy"
+              variant="secondary"
+              disabled={rejectingReq}
+              onPress={() => setRejectReqTarget(null)}
+            />
+          </View>
+        </DialogModal>
+      ) : null}
+
+      <TenantAccountsModal
+        visible={createdAccountItems.length > 0}
+        items={createdAccountItems}
+        roomName={contract.phong.tenPhong}
+        doneLabel="Đóng"
+        onClose={() => setCreatedAccountItems([])}
       />
     </Screen>
   );
@@ -641,11 +1228,79 @@ const styles = StyleSheet.create({
   memberName: { flex: 1, fontSize: 17, fontWeight: '700', color: color.text },
   signerBadge: {
     borderRadius: 999,
-    backgroundColor: '#DBEAFE',
+    backgroundColor: color.primaryBadgePressed,
     borderWidth: 1,
     borderColor: color.primary,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
   signerBadgeText: { fontSize: 12, fontWeight: '700', color: color.primary },
+  contactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.small,
+    paddingVertical: 2,
+  },
+  contactInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  contactLabel: {
+    fontSize: 13,
+    color: color.subtle,
+    fontWeight: '500',
+  },
+  contactValue: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: color.text,
+  },
+  callPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: color.primarySoft,
+    borderWidth: 1,
+    borderColor: color.primaryBorder,
+  },
+  callPillPressed: {
+    backgroundColor: color.primaryBadgePressed,
+  },
+  callPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: color.primary,
+  },
+  editMemberPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: color.primarySoft,
+    borderWidth: 1,
+    borderColor: color.primaryBorder,
+  },
+  editMemberPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: color.primary,
+  },
+  rejectNoteText: {
+    fontSize: 13,
+    color: color.error,
+  },
+  reqActionRow: {
+    flexDirection: 'row',
+    gap: space.small,
+    marginTop: space.xs,
+  },
+  flexOneBtn: {
+    flex: 1,
+  },
+  rejectModalBox: {
+    gap: space.small,
+  },
 });

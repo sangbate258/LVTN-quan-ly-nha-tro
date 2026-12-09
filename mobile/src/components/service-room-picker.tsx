@@ -202,7 +202,7 @@ const styles = StyleSheet.create({
     borderTopColor: color.divider,
   },
   rowSelected: {
-    backgroundColor: '#F8FAFF',
+    backgroundColor: color.surfaceTint,
   },
   rowPressed: {
     backgroundColor: color.surfaceMuted,
@@ -225,7 +225,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.primary,
   },
   checkboxMark: {
-    color: '#FFFFFF',
+    color: color.white,
     fontSize: 12,
     fontWeight: '700',
   },

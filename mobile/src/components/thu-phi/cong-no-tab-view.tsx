@@ -10,6 +10,7 @@ import {
 } from '@/lib/billing-api';
 import { formatDateTimeVi, formatDateVi } from '@/lib/contract-api';
 import { formatTenPhongDisplay } from '@/lib/property-api';
+import { STATUS_TONES } from '@/lib/theme';
 
 import { thuPhiViewStyles as styles } from './styles';
 
@@ -19,13 +20,23 @@ export function CongNoTabView({
   onOpenInvoice,
   onPressCash,
   onPressRemind,
+  onPressRemindAll,
+  remindingAll = false,
 }: {
   congNo: CongNoResponse | null;
   remindedIds: number[];
   onOpenInvoice: (maPhieu: number) => void;
   onPressCash: (item: CongNoItemDto) => void;
   onPressRemind: (item: CongNoItemDto) => void;
+  onPressRemindAll?: () => void;
+  remindingAll?: boolean;
 }) {
+  const remindableCount = congNo
+    ? congNo.danhSach.filter(
+        (item) => item.coTaiKhoanNhanNhacNo && !remindedIds.includes(item.maPhieu),
+      ).length
+    : 0;
+
   return (
     <View style={styles.sectionStack}>
       {congNo ? (
@@ -43,11 +54,17 @@ export function CongNoTabView({
         </Card>
       ) : null}
 
-      {!congNo || congNo.danhSach.length === 0 ? (
-        <EmptyBox
-          title="Không có công nợ tồn đọng"
-          description="Tất cả phiếu báo phí đã phát hành của nhà trọ này đều đã thanh toán đủ."
+      {onPressRemindAll && remindableCount >= 2 ? (
+        <Button
+          title={remindingAll ? 'Đang gửi nhắc…' : `Nhắc tất cả (${remindableCount} phiếu)`}
+          variant="soft"
+          disabled={remindingAll}
+          onPress={onPressRemindAll}
         />
+      ) : null}
+
+      {!congNo || congNo.danhSach.length === 0 ? (
+        <EmptyBox title="Không có công nợ tồn đọng" />
       ) : (
         congNo.danhSach.map((item) => {
           const justRemindedItem = remindedIds.includes(item.maPhieu);
@@ -61,7 +78,7 @@ export function CongNoTabView({
                 <View style={styles.rowBetween}>
                   <View style={styles.flexOne}>
                     <Text style={styles.cardTitle}>
-                      {formatTenPhongDisplay(item.tenPhong)} · {formatKyThangVi(item.kyThang)} ({item.maThamChieu})
+                      {formatTenPhongDisplay(item.tenPhong)} · {formatKyThangVi(item.kyThang)}
                     </Text>
                     <Text style={styles.cardSub}>
                       {item.nguoiDungTen ?? 'Khách thuê'}
@@ -73,15 +90,11 @@ export function CongNoTabView({
                       item.daQuaHan
                         ? {
                             label: 'Quá hạn',
-                            bg: '#FEF2F2',
-                            border: '#FECACA',
-                            text: '#B91C1C',
+                            ...STATUS_TONES.error,
                           }
                         : {
                             label: 'Còn thiếu',
-                            bg: '#FFFBEB',
-                            border: '#FDE68A',
-                            text: '#B45309',
+                            ...STATUS_TONES.warning,
                           }
                     }
                   />

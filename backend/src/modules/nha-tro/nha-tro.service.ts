@@ -1,9 +1,10 @@
-import { TrangThaiHopDong, TrangThaiPhong } from '@lvtn/shared';
+import { taoDanhSachPhongTheoDayTang, TrangThaiHopDong, TrangThaiPhong } from '@lvtn/shared';
 import { Prisma, type NhaTro } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
 import { safeUnlinkUploadFiles } from '../../lib/upload.js';
 import { cascadeDeletePhongsInTx } from '../phong/phong.service.js';
+import type { KhoiTaoPhongInput } from './nha-tro.validation.js';
 
 interface NhaTroCounts {
   phong: number;
@@ -177,6 +178,7 @@ export async function createNhaTro(
     diaChi: string;
     ngayLapPhieu: number;
     soNgayHanThanhToan: number;
+    khoiTaoPhong?: KhoiTaoPhongInput;
   },
 ): Promise<NhaTroDto> {
   const duplicate = await prisma.nhaTro.findFirst({
@@ -187,18 +189,46 @@ export async function createNhaTro(
     throwDuplicateNameError();
   }
 
+  const roomsToCreate = input.khoiTaoPhong
+    ? taoDanhSachPhongTheoDayTang(
+        input.khoiTaoPhong.soDay,
+        input.khoiTaoPhong.soTangMoiDay,
+        input.khoiTaoPhong.soPhongMoiTang,
+      )
+    : [];
+
   try {
-    const created = await prisma.nhaTro.create({
-      data: {
-        maTaiKhoan,
-        tenNhaTro: input.tenNhaTro,
-        diaChi: input.diaChi,
-        ngayLapPhieu: input.ngayLapPhieu,
-        soNgayHanThanhToan: input.soNgayHanThanhToan,
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      const nhaTro = await tx.nhaTro.create({
+        data: {
+          maTaiKhoan,
+          tenNhaTro: input.tenNhaTro,
+          diaChi: input.diaChi,
+          ngayLapPhieu: input.ngayLapPhieu,
+          soNgayHanThanhToan: input.soNgayHanThanhToan,
+        },
+      });
+
+      if (input.khoiTaoPhong && roomsToCreate.length > 0) {
+        const roomConfig = input.khoiTaoPhong;
+        await tx.phong.createMany({
+          data: roomsToCreate.map((item) => ({
+            maNhaTro: nhaTro.maNhaTro,
+            tenPhong: item.tenPhong,
+            khuDay: item.khuDay,
+            dienTich: roomConfig.dienTich ?? null,
+            soNguoiToiDa: roomConfig.soNguoiToiDa,
+            giaThueNiemYet: roomConfig.giaThueNiemYet,
+            trangThai: TrangThaiPhong.TRONG,
+          })),
+        });
+      }
+
+      return nhaTro;
     });
+
     return serializeNhaTro(created, {
-      phong: 0,
+      phong: roomsToCreate.length,
       dichVu: 0,
       khoanThuChi: 0,
       thongBao: 0,

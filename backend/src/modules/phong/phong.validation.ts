@@ -1,7 +1,7 @@
-import { TrangThaiPhong } from '@lvtn/shared';
+import { KHU_DAY_TANG_SEPARATOR, TrangThaiPhong } from '@lvtn/shared';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors.js';
-import { emptyToUndefined, optionalTrimmedText } from '../../lib/validation.js';
+import { emptyToUndefined, optionalTrimmedText, positiveId } from '../../lib/validation.js';
 
 const tenPhongField = z
   .string({ error: 'Vui lòng nhập tên phòng.' })
@@ -118,3 +118,76 @@ export const giuChoSchema = z
     ghiChuGiuCho: optionalTrimmedText(255, 'Ghi chú giữ chỗ'),
   })
   .strict();
+
+export const deletePhongsBatchSchema = z
+  .object({
+    maPhongList: z
+      .array(z.number().int('Mã phòng không hợp lệ.').positive('Mã phòng không hợp lệ.'))
+      .min(1, 'Vui lòng chọn ít nhất một phòng để xóa.')
+      .max(200, 'Chỉ có thể xóa tối đa 200 phòng mỗi lần.'),
+  })
+  .strict();
+
+export const renameDaySchema = z
+  .object({
+    tenDayCu: z
+      .string({ error: 'Vui lòng chọn dãy cần đổi tên.' })
+      .trim()
+      .min(1, 'Tên dãy hiện tại không được để trống.')
+      .max(50, 'Tên dãy tối đa 50 ký tự.'),
+    tenDayMoi: z
+      .string({ error: 'Vui lòng nhập tên dãy mới.' })
+      .trim()
+      .min(1, 'Tên dãy mới không được để trống.')
+      .max(50, 'Tên dãy tối đa 50 ký tự.')
+      .refine((val) => !val.includes(KHU_DAY_TANG_SEPARATOR), {
+        message: `Tên dãy không được chứa chuỗi "${KHU_DAY_TANG_SEPARATOR}".`,
+      }),
+    tienToPhongMoi: optionalTrimmedText(30, 'Tiền tố tên phòng'),
+  })
+  .strict()
+  .refine((data) => data.tenDayCu !== data.tenDayMoi || Boolean(data.tienToPhongMoi), {
+    message: 'Vui lòng đổi tên dãy hoặc nhập tiền tố tên phòng mới.',
+  });
+
+export type RenameDayInput = z.infer<typeof renameDaySchema>;
+
+export const adjustRentBatchSchema = z
+  .object({
+    maPhongList: z
+      .array(positiveId('Mã phòng'))
+      .min(1, 'Vui lòng chọn ít nhất một phòng.')
+      .max(200, 'Chỉ có thể điều chỉnh tối đa 200 phòng mỗi lần.'),
+    kieuDieuChinh: z.enum(['DAT_GIA_MOI', 'TANG_GIAM'], {
+      error: 'Kiểu điều chỉnh giá thuê không hợp lệ.',
+    }),
+    giaTri: z
+      .number({ error: 'Giá trị điều chỉnh phải là số nguyên đồng.' })
+      .int('Giá trị điều chỉnh phải là số nguyên đồng.')
+      .min(-999_999_999_999, 'Giá trị điều chỉnh vượt quá giới hạn.')
+      .max(999_999_999_999, 'Giá trị điều chỉnh vượt quá giới hạn.'),
+    apDungHopDongDangThue: z.boolean().default(false),
+    lyDo: optionalTrimmedText(255, 'Lý do điều chỉnh'),
+    guiThongBao: z.boolean().default(false),
+    tieuDeThongBao: optionalTrimmedText(150, 'Tiêu đề thông báo'),
+    noiDungThongBao: optionalTrimmedText(1000, 'Nội dung thông báo'),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.kieuDieuChinh === 'DAT_GIA_MOI' && data.giaTri < 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['giaTri'],
+        message: 'Giá thuê mới không được âm.',
+      });
+    }
+    if (data.kieuDieuChinh === 'TANG_GIAM' && data.giaTri === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['giaTri'],
+        message: 'Số tiền tăng/giảm phải khác 0.',
+      });
+    }
+  });
+
+export type AdjustRentBatchInput = z.infer<typeof adjustRentBatchSchema>;

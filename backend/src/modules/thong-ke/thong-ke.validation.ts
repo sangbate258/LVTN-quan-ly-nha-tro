@@ -1,3 +1,4 @@
+import { LoaiKhoanThuChi } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly } from '../../lib/date.js';
 import { emptyToUndefined } from '../../lib/validation.js';
@@ -26,3 +27,21 @@ export const thongKeQuerySchema = z.object({
 });
 
 export type ThongKeQuery = z.infer<typeof thongKeQuerySchema>;
+
+export const dongTienQuerySchema = thongKeQuerySchema.extend({
+  loai: z.preprocess(
+    emptyToUndefined,
+    z.enum(LoaiKhoanThuChi, { error: 'Loại giao dịch chỉ nhận Thu hoặc Chi.' }).optional(),
+  ),
+  limit: z.preprocess(
+    emptyToUndefined,
+    z.coerce
+      .number()
+      .int('Giới hạn dòng không hợp lệ.')
+      .min(1, 'Giới hạn dòng phải từ 1 đến 500.')
+      .max(500, 'Giới hạn dòng tối đa 500.')
+      .optional(),
+  ),
+});
+
+export type DongTienQuery = z.infer<typeof dongTienQuerySchema>;

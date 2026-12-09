@@ -2,7 +2,7 @@
 import { TrangThaiPhong } from '@lvtn/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import { Chip, ErrorRetryBox, InfoBanner, LoadingBox } from '@/components/property-ui';
@@ -214,7 +214,11 @@ function EditPhongForm({
         <Text style={styles.chipCaption}>
           {existingKhuDays.length > 0 ? 'Chọn nhanh khu / dãy đã có:' : 'Gợi ý nhanh:'}
         </Text>
-        <View style={styles.chipRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
           {(existingKhuDays.length > 0 ? existingKhuDays : DEFAULT_KHU_DAY_SUGGESTIONS).map(
             (item) => (
               <Chip
@@ -229,10 +233,11 @@ function EditPhongForm({
               />
             ),
           )}
-        </View>
+        </ScrollView>
       </View>
       <TextField
-        label="Diện tích m² (tùy chọn)"
+        label="Diện tích (tùy chọn)"
+        suffix="m²"
         keyboardType="decimal-pad"
         value={dienTichText}
         onChangeText={setDienTichText}
@@ -285,7 +290,8 @@ const styles = StyleSheet.create({
   },
   chipRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: theme.space.small,
+    paddingVertical: 2,
   },
 });

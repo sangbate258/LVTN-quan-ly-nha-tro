@@ -2,7 +2,7 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Body, Button, theme } from '@/components/auth-ui';
+import { Button, theme } from '@/components/auth-ui';
 import { StatusBadge } from '@/components/property-ui';
 import { useNhaTro } from '@/lib/nha-tro-context';
 
@@ -27,16 +27,13 @@ export function HouseSwitcherDrawer({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <SafeAreaView style={styles.overlay}>
         <View style={styles.backdropRow}>
           <View accessibilityViewIsModal style={styles.drawer}>
             <Text accessibilityRole="header" style={styles.title}>
               Chọn nhà trọ đang làm việc
             </Text>
-            <Body>
-              Mọi danh sách phòng, dịch vụ và công nợ sẽ lọc theo nhà trọ bạn chọn.
-            </Body>
             <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
               {houses.map((house) => {
                 const active = house.maNhaTro === selectedHouseId;

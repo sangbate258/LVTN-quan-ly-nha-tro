@@ -490,7 +490,7 @@ export default function ThanhLyContractScreen() {
             {prep.suCoChuaTinh.map((sc) => (
               <KeyValueRow
                 key={sc.maSuCo}
-                label={`Sự cố #${sc.maSuCo}: ${sc.moTa}`}
+                label={`Sự cố: ${sc.moTa}`}
                 value={formatVnd(sc.chiPhi)}
               />
             ))}
@@ -559,7 +559,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: color.disabled,
     paddingTop: 10,
     marginTop: 6,
     gap: 8,

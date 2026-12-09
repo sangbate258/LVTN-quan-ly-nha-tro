@@ -19,7 +19,7 @@ import {
   verifyResetToken,
 } from '../src/lib/jwt.js';
 import { AppError, errorHandler } from '../src/lib/errors.js';
-import { requireAuth, requireRole } from '../src/middlewares/auth.js';
+import { requireAuth } from '../src/middlewares/auth.js';
 import { createApp } from '../src/app.js';
 
 describe('Nền tảng bảo mật Nhóm A', () => {
@@ -68,10 +68,10 @@ describe('Nền tảng bảo mật Nhóm A', () => {
     assert.equal(verifyReAuthToken(reAuth).maTaiKhoan, 10);
   });
 
-  it('GET /health trả về { ok: true } và middleware phân quyền chặn sai vai trò', async () => {
+  it('GET /health trả về { ok: true } và middleware requireAuth xác thực token hợp lệ', async () => {
     const app = createApp();
     const middlewareApp = express();
-    middlewareApp.get('/_test/chu-tro-only', requireAuth, requireRole(VaiTro.CHU_TRO), (req, res) => {
+    middlewareApp.get('/_test/auth-only', requireAuth, (req, res) => {
       res.json({ maTaiKhoan: req.auth?.maTaiKhoan, vaiTro: req.auth?.vaiTro });
     });
     middlewareApp.use(errorHandler);
@@ -93,21 +93,15 @@ describe('Nền tảng bảo mật Nhóm A', () => {
       assert.equal(healthRes.status, 200);
       assert.deepEqual(await healthRes.json(), { ok: true });
 
-      const unauthRes = await fetch(`${mwBaseUrl}/_test/chu-tro-only`);
+      const unauthRes = await fetch(`${mwBaseUrl}/_test/auth-only`);
       assert.equal(unauthRes.status, 401);
 
       const tenantToken = signAccessToken(7, VaiTro.KHACH_THUE);
-      const forbiddenRes = await fetch(`${mwBaseUrl}/_test/chu-tro-only`, {
+      const okRes = await fetch(`${mwBaseUrl}/_test/auth-only`, {
         headers: { Authorization: `Bearer ${tenantToken}` },
       });
-      assert.equal(forbiddenRes.status, 403);
-
-      const landlordToken = signAccessToken(7, VaiTro.CHU_TRO);
-      const okRes = await fetch(`${mwBaseUrl}/_test/chu-tro-only`, {
-        headers: { Authorization: `Bearer ${landlordToken}` },
-      });
       assert.equal(okRes.status, 200);
-      assert.deepEqual(await okRes.json(), { maTaiKhoan: 7, vaiTro: VaiTro.CHU_TRO });
+      assert.deepEqual(await okRes.json(), { maTaiKhoan: 7, vaiTro: VaiTro.KHACH_THUE });
     } finally {
       await Promise.all([
         new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),

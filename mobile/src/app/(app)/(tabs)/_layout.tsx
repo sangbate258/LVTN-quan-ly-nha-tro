@@ -9,7 +9,11 @@ import { theme } from '@/components/auth-ui';
 import { HouseSwitcherDrawer } from '@/components/house-switcher-drawer';
 import { TopbarBellButton } from '@/components/topbar-bell-button';
 import { useAuth } from '@/lib/auth';
-import { listHopDongKhachThue } from '@/lib/contract-api';
+import {
+  getSelectedTenantContract,
+  listHopDongKhachThue,
+  subscribeSelectedTenantContract,
+} from '@/lib/contract-api';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import { listThongBao, subscribeUnreadCount } from '@/lib/operations-api';
 
@@ -35,6 +39,7 @@ function LandlordHeaderTitle({ onOpenSwitcher }: { onOpenSwitcher: () => void })
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Chọn nhà trọ đang làm việc"
+      hitSlop={4}
       onPress={onOpenSwitcher}
       style={({ pressed }) => [styles.houseButton, pressed && styles.housePressed]}
     >
@@ -97,8 +102,17 @@ export default function SignedInTabs() {
   const tenantHouseName = tenantHouseState.key === scopeKey ? tenantHouseState.name : null;
 
   useEffect(() => {
-    return subscribeUnreadCount((count) => setUnreadState({ key: scopeKey, count }));
-  }, [scopeKey]);
+    const unsubUnread = subscribeUnreadCount((count) => setUnreadState({ key: scopeKey, count }));
+    const unsubTenantHouse = subscribeSelectedTenantContract((selected) => {
+      if (activeRole === VaiTro.KHACH_THUE && selected && selected.userId === userId) {
+        setTenantHouseState({ key: scopeKey, name: selected.tenNhaTro });
+      }
+    });
+    return () => {
+      unsubUnread();
+      unsubTenantHouse();
+    };
+  }, [activeRole, scopeKey, userId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -113,7 +127,12 @@ export default function SignedInTabs() {
         void listHopDongKhachThue(request)
           .then((res) => {
             if (!active) return;
+            const currentChoice = getSelectedTenantContract(userId);
+            const matchedSelected = currentChoice
+              ? res.danhSach.find((hd) => hd.maHopDong === currentChoice.maHopDong)
+              : undefined;
             const preferred =
+              matchedSelected ??
               res.danhSach.find((hd) => hd.trangThai === TrangThaiHopDong.DANG_HIEU_LUC) ??
               res.danhSach[0];
             setTenantHouseState({ key: scopeKey, name: preferred?.tenNhaTro ?? null });
@@ -123,7 +142,7 @@ export default function SignedInTabs() {
       return () => {
         active = false;
       };
-    }, [activeRole, request, scopeKey]),
+    }, [activeRole, request, scopeKey, userId]),
   );
 
   if (!session) return null;
@@ -153,7 +172,7 @@ export default function SignedInTabs() {
             backgroundColor: theme.color.surface,
             borderTopWidth: 1,
             borderTopColor: theme.color.border,
-            height: 62 + bottomPad,
+            minHeight: 62 + bottomPad,
             paddingTop: 6,
             paddingBottom: bottomPad,
           },
@@ -164,7 +183,7 @@ export default function SignedInTabs() {
             marginTop: 2,
           },
           tabBarBadgeStyle: {
-            backgroundColor: '#DC2626',
+            backgroundColor: theme.color.badgeDanger,
             color: theme.color.white,
             fontSize: 10,
             fontWeight: '700',
@@ -176,7 +195,7 @@ export default function SignedInTabs() {
       >
         <Tabs.Screen name="trang-chu" options={tabOptions('Trang chủ', 'house', 'home')} />
         <Tabs.Protected guard={isLandlord}>
-          <Tabs.Screen name="phong" options={tabOptions('Phòng', 'building', 'meeting_room')} />
+          <Tabs.Screen name="thong-ke" options={tabOptions('Thống kê', 'chart.bar', 'bar_chart')} />
           <Tabs.Screen name="thu-phi" options={tabOptions('Thu phí', 'creditcard', 'payments')} />
         </Tabs.Protected>
         <Tabs.Protected guard={!isLandlord}>
@@ -215,7 +234,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 38,
+    minHeight: 44,
     maxWidth: 260,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -238,7 +257,7 @@ const styles = StyleSheet.create({
     borderColor: theme.color.primaryBorder,
   },
   housePressed: {
-    backgroundColor: '#DBEAFE',
+    backgroundColor: theme.color.primaryBadgePressed,
   },
   houseName: {
     flexShrink: 1,

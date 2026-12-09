@@ -92,3 +92,14 @@ export const doiChieuGiaoDichSchema = z.discriminatedUnion('huongXuLy', [
 ]);
 
 export type DoiChieuGiaoDichInput = z.infer<typeof doiChieuGiaoDichSchema>;
+
+export const batchRemindSchema = z
+  .object({
+    maPhieuList: z
+      .array(positiveId('Mã phiếu báo phí'))
+      .min(1, 'Vui lòng chọn ít nhất một phiếu.')
+      .max(200, 'Chỉ có thể nhắc tối đa 200 phiếu mỗi lần.')
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
+  })
+  .strict();

@@ -4,6 +4,7 @@ import { requireAuth, requireLandlordAccount } from '../../middlewares/auth.js';
 import * as thanhToanService from './thanh-toan.service.js';
 import {
   baoChuyenKhoanSchema,
+  batchRemindSchema,
   doiChieuGiaoDichSchema,
   listGiaoDichQuerySchema,
   thuTienMatSchema,
@@ -98,6 +99,17 @@ nhaTroThanhToanRouter.get(
 nhaTroThanhToanRouter.get('/cong-no', async (req: Request<NhaTroParams>, res) => {
   const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
   const result = await thanhToanService.listCongNoByNhaTro(maNhaTro, req.auth!.maTaiKhoan);
+  res.json(result);
+});
+
+nhaTroThanhToanRouter.post('/cong-no/nhac-hang-loat', async (req: Request<NhaTroParams>, res) => {
+  const maNhaTro = parsePositiveIntParam(req.params.maNhaTro, 'Mã nhà trọ');
+  const input = batchRemindSchema.parse(req.body ?? {});
+  const result = await thanhToanService.sendDebtReminderBatch(
+    maNhaTro,
+    req.auth!.maTaiKhoan,
+    input.maPhieuList,
+  );
   res.json(result);
 });
 

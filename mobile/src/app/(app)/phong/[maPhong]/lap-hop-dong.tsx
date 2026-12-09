@@ -409,6 +409,10 @@ function LapHopDongForm({
 
     let chiSoDien: number | null = null;
     if (hasMeteredDien) {
+      if (!chiSoDienText.trim()) {
+        setFormError('Vui lòng nhập chỉ số điện ban đầu (ở mục 3 phía trên).');
+        return null;
+      }
       chiSoDien = parseStrictNonNegativeInt(chiSoDienText);
       if (chiSoDien === null || chiSoDien > 99_999_999) {
         setFormError('Chỉ số điện ban đầu phải là số nguyên từ 0 đến 99.999.999.');
@@ -418,6 +422,10 @@ function LapHopDongForm({
 
     let chiSoNuoc: number | null = null;
     if (hasMeteredNuoc) {
+      if (!chiSoNuocText.trim()) {
+        setFormError('Vui lòng nhập chỉ số nước ban đầu (ở mục 3 phía trên).');
+        return null;
+      }
       chiSoNuoc = parseStrictNonNegativeInt(chiSoNuocText);
       if (chiSoNuoc === null || chiSoNuoc > 99_999_999) {
         setFormError('Chỉ số nước ban đầu phải là số nguyên từ 0 đến 99.999.999.');
@@ -591,7 +599,7 @@ function LapHopDongForm({
         meterSectionSubtitle={
           isPastMonthStart
             ? 'Hợp đồng khách ở sẵn: nhập chỉ số đọc vào ngày hôm nay.'
-            : 'Nhập chỉ số công tơ lúc khách nhận phòng.'
+            : undefined
         }
         showDien={hasMeteredDien}
         showNuoc={hasMeteredNuoc}

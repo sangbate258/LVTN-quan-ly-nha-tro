@@ -45,6 +45,7 @@ export default function TenantInvoicesTabScreen() {
   const [statusFilter, setStatusFilter] = useState<InvoiceFilter>('ALL');
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
 
   const fetchData = useCallback(async () => {
@@ -75,6 +76,22 @@ export default function TenantInvoicesTabScreen() {
       })
       .catch((err) => setLoadError(errorMessage(err)))
       .finally(() => setLoading(false));
+  }, [fetchData, isTenant]);
+
+  const handleRefresh = useCallback(() => {
+    if (!isTenant) return;
+    setRefreshing(true);
+    setLoadError('');
+    void fetchData()
+      .then((res) => {
+        setContracts(res.contracts);
+        setSelectedContractId((prev) =>
+          prev === 'ALL' || res.contracts.some((c) => c.maHopDong === prev) ? prev : 'ALL',
+        );
+        setInvoices(res.invoices);
+      })
+      .catch((err) => setLoadError(errorMessage(err)))
+      .finally(() => setRefreshing(false));
   }, [fetchData, isTenant]);
 
   useFocusEffect(
@@ -134,7 +151,7 @@ export default function TenantInvoicesTabScreen() {
   const hasMultipleHouses = new Set(contracts.map((c) => c.tenNhaTro)).size >= 2;
 
   return (
-    <Screen title="Phiếu báo phí" inTab>
+    <Screen title="Phiếu báo phí" inTab refreshing={refreshing} onRefresh={handleRefresh}>
       {loading && invoices.length === 0 ? <LoadingBox /> : null}
       {!loading && loadError ? <ErrorRetryBox message={loadError} onRetry={reload} /> : null}
 
@@ -210,7 +227,6 @@ export default function TenantInvoicesTabScreen() {
             <EmptyBox
               icon={{ ios: 'doc.text', android: 'receipt_long' }}
               title="Chưa có phiếu báo phí"
-              description="Phiếu báo phí hằng tháng hoặc phiếu thanh lý đã phát hành sẽ hiển thị tại đây."
             />
           ) : (
             filtered.map((inv) => (

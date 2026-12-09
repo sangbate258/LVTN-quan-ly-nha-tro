@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 import AddPhongScreen from '@/app/(app)/phong/them';
 import EditPhongScreen from '@/app/(app)/phong/[maPhong]/sua';
-import type { PhongDetailDto } from '@/lib/property-api';
+import type { PhongDetailDto, PhongDto } from '@/lib/property-api';
 
 const mockBack = jest.fn();
 const mockPush = jest.fn();
@@ -63,6 +63,57 @@ jest.mock('@/lib/property-api', () => {
   };
 });
 
+const SAMPLE_MULTI_FLOOR_ROOMS: PhongDto[] = [
+  {
+    maPhong: 1,
+    maNhaTro: 10,
+    tenPhong: 'A01',
+    khuDay: 'Dãy A - Tầng trệt',
+    dienTich: 18,
+    soNguoiToiDa: 2,
+    giaThueNiemYet: 2_200_000,
+    trangThai: TrangThaiPhong.TRONG,
+    ghiChu: 'Có cửa sổ',
+    ghiChuGiuCho: null,
+  },
+  {
+    maPhong: 2,
+    maNhaTro: 10,
+    tenPhong: 'A101',
+    khuDay: 'Dãy A - Tầng 1',
+    dienTich: 20,
+    soNguoiToiDa: 2,
+    giaThueNiemYet: 2_500_000,
+    trangThai: TrangThaiPhong.DANG_THUE,
+    ghiChu: 'Có gác lửng',
+    ghiChuGiuCho: null,
+  },
+  {
+    maPhong: 3,
+    maNhaTro: 10,
+    tenPhong: 'A102',
+    khuDay: 'Dãy A - Tầng 1',
+    dienTich: 20,
+    soNguoiToiDa: 2,
+    giaThueNiemYet: 2_500_000,
+    trangThai: TrangThaiPhong.TRONG,
+    ghiChu: 'Có gác lửng',
+    ghiChuGiuCho: null,
+  },
+  {
+    maPhong: 4,
+    maNhaTro: 10,
+    tenPhong: 'B01',
+    khuDay: 'Dãy B - Tầng trệt',
+    dienTich: 18,
+    soNguoiToiDa: 1,
+    giaThueNiemYet: 2_000_000,
+    trangThai: TrangThaiPhong.TRONG,
+    ghiChu: null,
+    ghiChuGiuCho: null,
+  },
+];
+
 const SAMPLE_ROOM_DETAIL: PhongDetailDto = {
   maPhong: 5,
   maNhaTro: 10,
@@ -70,7 +121,7 @@ const SAMPLE_ROOM_DETAIL: PhongDetailDto = {
   khuDay: 'Dãy 1',
   dienTich: 20,
   soNguoiToiDa: 2,
-  giaThueNiemYet: 1500000,
+  giaThueNiemYet: 1_500_000,
   trangThai: TrangThaiPhong.TRONG,
   ghiChu: null,
   ghiChuGiuCho: null,
@@ -80,7 +131,7 @@ const SAMPLE_ROOM_DETAIL: PhongDetailDto = {
   thongKeDuLieuLichSu: { hopDong: 0, chiSo: 0, suCo: 0 },
 };
 
-describe('Required khuDay & quick-pick chips (SCR-21 & SCR-23)', () => {
+describe('Required khuDay, sequential picker & Smart Pre-fill (SCR-21 & SCR-23)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockParams = {};
@@ -89,7 +140,7 @@ describe('Required khuDay & quick-pick chips (SCR-21 & SCR-23)', () => {
     mockUpdatePhong.mockResolvedValue({});
   });
 
-  test('SCR-21 nhà trọ chưa có khu/dãy: để trống, hiện 3 gợi ý mặc định, chặn khi bỏ trống và chọn nhanh bằng chip', async () => {
+  test('SCR-21 nhà trọ chưa có phòng: chặn bỏ trống, chọn gợi ý nhanh Tầng 1 và hiển thị suffix m²', async () => {
     mockListPhong.mockResolvedValue({
       danhSach: [],
       khuDayList: [],
@@ -103,6 +154,8 @@ describe('Required khuDay & quick-pick chips (SCR-21 & SCR-23)', () => {
     });
 
     expect(screen.getByText('Khu hoặc dãy *')).toBeTruthy();
+    expect(screen.getByText('Diện tích (tùy chọn)')).toBeTruthy();
+    expect(screen.getByText('m²')).toBeTruthy();
     expect(screen.getByText('Dãy 1')).toBeTruthy();
     expect(screen.getByText('Tầng 1')).toBeTruthy();
     expect(screen.getByText('Khu A')).toBeTruthy();
@@ -131,42 +184,97 @@ describe('Required khuDay & quick-pick chips (SCR-21 & SCR-23)', () => {
     });
   });
 
-  test('SCR-21 nhà trọ đã có khu/dãy: hiện chip chọn nhanh từ danh sách đang có', async () => {
+  test('SCR-21 nhà trọ nhiều dãy nhiều tầng: chọn Dãy -> Tầng, tự điền thông minh và không ghi đè ô đã sửa', async () => {
     mockListPhong.mockResolvedValue({
-      danhSach: [],
-      khuDayList: ['Dãy 1', 'Dãy 2'],
-      thongKeTrangThai: { TRONG: 0, DA_GIU_CHO: 0, DANG_THUE: 0, TAM_NGUNG: 0, tongSo: 0 },
+      danhSach: SAMPLE_MULTI_FLOOR_ROOMS,
+      khuDayList: ['Dãy A - Tầng trệt', 'Dãy A - Tầng 1', 'Dãy B - Tầng trệt'],
+      thongKeTrangThai: { TRONG: 3, DA_GIU_CHO: 0, DANG_THUE: 1, TAM_NGUNG: 0, tongSo: 4 },
     });
 
     await render(<AddPhongScreen />);
 
     await waitFor(() => {
-      expect(screen.getByText('Chọn nhanh khu / dãy đã có:')).toBeTruthy();
+      expect(screen.getByText('Khu / dãy *')).toBeTruthy();
     });
 
-    expect(screen.getByText('Dãy 1')).toBeTruthy();
-    expect(screen.getByText('Dãy 2')).toBeTruthy();
-    expect(screen.queryByText('Khu A')).toBeNull();
+    expect(screen.getByText('Dãy A')).toBeTruthy();
+    expect(screen.getByText('Dãy B')).toBeTruthy();
+    expect(screen.getByText('+ Dãy mới')).toBeTruthy();
+    expect(screen.queryByText('Tầng *')).toBeNull();
 
-    await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: P101'), 'B2');
-    await fireEvent.press(screen.getByText('Dãy 2'));
-    await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 3.000.000đ'), '5000');
+    // Chọn Dãy A -> hiện hàng Tầng *
+    await fireEvent.press(screen.getByText('Dãy A'));
+    expect(screen.getByText('Tầng *')).toBeTruthy();
+    expect(screen.getByText('Tầng trệt')).toBeTruthy();
+    expect(screen.getByText('Tầng 1')).toBeTruthy();
+    expect(screen.getByText('+ Tầng mới')).toBeTruthy();
+
+    // Chọn Tầng 1 -> Smart Pre-fill gợi ý A103, 20 m², 2 người, 2.500.000 đ
+    await fireEvent.press(screen.getByText('Tầng 1'));
+    expect(screen.getByLabelText('Tên phòng *').props.value).toBe('A103');
+    expect(screen.getByLabelText('Diện tích (tùy chọn)').props.value).toBe('20');
+    expect(screen.getByLabelText('Số người ở tối đa').props.value).toBe('2');
+    expect(screen.getByLabelText('Giá thuê niêm yết (đồng / tháng)').props.value).toBe('2.500.000');
+
+    // Quick-pick ghi chú & sửa tay tên phòng -> chuyển sang Tầng trệt không được ghi đè tên phòng
+    await fireEvent.press(screen.getByText('Có gác lửng'));
+    await fireEvent.changeText(screen.getByLabelText('Tên phòng *'), 'VIP-1');
+    await fireEvent.press(screen.getByText('Tầng trệt'));
+    expect(screen.getByLabelText('Tên phòng *').props.value).toBe('VIP-1');
+
+    // Chuyển lại Tầng 1 rồi lưu
+    await fireEvent.press(screen.getByText('Tầng 1'));
     await fireEvent.press(screen.getByText('Lưu phòng'));
 
     await waitFor(() => {
       expect(mockCreatePhong).toHaveBeenCalledWith(mockRequest, 10, {
-        tenPhong: 'B2',
-        khuDay: 'Dãy 2',
-        dienTich: null,
+        tenPhong: 'VIP-1',
+        khuDay: 'Dãy A - Tầng 1',
+        dienTich: 20,
         soNguoiToiDa: 2,
-        giaThueNiemYet: 5000,
+        giaThueNiemYet: 2_500_000,
+        ghiChu: 'Có gác lửng',
+        soLuong: 1,
+      });
+    });
+  });
+
+  test('SCR-21 chọn + Dãy mới ẩn hàng tầng mặc định và hỗ trợ + Thêm tầng tùy chọn', async () => {
+    mockListPhong.mockResolvedValue({
+      danhSach: SAMPLE_MULTI_FLOOR_ROOMS,
+      khuDayList: ['Dãy A - Tầng trệt', 'Dãy A - Tầng 1'],
+      thongKeTrangThai: { TRONG: 3, DA_GIU_CHO: 0, DANG_THUE: 1, TAM_NGUNG: 0, tongSo: 4 },
+    });
+
+    await render(<AddPhongScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('+ Dãy mới')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('+ Dãy mới'));
+    expect(screen.getByLabelText('Tên dãy mới *')).toBeTruthy();
+    expect(screen.queryByText('Tầng *')).toBeNull();
+    expect(screen.getByText('+ Thêm tầng')).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByLabelText('Tên dãy mới *'), 'Khu Sau');
+    await fireEvent.changeText(screen.getByLabelText('Tên phòng *'), 'S01');
+    await fireEvent.press(screen.getByText('Lưu phòng'));
+
+    await waitFor(() => {
+      expect(mockCreatePhong).toHaveBeenCalledWith(mockRequest, 10, {
+        tenPhong: 'S01',
+        khuDay: 'Khu Sau',
+        dienTich: 20,
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_500_000,
         ghiChu: null,
         soLuong: 1,
       });
     });
   });
 
-  test('SCR-23 chặn lưu khi xóa trống Khu hoặc dãy và hỗ trợ đổi nhanh qua chip đã có', async () => {
+  test('SCR-23 chặn lưu khi xóa trống Khu hoặc dãy, hỗ trợ chip ngang và suffix m²', async () => {
     mockParams = { maPhong: '5' };
     mockGetPhongDetail.mockResolvedValue(SAMPLE_ROOM_DETAIL);
     mockListPhong.mockResolvedValue({
@@ -181,6 +289,9 @@ describe('Required khuDay & quick-pick chips (SCR-21 & SCR-23)', () => {
       expect(screen.getByText('Khu hoặc dãy *')).toBeTruthy();
       expect(screen.getByText('Chọn nhanh khu / dãy đã có:')).toBeTruthy();
     });
+
+    expect(screen.getByText('Diện tích (tùy chọn)')).toBeTruthy();
+    expect(screen.getByText('m²')).toBeTruthy();
 
     await fireEvent.changeText(
       screen.getByPlaceholderText('Ví dụ: Dãy 1, Tầng 1, Khu A'),
@@ -200,7 +311,7 @@ describe('Required khuDay & quick-pick chips (SCR-21 & SCR-23)', () => {
         khuDay: 'Dãy 2',
         dienTich: 20,
         soNguoiToiDa: 2,
-        giaThueNiemYet: 1500000,
+        giaThueNiemYet: 1_500_000,
         ghiChu: null,
       });
     });

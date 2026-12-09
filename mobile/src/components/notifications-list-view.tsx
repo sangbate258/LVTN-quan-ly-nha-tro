@@ -2,7 +2,15 @@
 import { LoaiThongBao, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 
 import { Body, Button, DialogModal, FormError, Screen, theme } from '@/components/auth-ui';
 import {
@@ -74,6 +82,8 @@ export function NotificationsListView({
   initialTab?: 'HOP_THU' | 'DA_GUI';
 }) {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const contentMaxWidth = width >= 768 ? 680 : 460;
   const { request, session } = useAuth();
   const {
     selectedHouse,
@@ -99,6 +109,7 @@ export function NotificationsListView({
 
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [detailModal, setDetailModal] = useState<ThongBaoDetailDto | null>(null);
 
   const inboxReqIdRef = useRef(0);
@@ -117,49 +128,64 @@ export function NotificationsListView({
   const visibleSentError = isSentStale ? '' : sentError;
   const visibleSentItems = isSentStale ? [] : sentItems;
 
-  const reloadInbox = useCallback(async () => {
-    const reqId = ++inboxReqIdRef.current;
-    const targetScope = inboxScope;
-    setLoadError('');
-    setLoading(true);
-    try {
-      const inboxRes = await listThongBao(request, {
-        chiChuaDoc: unreadOnly,
-        limit: 60,
-      });
-      if (reqId !== inboxReqIdRef.current) return;
-      setItems(inboxRes.danhSach);
-      setSoChuaDoc(inboxRes.soChuaDoc);
-      emitUnreadCount(inboxRes.soChuaDoc);
-      setSettledInboxScope(targetScope);
-    } catch (err) {
-      if (reqId !== inboxReqIdRef.current) return;
-      setLoadError(errorMessage(err));
-      setSettledInboxScope(targetScope);
-    } finally {
-      if (reqId === inboxReqIdRef.current) setLoading(false);
-    }
-  }, [inboxScope, request, unreadOnly]);
+  const reloadInbox = useCallback(
+    async (showLoading = true) => {
+      const reqId = ++inboxReqIdRef.current;
+      const targetScope = inboxScope;
+      setLoadError('');
+      if (showLoading) setLoading(true);
+      try {
+        const inboxRes = await listThongBao(request, {
+          chiChuaDoc: unreadOnly,
+          limit: 60,
+        });
+        if (reqId !== inboxReqIdRef.current) return;
+        setItems(inboxRes.danhSach);
+        setSoChuaDoc(inboxRes.soChuaDoc);
+        emitUnreadCount(inboxRes.soChuaDoc);
+        setSettledInboxScope(targetScope);
+      } catch (err) {
+        if (reqId !== inboxReqIdRef.current) return;
+        setLoadError(errorMessage(err));
+        setSettledInboxScope(targetScope);
+      } finally {
+        if (showLoading && reqId === inboxReqIdRef.current) setLoading(false);
+      }
+    },
+    [inboxScope, request, unreadOnly],
+  );
 
-  const reloadSent = useCallback(async () => {
-    if (!isLandlord || houseLoading || selectedHouseId === null) return;
-    const reqId = ++sentReqIdRef.current;
-    const targetHouseId = selectedHouseId;
-    setSentError('');
-    setSentLoading(true);
-    try {
-      const sentRes = await listThongBaoDaGui(request, selectedHouseId);
-      if (reqId !== sentReqIdRef.current) return;
-      setSentItems(sentRes.danhSach);
-      setSettledSentHouseId(targetHouseId);
-    } catch (err) {
-      if (reqId !== sentReqIdRef.current) return;
-      setSentError(errorMessage(err));
-      setSettledSentHouseId(targetHouseId);
-    } finally {
-      if (reqId === sentReqIdRef.current) setSentLoading(false);
-    }
-  }, [houseLoading, isLandlord, request, selectedHouseId]);
+  const reloadSent = useCallback(
+    async (showLoading = true) => {
+      if (!isLandlord || houseLoading || selectedHouseId === null) return;
+      const reqId = ++sentReqIdRef.current;
+      const targetHouseId = selectedHouseId;
+      setSentError('');
+      if (showLoading) setSentLoading(true);
+      try {
+        const sentRes = await listThongBaoDaGui(request, selectedHouseId);
+        if (reqId !== sentReqIdRef.current) return;
+        setSentItems(sentRes.danhSach);
+        setSettledSentHouseId(targetHouseId);
+      } catch (err) {
+        if (reqId !== sentReqIdRef.current) return;
+        setSentError(errorMessage(err));
+        setSettledSentHouseId(targetHouseId);
+      } finally {
+        if (showLoading && reqId === sentReqIdRef.current) setSentLoading(false);
+      }
+    },
+    [houseLoading, isLandlord, request, selectedHouseId],
+  );
+
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    const task =
+      tab === 'HOP_THU'
+        ? reloadInbox(false)
+        : Promise.all([refreshHouses?.(), reloadSent(false)]);
+    void Promise.resolve(task).finally(() => setRefreshing(false));
+  }, [refreshHouses, reloadInbox, reloadSent, tab]);
 
   useFocusEffect(
     useCallback(() => {
@@ -276,8 +302,8 @@ export function NotificationsListView({
       ? `Nội dung liên quan thuộc giao diện ${detailModal.doiTuongVaiTro === VaiTro.CHU_TRO ? 'Chủ trọ' : 'Khách thuê'}. Bạn có thể chuyển vai trò ở tab Tôi để mở.`
       : null;
 
-  return (
-    <Screen title="Thông báo" hideTitle={hideTitle} inTab={inTab}>
+  const sharedHeader = (
+    <View style={styles.headerStack}>
       {isLandlord ? (
         <View style={styles.topActions}>
           {selectedHouse ? (
@@ -302,130 +328,187 @@ export function NotificationsListView({
       ) : null}
 
       <FormError message={actionError} />
+    </View>
+  );
 
-      {tab === 'HOP_THU' ? (
-        effectiveInboxLoading ? (
-          <LoadingBox />
-        ) : visibleInboxError ? (
-          <ErrorRetryBox message={visibleInboxError} onRetry={() => void reloadInbox()} />
-        ) : (
-          <>
-            <View style={styles.filterRow}>
-              <View style={styles.chipRow}>
-                <Chip
-                  label="Tất cả"
-                  selected={!unreadOnly}
-                  onPress={() => setUnreadOnly(false)}
-                />
-                <Chip
-                  label={`Chưa đọc (${soChuaDoc})`}
-                  selected={unreadOnly}
-                  onPress={() => setUnreadOnly(true)}
+  const inboxHeader = (
+    <View style={styles.headerStack}>
+      {sharedHeader}
+      {!effectiveInboxLoading && !visibleInboxError ? (
+        <View style={styles.filterRow}>
+          <View style={styles.chipRow}>
+            <Chip
+              label="Tất cả"
+              selected={!unreadOnly}
+              onPress={() => setUnreadOnly(false)}
+            />
+            <Chip
+              label={`Chưa đọc (${soChuaDoc})`}
+              selected={unreadOnly}
+              onPress={() => setUnreadOnly(true)}
+            />
+          </View>
+          {soChuaDoc > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={4}
+              disabled={busy}
+              onPress={() => void handleMarkAllRead()}
+              style={({ pressed }) => [styles.markAllBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.markAllText}>Đọc tất cả</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const inboxEmpty = effectiveInboxLoading ? (
+    <LoadingBox />
+  ) : visibleInboxError ? (
+    <ErrorRetryBox message={visibleInboxError} onRetry={() => void reloadInbox()} />
+  ) : (
+    <EmptyBox
+      icon={{ ios: 'bell', android: 'notifications' }}
+      title={unreadOnly ? 'Không có thông báo chưa đọc' : 'Chưa có thông báo nào'}
+    />
+  );
+
+  const sentHeader = (
+    <View style={styles.headerStack}>
+      {sharedHeader}
+      <SectionHeader
+        title="Thông báo chung đã gửi"
+        subtitle={selectedHouse ? selectedHouse.tenNhaTro : undefined}
+      />
+      {houseError && selectedHouse !== null ? (
+        <View style={{ gap: 8 }}>
+          <FormError message={houseError} />
+          <Button
+            title="Thử lại tải nhà trọ"
+            secondary
+            compact
+            onPress={() => void refreshHouses?.()}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const sentEmpty =
+    houseLoading && selectedHouse === null ? (
+      <LoadingBox label="Đang tải danh sách nhà trọ…" />
+    ) : houseError && selectedHouse === null ? (
+      <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
+    ) : selectedHouse === null ? (
+      <EmptyBox
+        icon={{ ios: 'bell', android: 'notifications' }}
+        title="Chưa có nhà trọ"
+        description="Tạo nhà trọ đầu tiên để gửi thông báo chung cho khách thuê."
+        actionTitle="Tạo nhà trọ"
+        onAction={() => router.push('/nha-tro/them')}
+      />
+    ) : effectiveSentLoading ? (
+      <LoadingBox />
+    ) : visibleSentError ? (
+      <ErrorRetryBox message={visibleSentError} onRetry={() => void reloadSent()} />
+    ) : (
+      <EmptyBox
+        icon={{ ios: 'bell', android: 'notifications' }}
+        title="Chưa gửi thông báo chung nào"
+      />
+    );
+
+  const canRenderSentRows =
+    isLandlord &&
+    tab === 'DA_GUI' &&
+    selectedHouse !== null &&
+    !effectiveSentLoading &&
+    !visibleSentError;
+
+  const listRefreshControl = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={handleRefresh}
+      tintColor={color.primary}
+      colors={[color.primary]}
+    />
+  );
+
+  return (
+    <Screen title="Thông báo" hideTitle={hideTitle} inTab={inTab} scrollable={false}>
+      {isLandlord && tab === 'DA_GUI' ? (
+        <FlatList<ThongBaoDaGuiDto>
+          data={canRenderSentRows ? visibleSentItems : []}
+          keyExtractor={(sent) => String(sent.maThongBao)}
+          style={styles.list}
+          contentContainerStyle={[styles.listContent, { maxWidth: contentMaxWidth }]}
+          ListHeaderComponent={sentHeader}
+          ListHeaderComponentStyle={styles.listHeader}
+          ListEmptyComponent={sentEmpty}
+          ItemSeparatorComponent={ListSpacer}
+          refreshControl={listRefreshControl}
+          renderItem={({ item: sent }) => (
+            <Card>
+              <Text style={styles.itemTitle}>{sent.tieuDe}</Text>
+              <Text style={styles.previewText}>{sent.noiDung}</Text>
+              <Text style={styles.metaText}>
+                Đã đọc {sent.soDaDoc}/{sent.soNguoiNhan} người · {formatDateTimeVi(sent.thoiDiemGui)}
+              </Text>
+            </Card>
+          )}
+        />
+      ) : (
+        <FlatList<ThongBaoItemDto>
+          data={effectiveInboxLoading || visibleInboxError ? [] : visibleInboxItems}
+          keyExtractor={(item) => String(item.maThongBao)}
+          style={styles.list}
+          contentContainerStyle={[styles.listContent, { maxWidth: contentMaxWidth }]}
+          ListHeaderComponent={inboxHeader}
+          ListHeaderComponentStyle={styles.listHeader}
+          ListEmptyComponent={inboxEmpty}
+          ItemSeparatorComponent={ListSpacer}
+          refreshControl={listRefreshControl}
+          renderItem={({ item }) => (
+            <Card onPress={() => void handleOpenItem(item)}>
+              <View style={styles.cardHeader}>
+                <View style={styles.titleWrap}>
+                  {!item.daDoc ? <View style={styles.unreadDot} /> : null}
+                  <Text style={[styles.itemTitle, !item.daDoc && styles.itemTitleUnread]}>
+                    {item.tieuDe}
+                  </Text>
+                </View>
+                <StatusBadge
+                  meta={
+                    item.daDoc
+                      ? {
+                          label: 'Đã đọc',
+                          bg: color.divider,
+                          border: color.slateBorder,
+                          text: color.muted,
+                        }
+                      : {
+                          label: 'Mới',
+                          bg: color.infoBg,
+                          border: color.infoBorder,
+                          text: color.infoText,
+                        }
+                  }
                 />
               </View>
-              {soChuaDoc > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={() => void handleMarkAllRead()}
-                  style={({ pressed }) => [styles.markAllBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.markAllText}>Đọc tất cả</Text>
-                </Pressable>
-              ) : null}
-            </View>
 
-            {visibleInboxItems.length === 0 ? (
-              <EmptyBox
-                icon={{ ios: 'bell', android: 'notifications' }}
-                title={unreadOnly ? 'Không có thông báo chưa đọc' : 'Chưa có thông báo nào'}
-                description="Các thông báo hệ thống và tin nhắn từ nhà trọ sẽ xuất hiện tại đây."
-              />
-            ) : (
-              visibleInboxItems.map((item) => (
-                <Card key={item.maThongBao} onPress={() => void handleOpenItem(item)}>
-                  <View style={styles.cardHeader}>
-                    <View style={styles.titleWrap}>
-                      {!item.daDoc ? <View style={styles.unreadDot} /> : null}
-                      <Text style={[styles.itemTitle, !item.daDoc && styles.itemTitleUnread]}>
-                        {item.tieuDe}
-                      </Text>
-                    </View>
-                    <StatusBadge
-                      meta={
-                        item.daDoc
-                          ? { label: 'Đã đọc', bg: '#F1F5F9', border: '#CBD5E1', text: '#475569' }
-                          : { label: 'Mới', bg: '#EFF6FF', border: '#BFDBFE', text: '#1E40AF' }
-                      }
-                    />
-                  </View>
-
-                  <Text style={styles.metaText}>
-                    {LOAI_THONG_BAO_LABEL[item.loaiThongBao]} · {item.tenNhaTro}
-                  </Text>
-                  <Text numberOfLines={2} style={styles.previewText}>
-                    {item.noiDung}
-                  </Text>
-                  <Text style={styles.timeText}>{formatDateTimeVi(item.thoiDiemGui)}</Text>
-                </Card>
-              ))
-            )}
-          </>
-        )
-      ) : null}
-
-      {isLandlord && tab === 'DA_GUI' ? (
-        <>
-          <SectionHeader
-            title="Thông báo chung đã gửi"
-            subtitle={selectedHouse ? selectedHouse.tenNhaTro : undefined}
-          />
-          {houseError && selectedHouse !== null ? (
-            <View style={{ gap: 8 }}>
-              <FormError message={houseError} />
-              <Button
-                title="Thử lại tải nhà trọ"
-                secondary
-                compact
-                onPress={() => void refreshHouses?.()}
-              />
-            </View>
-          ) : null}
-          {houseLoading && selectedHouse === null ? (
-            <LoadingBox label="Đang tải danh sách nhà trọ…" />
-          ) : houseError && selectedHouse === null ? (
-            <ErrorRetryBox message={houseError} onRetry={() => void refreshHouses?.()} />
-          ) : selectedHouse === null ? (
-            <EmptyBox
-              icon={{ ios: 'bell', android: 'notifications' }}
-              title="Chưa có nhà trọ"
-              description="Tạo nhà trọ đầu tiên để gửi thông báo chung cho khách thuê."
-              actionTitle="Tạo nhà trọ"
-              onAction={() => router.push('/nha-tro/them')}
-            />
-          ) : effectiveSentLoading ? (
-            <LoadingBox />
-          ) : visibleSentError ? (
-            <ErrorRetryBox message={visibleSentError} onRetry={() => void reloadSent()} />
-          ) : visibleSentItems.length === 0 ? (
-            <EmptyBox
-              icon={{ ios: 'bell', android: 'notifications' }}
-              title="Chưa gửi thông báo chung nào"
-              description="Nhấn nút Gửi thông báo chung ở trên để nhắn tin tới khách thuê."
-            />
-          ) : (
-            visibleSentItems.map((sent) => (
-              <Card key={sent.maThongBao}>
-                <Text style={styles.itemTitle}>{sent.tieuDe}</Text>
-                <Text style={styles.previewText}>{sent.noiDung}</Text>
-                <Text style={styles.metaText}>
-                  Đã đọc {sent.soDaDoc}/{sent.soNguoiNhan} người · {formatDateTimeVi(sent.thoiDiemGui)}
-                </Text>
-              </Card>
-            ))
+              <Text style={styles.metaText}>
+                {LOAI_THONG_BAO_LABEL[item.loaiThongBao]} · {item.tenNhaTro}
+              </Text>
+              <Text numberOfLines={2} style={styles.previewText}>
+                {item.noiDung}
+              </Text>
+              <Text style={styles.timeText}>{formatDateTimeVi(item.thoiDiemGui)}</Text>
+            </Card>
           )}
-        </>
-      ) : null}
+        />
+      )}
 
       <DialogModal
         visible={detailModal !== null}
@@ -453,8 +536,23 @@ export function NotificationsListView({
   );
 }
 
+function ListSpacer() {
+  return <View style={styles.listGap} />;
+}
+
 const { color, font, space } = theme;
 const styles = StyleSheet.create({
+  list: { flex: 1, width: '100%' },
+  listContent: {
+    alignSelf: 'center',
+    width: '100%',
+    paddingHorizontal: space.medium,
+    paddingTop: space.medium,
+    paddingBottom: 32,
+  },
+  headerStack: { gap: space.medium },
+  listHeader: { marginBottom: space.medium },
+  listGap: { height: space.medium },
   topActions: { gap: space.small },
   filterRow: {
     flexDirection: 'row',
@@ -464,7 +562,12 @@ const styles = StyleSheet.create({
     gap: space.small,
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
-  markAllBtn: { paddingVertical: 8, paddingHorizontal: 10 },
+  markAllBtn: {
+    minHeight: 44,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+  },
   markAllText: { fontSize: 15, fontWeight: '600', color: color.primary },
   pressed: { opacity: 0.7 },
   cardHeader: {

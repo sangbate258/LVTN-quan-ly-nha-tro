@@ -48,9 +48,6 @@ export default function LoginScreen() {
         <Text accessibilityRole="header" style={styles.brandTitle}>
           Quản lý nhà trọ
         </Text>
-        <Text style={styles.brandSubtitle}>
-          Sổ tay điện tử dành cho Chủ trọ và Khách thuê
-        </Text>
       </View>
 
       {datLai === '1' ? (
@@ -60,7 +57,7 @@ export default function LoginScreen() {
       <Card>
         <TextField
           label="Số điện thoại"
-          placeholder="Nhập số điện thoại (10 số)"
+          placeholder="Nhập số điện thoại"
           autoComplete="tel"
           keyboardType="phone-pad"
           value={soDienThoai}
@@ -125,11 +122,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.4,
     color: color.text,
-    textAlign: 'center',
-  },
-  brandSubtitle: {
-    fontSize: 14,
-    color: color.subtle,
     textAlign: 'center',
   },
   footerActions: {

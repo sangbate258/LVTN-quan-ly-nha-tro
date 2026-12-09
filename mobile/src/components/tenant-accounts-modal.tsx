@@ -2,9 +2,10 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Body, Button, DialogModal, FormStatus, theme } from '@/components/auth-ui';
+import { Button, DialogModal, FormStatus, theme } from '@/components/auth-ui';
 import { Card, copyText } from '@/components/property-ui';
 import type { KetQuaTaiKhoanKhachThue } from '@/lib/contract-api';
+import { formatTenPhongDisplay } from '@/lib/property-api';
 
 export function TenantAccountsModal({
   visible,
@@ -66,11 +67,8 @@ function TenantAccountsContent({
   return (
     <DialogModal maxWidth={460} avoidKeyboard={false} onRequestClose={onClose}>
       <Text accessibilityRole="header" style={styles.title}>
-        Tài khoản Khách thuê
+        Tài khoản Khách thuê · {formatTenPhongDisplay(roomName)}
       </Text>
-      <Body>
-        Hệ thống đã tự động tạo hoặc liên kết tài khoản cho các thành viên có số điện thoại của phòng {roomName}.
-      </Body>
 
       <View style={styles.list}>
         {items.map((item) => (

@@ -611,6 +611,71 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
     assert.equal(tenantNotiCount, 2);
   });
 
+  it('Đợt 3 (2.3.1.31 mở rộng): Khách thuê tự hủy yêu cầu trả phòng khi Chủ trọ chưa xác nhận ngày chấm dứt và bị chặn sau khi đã xác nhận', async () => {
+    const { landlord, tenant, hopDong, todayVN } = await setupContractFixture();
+    const otherTenant = await createAccountWithToken('0977770004', 'Khách lạ E', VaiTro.KHACH_THUE);
+    const futureIso = addDaysDateOnly(todayVN, 4);
+
+    // Khách gửi báo trả phòng
+    const reqRes = await api<{ ngayDuKienTra: string | null }>(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/yeu-cau-tra-phong`,
+      tenant.token,
+      { ngayDuKienTra: futureIso },
+    );
+    assert.equal(reqRes.status, 200);
+    assert.equal(reqRes.data.ngayDuKienTra, futureIso);
+
+    // Khách lạ hủy -> 403
+    const forbiddenCancel = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/huy-bao-tra`,
+      otherTenant.token,
+    );
+    assert.equal(forbiddenCancel.status, 403);
+
+    // Khách trong hợp đồng tự hủy trước khi Chủ trọ xác nhận ngayChamDut -> 200
+    const selfCancelled = await api<{
+      vaiTroXem: 'CHU_TRO' | 'KHACH_THUE';
+      ngayDuKienTra: string | null;
+      ngayChamDut: string | null;
+    }>('POST', `/api/hop-dong/${hopDong.maHopDong}/huy-bao-tra`, tenant.token);
+    assert.equal(selfCancelled.status, 200);
+    assert.equal(selfCancelled.data.vaiTroXem, 'KHACH_THUE');
+    assert.equal(selfCancelled.data.ngayDuKienTra, null);
+    assert.equal(selfCancelled.data.ngayChamDut, null);
+
+    // Bấm hủy lại khi chưa có yêu cầu -> 409
+    const cancelAgainEmpty = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/huy-bao-tra`,
+      tenant.token,
+    );
+    assert.equal(cancelAgainEmpty.status, 409);
+    assert.equal(cancelAgainEmpty.data.code, 'CHUA_BAO_TRA_PHONG');
+
+    // Gửi lại rồi Chủ trọ xác nhận ngày chấm dứt -> Khách không tự hủy được nữa (409)
+    await api(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/yeu-cau-tra-phong`,
+      tenant.token,
+      { ngayDuKienTra: futureIso },
+    );
+    await api(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/ngay-cham-dut`,
+      landlord.token,
+      { ngayChamDut: futureIso },
+    );
+    const blockedAfterConfirm = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/huy-bao-tra`,
+      tenant.token,
+    );
+    assert.equal(blockedAfterConfirm.status, 409);
+    assert.equal(blockedAfterConfirm.data.code, 'DA_XAC_NHAN_NGAY_CHAM_DUT');
+  });
+
   it('2.3.1.32 & 4.1.11 TC 3, 4: chuẩn bị, chặn đồng thời, xóa nháp kỳ cũ, khóa dòng cọc/nợ cũ và xóa nháp thanh lý hoàn tác sạch sẽ', async () => {
     const { landlord, phong, hopDong, todayVN } = await setupContractFixture({
       landlordPhone: '0977770005',

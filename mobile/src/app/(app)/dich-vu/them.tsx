@@ -1,8 +1,8 @@
 // SCR-18
 import { CachTinhDichVu, LoaiDichVu, TrangThaiDichVu } from '@lvtn/shared';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, FormError, FormStatus, Screen, TextField, theme } from '@/components/auth-ui';
 import {
@@ -77,11 +77,21 @@ interface KhacDraftItem {
 
 export default function AddDichVuScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ presetLoai?: string }>();
+  const params = useLocalSearchParams<{ presetLoai?: string; onboarding?: string }>();
   const presetLoai = typeof params.presetLoai === 'string' ? params.presetLoai : undefined;
+  const isOnboarding = params.onboarding === '1';
   const { request } = useAuth();
   const { selectedHouse, selectedHouseId, refreshHouses } = useNhaTro();
   const { busy, error: serverError, run, setError: setServerError } = useAuthAction();
+
+  useEffect(() => {
+    if (!isOnboarding || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/trang-chu');
+      return true;
+    });
+    return () => sub.remove();
+  }, [isOnboarding, router]);
 
   const [existingState, setExistingState] = useState<{
     houseId: number | null;
@@ -204,7 +214,6 @@ export default function AddDichVuScreen() {
       <Screen title="Thêm dịch vụ" hideTitle>
         <EmptyBox
           title="Chưa có nhà trọ"
-          description="Hãy tạo nhà trọ trước khi khai báo dịch vụ."
           actionTitle="Tạo nhà trọ"
           onAction={() => router.push('/nha-tro/them')}
         />
@@ -428,7 +437,7 @@ export default function AddDichVuScreen() {
       const savedNames: string[] = [];
       for (const item of pendingItems) {
         try {
-          await createDichVu(request, selectedHouse.maNhaTro, {
+          const created = await createDichVu(request, selectedHouse.maNhaTro, {
             tenDichVu: item.tenDichVu,
             loaiDichVu: item.loaiDichVu,
             cachTinh: item.cachTinh,
@@ -436,6 +445,10 @@ export default function AddDichVuScreen() {
             donGia: item.donGia,
             ...(selectedHopDongIds.length > 0 ? { apDungMaHopDong: selectedHopDongIds } : {}),
           });
+          setExistingState((prev) => ({
+            ...prev,
+            services: [...prev.services, created],
+          }));
           savedNames.push(item.displayName);
           // Xóa ngay nháp vừa lưu để không bị gửi trùng nếu một mục sau gặp lỗi.
           if (item.draftKind === 'dien') setDienPriceText('');
@@ -460,7 +473,11 @@ export default function AddDichVuScreen() {
         }
       }
       await refreshHouses(selectedHouse.maNhaTro);
-      router.back();
+      if (isOnboarding) {
+        router.replace('/trang-chu');
+      } else {
+        router.back();
+      }
     });
   }
 
@@ -486,12 +503,20 @@ export default function AddDichVuScreen() {
 
   return (
     <Screen title="Thêm dịch vụ mới" hideTitle>
+      {isOnboarding ? (
+        <Stack.Screen options={{ title: 'Thiết lập dịch vụ cơ bản', headerBackVisible: false }} />
+      ) : null}
       {(loadingExisting || isPendingHouse) ? (
         <LoadingBox label="Đang kiểm tra dịch vụ hiện có…" />
       ) : existingError ? (
         <ErrorRetryBox message={existingError} onRetry={retryLoadExisting} />
       ) : (
         <>
+          {isOnboarding ? (
+            <InfoBanner
+              message={`Thiết lập Điện, Nước và dịch vụ cơ bản cho ${selectedHouse.tenNhaTro}. Bạn có thể bấm "Để sau" nếu chưa cần khai báo ngay.`}
+            />
+          ) : null}
           {(hasActiveDien || hasActiveNuoc) ? (
             <InfoBanner
               message={`Mỗi nhà trọ chỉ có tối đa 1 dịch vụ Điện và 1 dịch vụ Nước đang dùng${
@@ -662,10 +687,7 @@ export default function AddDichVuScreen() {
 
           {pendingItems.length > 0 ? (
             <Card tone="muted">
-              <SectionHeader
-                title={`Dịch vụ sẽ lưu (${pendingItems.length})`}
-                subtitle="Nhấn Bỏ nếu bạn không muốn tạo khoản nào trong danh sách này"
-              />
+              <SectionHeader title={`Dịch vụ sẽ lưu (${pendingItems.length})`} />
               {pendingItems.map((item) => (
                 <View key={item.key} style={styles.summaryRow}>
                   <View style={styles.summaryInfo}>
@@ -730,7 +752,12 @@ export default function AddDichVuScreen() {
           ) : null}
         </>
       )}
-      <Button title="Hủy" secondary disabled={busy} onPress={() => router.back()} />
+      <Button
+        title={isOnboarding ? 'Để sau' : 'Hủy'}
+        secondary
+        disabled={busy}
+        onPress={() => (isOnboarding ? router.replace('/trang-chu') : router.back())}
+      />
     </Screen>
   );
 }
@@ -772,7 +799,7 @@ const styles = StyleSheet.create({
     borderColor: color.errorBorder,
   },
   removeBtnPressed: {
-    backgroundColor: '#FEE2E2',
+    backgroundColor: color.errorSoftPressed,
   },
   removeBtnText: {
     fontSize: 12,

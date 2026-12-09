@@ -30,6 +30,7 @@ import {
   getPhieuVietQr,
   type VietQrDto,
 } from '@/lib/billing-api';
+import { saveOrOpenQrImage, shareTextMessage } from '@/lib/contact-actions';
 
 export default function VietQrPaymentScreen() {
   const router = useRouter();
@@ -197,6 +198,39 @@ export default function VietQrPaymentScreen() {
     );
   }
 
+  async function handleSaveQr() {
+    if (!qr) return;
+    const outcome = await saveOrOpenQrImage(qr.qrUrl, qr.maThamChieu);
+    setCopyFeedback(
+      outcome === 'saved'
+        ? `Đã tải ảnh VietQR (${qr.maThamChieu}).`
+        : outcome === 'opened'
+          ? 'Đã mở ảnh VietQR để bạn lưu về máy.'
+          : 'Không thể tải hoặc mở ảnh mã QR trên thiết bị này.',
+    );
+  }
+
+  async function handleShareQr() {
+    if (!qr) return;
+    const bankLabel = qr.nganHang ? `${qr.nganHang.shortName} (${qr.nganHang.code})` : qr.maNganHang;
+    const shareMsg = [
+      `Thanh toán VietQR · ${formatVnd(qr.soConThieu)}`,
+      `Ngân hàng: ${bankLabel}`,
+      `Số tài khoản: ${qr.soTaiKhoan}`,
+      `Chủ tài khoản: ${qr.tenChuTaiKhoan}`,
+      `Nội dung CK: ${qr.maThamChieu}`,
+      `Ảnh QR: ${qr.qrUrl}`,
+    ].join('\n');
+    const mode = await shareTextMessage(shareMsg, `Thanh toán VietQR ${qr.maThamChieu}`);
+    setCopyFeedback(
+      mode === 'copied'
+        ? 'Đã sao chép thông tin & liên kết mã QR.'
+        : mode === 'shared'
+          ? 'Đã mở bảng chia sẻ thông tin mã QR.'
+          : 'Không thể chia sẻ thông tin mã QR tự động.',
+    );
+  }
+
   if (invalidId) {
     return (
       <Screen title="Thanh toán VietQR" hideTitle>
@@ -217,7 +251,7 @@ export default function VietQrPaymentScreen() {
                 web: 'check_circle',
               }}
               size={48}
-              tintColor="#047857"
+              tintColor={color.success}
             />
             <Text style={styles.successTitle}>
               {paidResult.adjustedOnly
@@ -293,7 +327,12 @@ export default function VietQrPaymentScreen() {
     : qr.maNganHang;
 
   return (
-    <Screen title="Thanh toán VietQR" hideTitle>
+    <Screen
+      title="Thanh toán VietQR"
+      hideTitle
+      floatingStatus={copyFeedback}
+      onDismissStatus={() => setCopyFeedback('')}
+    >
       <Card>
         <View style={styles.qrCardHeader}>
           <SymbolView
@@ -321,11 +360,38 @@ export default function VietQrPaymentScreen() {
         <Body>
           Hệ thống điền sẵn số tài khoản, số tiền và mã tham chiếu {qr.maThamChieu} để bạn kiểm tra lại trước khi chuyển.
         </Body>
+        <View style={styles.qrActionsRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Lưu ảnh mã QR"
+            onPress={() => void handleSaveQr()}
+            style={({ pressed }) => [styles.qrActionBtn, pressed && styles.copyPillPressed]}
+          >
+            <SymbolView
+              name={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }}
+              size={16}
+              tintColor={color.primary}
+            />
+            <Text style={styles.qrActionText}>Lưu ảnh QR</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Chia sẻ mã QR"
+            onPress={() => void handleShareQr()}
+            style={({ pressed }) => [styles.qrActionBtn, pressed && styles.copyPillPressed]}
+          >
+            <SymbolView
+              name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
+              size={16}
+              tintColor={color.primary}
+            />
+            <Text style={styles.qrActionText}>Chia sẻ mã QR</Text>
+          </Pressable>
+        </View>
       </Card>
 
       <FormError message={loadErrorObj ? errorMessage(loadErrorObj) : ''} />
       <FormStatus message={partialNotice} />
-      <FormStatus message={copyFeedback} />
 
       <Card>
         <SectionHeader title="Thông tin chuyển khoản" />
@@ -511,7 +577,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: radius.pill,
     backgroundColor: color.primarySoft,
@@ -519,7 +585,7 @@ const styles = StyleSheet.create({
     borderColor: color.primaryBorder,
   },
   copyPillPressed: {
-    backgroundColor: '#DBEAFE',
+    backgroundColor: color.primaryBadgePressed,
   },
   copyPillText: {
     fontSize: 13,
@@ -540,7 +606,7 @@ const styles = StyleSheet.create({
   successTitle: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#047857',
+    color: color.success,
     textAlign: 'center',
   },
   successBody: {
@@ -548,5 +614,29 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: color.muted,
     textAlign: 'center',
+  },
+  qrActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.small,
+  },
+  qrActionBtn: {
+    flex: 1,
+    minWidth: 140,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    backgroundColor: color.primarySoft,
+    borderWidth: 1,
+    borderColor: color.primaryBorder,
+  },
+  qrActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: color.primary,
   },
 });

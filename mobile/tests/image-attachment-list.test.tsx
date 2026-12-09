@@ -45,10 +45,6 @@ describe('ImageAttachmentList multi-select upload', () => {
       />,
     );
 
-    expect(
-      screen.getByText('Đính kèm tối đa 5 ảnh (có thể chọn nhiều ảnh cùng lúc).'),
-    ).toBeTruthy();
-
     await fireEvent.press(screen.getByText('Thư viện (0/5)'));
 
     await waitFor(() => {

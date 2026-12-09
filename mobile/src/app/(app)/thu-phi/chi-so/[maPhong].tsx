@@ -1,5 +1,5 @@
 // SCR-32
-import { BILLING_CONFIG } from '@lvtn/shared';
+import { BILLING_CONFIG, TrangThaiDuyet } from '@lvtn/shared';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -8,6 +8,7 @@ import { AuditLogModal } from '@/components/audit-log-modal';
 import {
   Body,
   Button,
+  DialogModal,
   FormError,
   FormStatus,
   Screen,
@@ -25,11 +26,13 @@ import {
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
+  approveChiSo,
   createChiSo,
   currentKyThangVN,
   formatKyThangVi,
   getChiSoDetail,
   listChiSo,
+  rejectChiSo,
   updateChiSo,
   type ChiSoDetailDto,
   type ChiSoListItemDto,
@@ -59,6 +62,7 @@ export default function MeterRecordScreen() {
   const [statusMessage, setStatusMessage] = useState('');
 
   const [roomItem, setRoomItem] = useState<ChiSoListItemDto | null>(null);
+  const [fallbackRoomName, setFallbackRoomName] = useState<string | null>(null);
   const [detail, setDetail] = useState<ChiSoDetailDto | null>(null);
   const [chiSoDienText, setChiSoDienText] = useState('');
   const [chiSoNuocText, setChiSoNuocText] = useState('');
@@ -69,6 +73,10 @@ export default function MeterRecordScreen() {
   const [uploadingDien, setUploadingDien] = useState(false);
   const [uploadingNuoc, setUploadingNuoc] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [rejectModalOpen, setRejectModalOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState('');
+  const [rejecting, setRejecting] = useState(false);
   const [createdPendingReloadId, setCreatedPendingReloadId] = useState<number | null>(null);
   const createdPendingReloadIdRef = useRef<number | null>(null);
   const savingRef = useRef(false);
@@ -84,12 +92,14 @@ export default function MeterRecordScreen() {
       throw new Error('Mã phòng không hợp lệ.');
     }
     let foundItem: ChiSoListItemDto | null = null;
+    let roomNameFallback: string | null = null;
     if (selectedHouseId !== null) {
       const listRes = await listChiSo(request, selectedHouseId, kyThang);
       foundItem = listRes.danhSach.find((r) => r.maPhong === maPhong) ?? null;
     }
     if (!foundItem) {
       const roomDetail = await getPhongDetail(request, maPhong);
+      roomNameFallback = roomDetail.tenPhong;
       if (roomDetail.maNhaTro !== selectedHouseId) {
         const listRes = await listChiSo(request, roomDetail.maNhaTro, kyThang);
         foundItem = listRes.danhSach.find((r) => r.maPhong === maPhong) ?? null;
@@ -100,26 +110,32 @@ export default function MeterRecordScreen() {
         ? maChiSoParam
         : (createdPendingReloadIdRef.current ?? foundItem?.banGhi?.maChiSo ?? null);
     const chiSoDetail = targetChiSoId ? await getChiSoDetail(request, targetChiSoId) : null;
-    return { foundItem, chiSoDetail };
+    return { foundItem, chiSoDetail, roomNameFallback };
   }, [kyThang, maChiSoParam, maPhong, request, selectedHouseId]);
 
   const applyMeterData = useCallback(
-    (foundItem: ChiSoListItemDto | null, chiSoDetail: ChiSoDetailDto | null) => {
+    (
+      foundItem: ChiSoListItemDto | null,
+      chiSoDetail: ChiSoDetailDto | null,
+      roomNameFallback: string | null = null,
+    ) => {
       if (chiSoDetail) setPendingReloadId(null);
       setRoomItem(foundItem);
+      setFallbackRoomName(roomNameFallback);
       setDetail(chiSoDetail);
+      const isRejectedDetail = chiSoDetail?.trangThai === TrangThaiDuyet.TU_CHOI;
       setChiSoDienText(
-        chiSoDetail?.chiSoDien !== null && chiSoDetail?.chiSoDien !== undefined
+        !isRejectedDetail && chiSoDetail?.chiSoDien !== null && chiSoDetail?.chiSoDien !== undefined
           ? String(chiSoDetail.chiSoDien)
           : '',
       );
       setChiSoNuocText(
-        chiSoDetail?.chiSoNuoc !== null && chiSoDetail?.chiSoNuoc !== undefined
+        !isRejectedDetail && chiSoDetail?.chiSoNuoc !== null && chiSoDetail?.chiSoNuoc !== undefined
           ? String(chiSoDetail.chiSoNuoc)
           : '',
       );
-      setHinhAnhDienList(chiSoDetail?.hinhAnhDien ?? []);
-      setHinhAnhNuocList(chiSoDetail?.hinhAnhNuoc ?? []);
+      setHinhAnhDienList(isRejectedDetail ? [] : (chiSoDetail?.hinhAnhDien ?? []));
+      setHinhAnhNuocList(isRejectedDetail ? [] : (chiSoDetail?.hinhAnhNuoc ?? []));
       setLyDo('');
       setError('');
     },
@@ -130,7 +146,9 @@ export default function MeterRecordScreen() {
     setError('');
     setLoading(true);
     void loadData()
-      .then(({ foundItem, chiSoDetail }) => applyMeterData(foundItem, chiSoDetail))
+      .then(({ foundItem, chiSoDetail, roomNameFallback }) =>
+        applyMeterData(foundItem, chiSoDetail, roomNameFallback),
+      )
       .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoading(false));
   }
@@ -139,9 +157,9 @@ export default function MeterRecordScreen() {
     useCallback(() => {
       let active = true;
       loadData()
-        .then(({ foundItem, chiSoDetail }) => {
+        .then(({ foundItem, chiSoDetail, roomNameFallback }) => {
           if (!active) return;
-          applyMeterData(foundItem, chiSoDetail);
+          applyMeterData(foundItem, chiSoDetail, roomNameFallback);
         })
         .catch((err) => {
           if (active) setError(errorMessage(err));
@@ -156,8 +174,13 @@ export default function MeterRecordScreen() {
     }, [applyMeterData, loadData]),
   );
 
-  const canDien = roomItem ? roomItem.canDien : detail?.chiSoDien != null;
-  const canNuoc = roomItem ? roomItem.canNuoc : detail?.chiSoNuoc != null;
+  const detailStatus = detail?.trangThai ?? TrangThaiDuyet.DA_DUYET;
+  const isPendingApproval = detail !== null && detailStatus === TrangThaiDuyet.CHO_DUYET;
+  const isRejectedSubmission = detail !== null && detailStatus === TrangThaiDuyet.TU_CHOI;
+  const canDien =
+    (roomItem?.canDien ?? false) || (!isRejectedSubmission && detail?.chiSoDien != null);
+  const canNuoc =
+    (roomItem?.canNuoc ?? false) || (!isRejectedSubmission && detail?.chiSoNuoc != null);
   const prevDien = detail ? detail.chiSoDienTruoc : (roomItem?.chiSoDienTruoc ?? null);
   const prevNuoc = detail ? detail.chiSoNuocTruoc : (roomItem?.chiSoNuocTruoc ?? null);
   const coTheSua = detail ? detail.coTheSua : true;
@@ -211,7 +234,20 @@ export default function MeterRecordScreen() {
     savingRef.current = true;
     setSaving(true);
     try {
-      if (detail) {
+      if (detail && isPendingApproval) {
+        await approveChiSo(request, detail.maChiSo, {
+          ...(canDien ? { chiSoDien: nextDien, hinhAnhDien: hinhAnhDienList } : {}),
+          ...(canNuoc ? { chiSoNuoc: nextNuoc, hinhAnhNuoc: hinhAnhNuocList } : {}),
+        });
+        try {
+          const { foundItem, chiSoDetail } = await loadData();
+          applyMeterData(foundItem, chiSoDetail);
+          setStatusMessage('Đã duyệt và chốt chỉ số điện nước thành công.');
+        } catch (reloadErr) {
+          setStatusMessage('Đã duyệt và chốt chỉ số điện nước thành công.');
+          setError('Không thể tải lại thông tin mới nhất: ' + errorMessage(reloadErr));
+        }
+      } else if (detail && !isRejectedSubmission) {
         await updateChiSo(request, detail.maChiSo, {
           ...(canDien ? { chiSoDien: nextDien, hinhAnhDien: hinhAnhDienList } : {}),
           ...(canNuoc ? { chiSoNuoc: nextNuoc, hinhAnhNuoc: hinhAnhNuocList } : {}),
@@ -257,7 +293,34 @@ export default function MeterRecordScreen() {
     }
   }
 
-  const screenTitle = detail ? 'Chi tiết & sửa chỉ số' : 'Chốt chỉ số điện nước';
+  async function handleConfirmReject() {
+    if (!detail || rejecting) return;
+    const reason = rejectReason.trim();
+    if (!reason) {
+      setRejectError('Vui lòng nhập lý do từ chối chỉ số.');
+      return;
+    }
+    setRejectError('');
+    setRejecting(true);
+    try {
+      await rejectChiSo(request, detail.maChiSo, reason);
+      setRejectModalOpen(false);
+      setRejectReason('');
+      const { foundItem, chiSoDetail } = await loadData();
+      applyMeterData(foundItem, chiSoDetail);
+      setStatusMessage('Đã từ chối chỉ số khách gửi và gửi thông báo tới khách thuê.');
+    } catch (err) {
+      setRejectError(errorMessage(err));
+    } finally {
+      setRejecting(false);
+    }
+  }
+
+  const screenTitle = isPendingApproval
+    ? 'Duyệt chỉ số khách gửi'
+    : detail && !isRejectedSubmission
+      ? 'Chi tiết & sửa chỉ số'
+      : 'Chốt chỉ số điện nước';
   return (
     <Screen title={screenTitle} hideTitle>
       <Stack.Screen options={{ title: screenTitle }} />
@@ -273,9 +336,13 @@ export default function MeterRecordScreen() {
           <Card>
             <KeyValueRow
               label="Phòng"
-              value={formatTenPhongDisplay(
-                detail?.tenPhong ?? roomItem?.tenPhong ?? `Phòng #${maPhong}`,
-              )}
+              value={
+                detail?.tenPhong ?? roomItem?.tenPhong ?? fallbackRoomName
+                  ? formatTenPhongDisplay(
+                      (detail?.tenPhong ?? roomItem?.tenPhong ?? fallbackRoomName)!,
+                    )
+                  : '—'
+              }
             />
             <KeyValueRow label="Kỳ ghi" value={formatKyThangVi(kyThang)} />
             {roomItem?.nguoiDungTen ? (
@@ -284,7 +351,16 @@ export default function MeterRecordScreen() {
             {detail ? <KeyValueRow label="Ngày ghi" value={formatDateVi(detail.ngayGhi)} /> : null}
           </Card>
 
-          {!coTheSua ? (
+          {isPendingApproval ? (
+            <InfoBanner
+              message={`Khách thuê ${detail.tenNguoiGui ?? 'của phòng'} vừa gửi chỉ số này, đang chờ bạn duyệt. Bạn có thể kiểm tra/sửa số rồi bấm Duyệt & chốt.`}
+            />
+          ) : isRejectedSubmission ? (
+            <InfoBanner
+              tone="warning"
+              message={`Chỉ số khách gửi trước đó đã bị từ chối${detail.lyDoTuChoi ? `: ${detail.lyDoTuChoi}` : ''}. Nhập chỉ số mới bên dưới để chốt chính thức.`}
+            />
+          ) : !coTheSua ? (
             <InfoBanner
               tone="warning"
               message="Chỉ số này đã được tính vào phiếu báo phí Đã phát hành nên không thể chỉnh sửa."
@@ -356,7 +432,7 @@ export default function MeterRecordScreen() {
                 </View>
               ) : null}
 
-              {detail && coTheSua ? (
+              {detail && !isPendingApproval && !isRejectedSubmission && coTheSua ? (
                 <TextField
                   label="Lý do chỉnh sửa (tùy chọn)"
                   value={lyDo}
@@ -382,12 +458,27 @@ export default function MeterRecordScreen() {
                     ? 'Đang tải ảnh lên…'
                     : createdPendingReloadId !== null
                       ? 'Tải lại chi tiết chỉ số'
-                      : detail
-                        ? 'Lưu thay đổi chỉ số'
-                        : 'Chốt chỉ số'
+                      : isPendingApproval
+                        ? 'Duyệt & chốt chỉ số'
+                        : detail && !isRejectedSubmission
+                          ? 'Lưu thay đổi chỉ số'
+                          : 'Chốt chỉ số'
               }
-              disabled={saving || uploadingImage}
+              disabled={saving || uploadingImage || rejecting}
               onPress={handleSubmit}
+            />
+          ) : null}
+
+          {isPendingApproval && !saving ? (
+            <Button
+              title="Từ chối chỉ số khách gửi"
+              variant="danger"
+              disabled={uploadingImage || rejecting}
+              onPress={() => {
+                setRejectReason('');
+                setRejectError('');
+                setRejectModalOpen(true);
+              }}
             />
           ) : null}
 
@@ -406,6 +497,45 @@ export default function MeterRecordScreen() {
             emptyText="Chỉ số này chưa có lần chỉnh sửa nào."
             onClose={() => setAuditOpen(false)}
           />
+
+          {rejectModalOpen ? (
+            <DialogModal
+              maxWidth={420}
+              onRequestClose={() => {
+                if (!rejecting) setRejectModalOpen(false);
+              }}
+            >
+              <View style={styles.rejectModalBox}>
+                <Text accessibilityRole="header" style={styles.groupTitle}>
+                  Từ chối chỉ số khách gửi
+                </Text>
+                <Body>
+                  Khách thuê sẽ nhận được thông báo và có thể chụp ảnh / gửi lại chỉ số mới.
+                </Body>
+                <TextField
+                  label="Lý do từ chối *"
+                  value={rejectReason}
+                  onChangeText={setRejectReason}
+                  editable={!rejecting}
+                  maxLength={BILLING_CONFIG.LY_DO_MAX_LENGTH}
+                  placeholder="Ví dụ: Ảnh đồng hồ bị mờ / số chưa khớp"
+                />
+                <FormError message={rejectError} />
+                <Button
+                  title={rejecting ? 'Đang gửi…' : 'Xác nhận từ chối'}
+                  variant="danger"
+                  disabled={rejecting}
+                  onPress={() => void handleConfirmReject()}
+                />
+                <Button
+                  title="Hủy"
+                  variant="secondary"
+                  disabled={rejecting}
+                  onPress={() => setRejectModalOpen(false)}
+                />
+              </View>
+            </DialogModal>
+          ) : null}
         </View>
       )}
     </Screen>
@@ -417,4 +547,5 @@ const styles = StyleSheet.create({
   stack: { gap: space.medium },
   group: { gap: space.small, marginBottom: space.small },
   groupTitle: { fontSize: 17, fontWeight: '700', color: color.text },
+  rejectModalBox: { gap: space.small },
 });

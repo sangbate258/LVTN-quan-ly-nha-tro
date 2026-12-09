@@ -348,7 +348,7 @@ export default function DichVuListScreen() {
         <>
           <SectionHeader
             title={`Ngừng sử dụng (${stoppedServices.length})`}
-            subtitle="Không tính vào phiếu báo phí mới; bạn có thể bật Dùng lại hoặc Xóa."
+            subtitle="Không tính vào phiếu báo phí mới."
           />
           {stoppedServices.map((service) => (
             <Card key={service.maDichVu}>

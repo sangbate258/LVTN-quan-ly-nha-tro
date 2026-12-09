@@ -110,7 +110,7 @@ describe('InvoiceAdjustModal validation & submission (RNTL)', () => {
       />,
     );
 
-    expect(screen.getByText('Phòng A9 · Tháng 12/2026 (PBP000042)')).toBeTruthy();
+    expect(screen.getByText('Phòng A9 · Tháng 12/2026')).toBeTruthy();
 
     // Thiếu lý do tổng thể khi chỉnh sửa phiếu đã phát hành
     await fireEvent.press(screen.getByText('Lưu thay đổi'));

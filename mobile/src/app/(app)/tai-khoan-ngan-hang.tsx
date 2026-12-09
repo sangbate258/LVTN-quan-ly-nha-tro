@@ -184,7 +184,7 @@ export default function BankAccountScreen() {
                 label="Ngân hàng"
                 value={
                   bankData.nganHang
-                    ? `${bankData.nganHang.shortName} — ${bankData.nganHang.name} (BIN ${bankData.nganHang.bin})`
+                    ? `${bankData.nganHang.shortName} — ${bankData.nganHang.name}`
                     : (bankData.maNganHang ?? '')
                 }
               />
@@ -216,7 +216,7 @@ export default function BankAccountScreen() {
           <Card onPress={() => setBankPickerVisible(true)}>
             <Text style={styles.pickerValue}>
               {chosenBank
-                ? `${chosenBank.shortName} (${chosenBank.code}) · BIN ${chosenBank.bin}`
+                ? `${chosenBank.shortName} (${chosenBank.code})`
                 : 'Chạm để chọn ngân hàng…'}
             </Text>
             {chosenBank ? <Text style={styles.pickerSub}>{chosenBank.name}</Text> : null}
@@ -266,7 +266,7 @@ export default function BankAccountScreen() {
               label="Ngân hàng"
               value={
                 chosenBank
-                  ? `${chosenBank.shortName} — ${chosenBank.name} (BIN ${chosenBank.bin})`
+                  ? `${chosenBank.shortName} — ${chosenBank.name}`
                   : selectedBin
               }
             />

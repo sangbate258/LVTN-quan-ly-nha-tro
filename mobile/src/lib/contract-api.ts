@@ -2,7 +2,9 @@ import {
   CachTinhDichVu,
   LoaiDichVu,
   LoaiDoiTuongNhatKy,
+  LoaiYeuCauThanhVien,
   TrangThaiDichVu,
+  TrangThaiDuyet,
   TrangThaiHopDong,
   TrangThaiPhong,
   TrangThaiPhieuBaoPhi,
@@ -10,6 +12,7 @@ import {
 
 import type { PhieuDetailDto } from './billing-api';
 import type { DichVuDto, RequestFn, StatusMeta } from './property-api';
+import { STATUS_TONES } from './theme';
 
 export type KetQuaTaiKhoanKhachThue =
   | {
@@ -89,6 +92,10 @@ export interface HopDongDetailDto {
     tenNhaTro: string;
     diaChiNhaTro: string;
   };
+  chuTro?: {
+    hoTen: string;
+    soDienThoai: string;
+  };
   ngayBatDau: string;
   ngayKetThuc: string;
   giaThue: number;
@@ -128,6 +135,8 @@ export interface HopDongSummaryDto {
   tenPhong: string;
   khuDay: string;
   tenNhaTro: string;
+  tenChuTro?: string;
+  soDienThoaiChuTro?: string;
   ngayBatDau: string;
   ngayKetThuc: string;
   ngayChamDut: string | null;
@@ -142,15 +151,11 @@ export interface HopDongSummaryDto {
 export const HOP_DONG_STATUS_META: Record<TrangThaiHopDong, StatusMeta> = {
   [TrangThaiHopDong.DANG_HIEU_LUC]: {
     label: 'Đang hiệu lực',
-    bg: '#ECFDF5',
-    border: '#A7F3D0',
-    text: '#047857',
+    ...STATUS_TONES.success,
   },
   [TrangThaiHopDong.DA_THANH_LY]: {
     label: 'Đã thanh lý',
-    bg: '#F1F5F9',
-    border: '#CBD5E1',
-    text: '#334155',
+    ...STATUS_TONES.neutral,
   },
 };
 
@@ -427,6 +432,8 @@ export interface ThanhLyChuanBiDto {
   tenPhong: string;
   khuDay: string;
   tenNhaTro: string;
+  tenChuTro?: string;
+  soDienThoaiChuTro?: string;
   ngayBatDau: string;
   ngayKetThuc: string;
   ngayDuKienTra: string | null;
@@ -535,4 +542,158 @@ export function createThanhLyDraft(
   },
 ) {
   return request<PhieuDetailDto>(`/api/hop-dong/${maHopDong}/thanh-ly`, body);
+}
+
+export interface SelectedTenantContractState {
+  userId: number;
+  maHopDong: number;
+  tenNhaTro: string;
+}
+
+export interface YeuCauThanhVienDto {
+  maYeuCau: number;
+  maHopDong: number;
+  maPhong: number;
+  tenPhong: string;
+  maNguoiGui: number | null;
+  tenNguoiGui: string | null;
+  loaiYeuCau: LoaiYeuCauThanhVien;
+  maThanhVienMucTieu: number | null;
+  tenThanhVienMucTieu: string | null;
+  hoTen: string;
+  soDienThoai: string | null;
+  ngaySinh: string | null;
+  soGiayTo: string | null;
+  queQuan: string | null;
+  trangThai: TrangThaiDuyet;
+  lyDoTuChoi: string | null;
+  thoiDiemTao: string;
+  thoiDiemXuLy: string | null;
+  coTheHuy: boolean;
+}
+
+export interface NhaTroYeuCauThanhVienListResponse {
+  soChoDuyet: number;
+  danhSach: YeuCauThanhVienDto[];
+}
+
+export interface ApproveYeuCauThanhVienResponse {
+  yeuCau: YeuCauThanhVienDto;
+  thanhVien: {
+    maThanhVien: number;
+    maTaiKhoan: number | null;
+    hoTen: string;
+    soDienThoai: string | null;
+    ngaySinh: string | null;
+    soGiayTo: string | null;
+    queQuan: string | null;
+    laNguoiDungTen: boolean;
+    ngayRoi: string | null;
+  };
+  taiKhoanKhachThue: KetQuaTaiKhoanKhachThue | null;
+}
+
+export function listYeuCauThanhVienByHopDong(request: RequestFn, maHopDong: number) {
+  return request<{ danhSach: YeuCauThanhVienDto[] }>(
+    `/api/hop-dong/${maHopDong}/yeu-cau-thanh-vien`,
+  );
+}
+
+export function listYeuCauThanhVienByNhaTro(
+  request: RequestFn,
+  maNhaTro: number,
+  trangThai?: TrangThaiDuyet,
+) {
+  const qs = trangThai ? `?trangThai=${encodeURIComponent(trangThai)}` : '';
+  return request<NhaTroYeuCauThanhVienListResponse>(
+    `/api/nha-tro/${maNhaTro}/yeu-cau-thanh-vien${qs}`,
+  );
+}
+
+export function createYeuCauThanhVien(
+  request: RequestFn,
+  maHopDong: number,
+  body: {
+    loaiYeuCau: LoaiYeuCauThanhVien;
+    maThanhVienMucTieu?: number;
+    hoTen: string;
+    soDienThoai?: string | null;
+    ngaySinh?: string | null;
+    soGiayTo?: string | null;
+    queQuan?: string | null;
+  },
+) {
+  return request<{ yeuCau: YeuCauThanhVienDto }>(
+    `/api/hop-dong/${maHopDong}/yeu-cau-thanh-vien`,
+    body,
+  );
+}
+
+export function cancelYeuCauThanhVien(request: RequestFn, maYeuCau: number) {
+  return request<{ ok: boolean }>(`/api/yeu-cau-thanh-vien/${maYeuCau}`, undefined, 'DELETE');
+}
+
+export function approveYeuCauThanhVien(
+  request: RequestFn,
+  maYeuCau: number,
+  xacNhanVuotSoNguoi = false,
+) {
+  return request<ApproveYeuCauThanhVienResponse>(`/api/yeu-cau-thanh-vien/${maYeuCau}/duyet`, {
+    xacNhanVuotSoNguoi,
+  });
+}
+
+export function rejectYeuCauThanhVien(
+  request: RequestFn,
+  maYeuCau: number,
+  lyDoTuChoi: string,
+) {
+  return request<{ yeuCau: YeuCauThanhVienDto }>(`/api/yeu-cau-thanh-vien/${maYeuCau}/tu-choi`, {
+    lyDoTuChoi,
+  });
+}
+
+let selectedTenantContractState: SelectedTenantContractState | null = null;
+type SelectedTenantContractListener = (state: SelectedTenantContractState | null) => void;
+const selectedTenantContractListeners = new Set<SelectedTenantContractListener>();
+
+export function getSelectedTenantContract(userId: number | null): SelectedTenantContractState | null {
+  if (userId === null || !selectedTenantContractState || selectedTenantContractState.userId !== userId) {
+    return null;
+  }
+  return selectedTenantContractState;
+}
+
+export function setSelectedTenantContract(
+  userId: number | null,
+  contract: Pick<HopDongSummaryDto, 'maHopDong' | 'tenNhaTro'> | null,
+): void {
+  if (userId === null || !contract) {
+    if (selectedTenantContractState === null) return;
+    selectedTenantContractState = null;
+  } else {
+    if (
+      selectedTenantContractState &&
+      selectedTenantContractState.userId === userId &&
+      selectedTenantContractState.maHopDong === contract.maHopDong &&
+      selectedTenantContractState.tenNhaTro === contract.tenNhaTro
+    ) {
+      return;
+    }
+    selectedTenantContractState = {
+      userId,
+      maHopDong: contract.maHopDong,
+      tenNhaTro: contract.tenNhaTro,
+    };
+  }
+  for (const listener of selectedTenantContractListeners) {
+    listener(selectedTenantContractState);
+  }
+}
+
+export function subscribeSelectedTenantContract(listener: SelectedTenantContractListener): () => void {
+  selectedTenantContractListeners.add(listener);
+  return () => {
+    selectedTenantContractListeners.delete(listener);
+  };
 }

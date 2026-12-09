@@ -667,7 +667,7 @@ function SuaHopDongForm({
         {newMembers.map((m, idx) => (
           <ContractMemberCard
             key={m.localKey}
-            title={`Thành viên mới #${idx + 1}`}
+            title={`Thành viên mới ${idx + 1}`}
             member={m}
             todayIso={todayIso}
             busy={busy}

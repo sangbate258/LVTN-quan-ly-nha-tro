@@ -1,9 +1,9 @@
 import {
-  CachTinhDichVu,
   LoaiDichVu,
   LoaiGhiNhanChiSo,
   LoaiKhoan,
   LoaiPhieu,
+  TrangThaiDuyet,
   TrangThaiPhieuBaoPhi,
   TrangThaiThanhToan,
   formatMaThamChieu,
@@ -20,6 +20,10 @@ import {
 import { AppError } from '../../lib/errors.js';
 import { toVnd, formatVndPlain } from '../../lib/money.js';
 import type { DbClient } from '../../lib/prisma.js';
+import {
+  getContractMinMeterMonth,
+  selectContractMeterSegment,
+} from '../chi-so/chi-so.service.js';
 
 export function isExistingTenantInitialSkipMonth(
   startMonth: string,
@@ -140,7 +144,7 @@ export function inferLineLoaiDichVu(line: {
   return null;
 }
 
-/** Chỉ coi là dòng công tơ khi sinh theo phương pháp công tơ (tránh đè phiếu nháp cũ khi đổi cách tính). */
+/** Chỉ coi là dòng công tơ khi có dấu hiệu công tơ (giữ nguyên phiếu nháp cũ khi dịch vụ đổi cách tính). */
 export function isMeteredInvoiceLine(line: {
   loaiKhoan: string;
   maChiSo: number | null;
@@ -149,11 +153,7 @@ export function isMeteredInvoiceLine(line: {
   noiDung: string;
   dichVu: { cachTinh: string } | null;
 }): boolean {
-  if (
-    line.loaiKhoan !== LoaiKhoan.DICH_VU ||
-    !line.dichVu ||
-    line.dichVu.cachTinh !== CachTinhDichVu.THEO_CHI_SO
-  ) {
+  if (line.loaiKhoan !== LoaiKhoan.DICH_VU || !line.dichVu) {
     return false;
   }
   return (
@@ -235,11 +235,14 @@ export async function recalculateDraftMetersInTx(
     where: { maPhieu },
     include: {
       hopDong: {
-        select: { maHopDong: true, maPhong: true, ngayBatDau: true },
+        select: { maHopDong: true, maPhong: true, ngayBatDau: true, ngayTao: true },
       },
       chiTietPhieu: {
         where: { loaiKhoan: LoaiKhoan.DICH_VU },
-        include: { dichVu: true },
+        include: {
+          dichVu: true,
+          chiSoDienNuoc: { select: { chiSoDien: true, chiSoNuoc: true } },
+        },
       },
     },
   });
@@ -254,25 +257,39 @@ export async function recalculateDraftMetersInTx(
   }
 
   const prevKy = addMonthsKyThang(phieu.kyThang, -1);
-  const closedReading = await tx.chiSoDienNuoc.findFirst({
+  const minContractMonth = getContractMinMeterMonth(phieu.hopDong);
+  const allApprovedRows = await tx.chiSoDienNuoc.findMany({
     where: {
       maPhong: phieu.hopDong.maPhong,
-      loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
-      kyThang: prevKy,
+      trangThai: TrangThaiDuyet.DA_DUYET,
     },
+    orderBy: [{ ngayGhi: 'desc' }, { maChiSo: 'desc' }],
   });
-  if (closedReading) {
+  const scopedRows = selectContractMeterSegment(allApprovedRows, {
+    targetHopDongId: phieu.maHopDong,
+    minContractMonth,
+  });
+  const closedReading =
+    scopedRows.find(
+      (row) => row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && row.kyThang === prevKy,
+    ) ?? null;
+  let verifiedClosed = closedReading;
+  if (verifiedClosed) {
     const lockedReadings = await tx.$queryRaw<
       Array<{ maChiSo: number; chiSoDien: number | null; chiSoNuoc: number | null }>
     >`
       SELECT maChiSo, chiSoDien, chiSoNuoc
       FROM CHISODIENNUOC
-      WHERE maChiSo = ${closedReading.maChiSo}
+      WHERE maChiSo = ${verifiedClosed.maChiSo}
+        AND trangThai = ${TrangThaiDuyet.DA_DUYET}
       FOR SHARE
     `;
-    if (lockedReadings[0]) {
-      closedReading.chiSoDien = lockedReadings[0].chiSoDien;
-      closedReading.chiSoNuoc = lockedReadings[0].chiSoNuoc;
+    const verifiedRow = lockedReadings[0];
+    if (verifiedRow) {
+      verifiedClosed.chiSoDien = verifiedRow.chiSoDien;
+      verifiedClosed.chiSoNuoc = verifiedRow.chiSoNuoc;
+    } else {
+      verifiedClosed = null;
     }
   }
 
@@ -283,20 +300,24 @@ export async function recalculateDraftMetersInTx(
       continue;
     }
 
-    const isDien = line.dichVu.loaiDichVu === LoaiDichVu.DIEN;
+    const loaiDichVu = inferLineLoaiDichVu(line);
+    if (!loaiDichVu) {
+      continue;
+    }
+    const isDien = loaiDichVu === LoaiDichVu.DIEN;
     const oldVal = await resolveContractOldMeterReadingInTx(
       tx,
       phieu.maHopDong,
-      line.dichVu.loaiDichVu as LoaiDichVu,
+      loaiDichVu,
       maPhieu,
     );
-    const newVal = closedReading
+    const newVal = verifiedClosed
       ? isDien
-        ? closedReading.chiSoDien
-        : closedReading.chiSoNuoc
+        ? verifiedClosed.chiSoDien
+        : verifiedClosed.chiSoNuoc
       : null;
 
-    if (oldVal === null || newVal === null || !closedReading || newVal < oldVal) {
+    if (oldVal === null || newVal === null || !verifiedClosed || newVal < oldVal) {
       missingLabels.push(line.dichVu.tenDichVu);
       await tx.chiTietPhieu.update({
         where: { maChiTiet: line.maChiTiet },
@@ -312,7 +333,7 @@ export async function recalculateDraftMetersInTx(
     }
 
     if (
-      line.maChiSo === closedReading.maChiSo &&
+      line.maChiSo === verifiedClosed.maChiSo &&
       line.chiSoCu === oldVal &&
       line.chiSoMoi === newVal
     ) {
@@ -333,7 +354,7 @@ export async function recalculateDraftMetersInTx(
     await tx.chiTietPhieu.update({
       where: { maChiTiet: line.maChiTiet },
       data: {
-        maChiSo: closedReading.maChiSo,
+        maChiSo: verifiedClosed.maChiSo,
         chiSoCu: oldVal,
         chiSoMoi: newVal,
         soLuong: consumed,

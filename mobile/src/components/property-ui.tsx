@@ -46,10 +46,12 @@ export async function copyText(text: string): Promise<'copied' | 'shared' | 'man
 export function Card({
   children,
   onPress,
+  onLongPress,
   style,
   tone = 'default',
 }: PropsWithChildren<{
   onPress?: () => void;
+  onLongPress?: () => void;
   style?: StyleProp<ViewStyle>;
   tone?: 'default' | 'accent' | 'muted';
 }>) {
@@ -60,11 +62,12 @@ export function Card({
         ? styles.cardMuted
         : undefined;
 
-  if (onPress) {
+  if (onPress || onLongPress) {
     return (
       <Pressable
         accessibilityRole="button"
         onPress={onPress}
+        onLongPress={onLongPress}
         style={({ pressed }) => [
           styles.card,
           toneStyle,
@@ -469,7 +472,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   chip: {
-    minHeight: 38,
+    minHeight: 40,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: radius.pill,
@@ -543,10 +546,10 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     lineHeight: 20,
-    color: '#1E3A8A',
+    color: color.infoStrong,
   },
   bannerWarningText: {
-    color: '#92400E',
+    color: color.warningStrong,
   },
   stateBox: {
     borderWidth: 1,

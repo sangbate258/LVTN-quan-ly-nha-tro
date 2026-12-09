@@ -46,7 +46,6 @@ thanhLyRouter.post(
 thanhLyRouter.post(
   '/:maHopDong/huy-bao-tra',
   requireAuth,
-  requireLandlordAccount,
   async (req: Request<HopDongParams>, res) => {
     const maHopDong = parsePositiveIntParam(req.params.maHopDong, 'Mã hợp đồng');
     const result = await thanhLyService.cancelCheckoutNotice(maHopDong, req.auth!.maTaiKhoan);

@@ -108,6 +108,7 @@ function LandlordSuCoTabScreen() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [items, setItems] = useState<SuCoDto[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [settledKey, setSettledKey] = useState('');
   const reqIdRef = useRef(0);
@@ -151,6 +152,27 @@ function LandlordSuCoTabScreen() {
       });
   }, [fetchItems, scopeKey]);
 
+  const handleRefresh = useCallback(() => {
+    const reqId = ++reqIdRef.current;
+    const targetKey = scopeKey;
+    setLoadError('');
+    setRefreshing(true);
+    void Promise.all([refreshHouses?.(), fetchItems()])
+      .then(([, list]) => {
+        if (reqId !== reqIdRef.current) return;
+        setItems(list);
+        setSettledKey(targetKey);
+      })
+      .catch((err) => {
+        if (reqId !== reqIdRef.current) return;
+        setLoadError(errorMessage(err));
+        setSettledKey(targetKey);
+      })
+      .finally(() => {
+        if (reqId === reqIdRef.current) setRefreshing(false);
+      });
+  }, [fetchItems, refreshHouses, scopeKey]);
+
   useFocusEffect(
     useCallback(() => {
       if (houseLoading || selectedHouseId === null) return;
@@ -179,7 +201,7 @@ function LandlordSuCoTabScreen() {
   );
 
   return (
-    <Screen title="Sự cố nhà trọ" inTab>
+    <Screen title="Sự cố nhà trọ" inTab refreshing={refreshing} onRefresh={handleRefresh}>
       {selectedHouse ? (
         <Button
           title="+ Ghi nhận sự cố"
@@ -195,7 +217,6 @@ function LandlordSuCoTabScreen() {
         <EmptyBox
           icon={{ ios: 'exclamationmark.circle', android: 'report_problem' }}
           title="Chưa có nhà trọ"
-          description="Vui lòng tạo nhà trọ trước."
           actionTitle="Tạo nhà trọ"
           onAction={() => router.push('/nha-tro/them')}
         />
@@ -231,7 +252,6 @@ function LandlordSuCoTabScreen() {
             <EmptyBox
               icon={{ ios: 'exclamationmark.circle', android: 'report_problem' }}
               title="Chưa có sự cố nào"
-              description="Yêu cầu sự cố từ khách thuê hoặc do bạn ghi nhận sẽ hiển thị tại đây."
             />
           ) : null}
 
@@ -258,6 +278,7 @@ function TenantSuCoTabScreen() {
   const [items, setItems] = useState<SuCoDto[]>([]);
   const [hasActiveContract, setHasActiveContract] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [settledKey, setSettledKey] = useState('');
   const reqIdRef = useRef(0);
@@ -302,6 +323,28 @@ function TenantSuCoTabScreen() {
       });
   }, [fetchItems, statusFilter]);
 
+  const handleRefresh = useCallback(() => {
+    const reqId = ++reqIdRef.current;
+    const targetKey = statusFilter;
+    setRefreshing(true);
+    setLoadError('');
+    void fetchItems()
+      .then((res) => {
+        if (reqId !== reqIdRef.current) return;
+        setItems(res.list);
+        setHasActiveContract(res.hasActive);
+        setSettledKey(targetKey);
+      })
+      .catch((err) => {
+        if (reqId !== reqIdRef.current) return;
+        setLoadError(errorMessage(err));
+        setSettledKey(targetKey);
+      })
+      .finally(() => {
+        if (reqId === reqIdRef.current) setRefreshing(false);
+      });
+  }, [fetchItems, statusFilter]);
+
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -330,7 +373,7 @@ function TenantSuCoTabScreen() {
   );
 
   return (
-    <Screen title="Sự cố" inTab>
+    <Screen title="Sự cố" inTab refreshing={refreshing} onRefresh={handleRefresh}>
       {hasActiveContract ? (
         <Button title="+ Báo sự cố mới" onPress={() => router.push('/su-co/tao')} />
       ) : null}
@@ -350,7 +393,7 @@ function TenantSuCoTabScreen() {
           title="Chưa có sự cố nào"
           description={
             hasActiveContract
-              ? 'Khi phòng gặp hỏng hóc, hãy nhấn nút Báo sự cố mới ở trên để gửi tới Chủ trọ.'
+              ? undefined
               : 'Bạn cần có hợp đồng đang hiệu lực để báo sự cố.'
           }
         />

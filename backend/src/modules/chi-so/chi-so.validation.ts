@@ -1,7 +1,7 @@
 import { BILLING_CONFIG } from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly, isValidKyThang } from '../../lib/date.js';
-import { emptyToUndefined, optionalTrimmedText } from '../../lib/validation.js';
+import { emptyToUndefined, optionalTrimmedText, positiveId, trimmedRequired } from '../../lib/validation.js';
 import { optionalMeterImagesSchema } from '../hop-dong/hop-dong.validation.js';
 
 export const kyThangSchema = z
@@ -57,3 +57,67 @@ export const updateChiSoSchema = z
       d.hinhAnhNuoc !== undefined,
     { message: 'Vui lòng nhập ít nhất một thông tin chỉ số hoặc ảnh công tơ cần sửa.' },
   );
+
+export const batchUpsertChiSoSchema = z
+  .object({
+    kyThang: kyThangSchema,
+    ngayGhi: z
+      .string({ error: 'Ngày ghi không hợp lệ.' })
+      .trim()
+      .refine(isValidIsoDateOnly, { message: 'Ngày ghi phải có định dạng YYYY-MM-DD.' })
+      .optional(),
+    lyDo: optionalTrimmedText(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do'),
+    danhSach: z
+      .array(
+        z
+          .object({
+            maPhong: positiveId('Mã phòng'),
+            chiSoDien: optionalMeterInt('Chỉ số điện'),
+            chiSoNuoc: optionalMeterInt('Chỉ số nước'),
+          })
+          .strict(),
+      )
+      .min(1, 'Vui lòng nhập chỉ số ít nhất một phòng.')
+      .max(200, 'Chỉ có thể chốt tối đa 200 phòng mỗi lần.'),
+  })
+  .strict();
+
+export type BatchUpsertChiSoInput = z.infer<typeof batchUpsertChiSoSchema>;
+
+export const submitTenantChiSoSchema = z
+  .object({
+    kyThang: kyThangSchema.optional(),
+    ngayGhi: z
+      .string({ error: 'Ngày ghi không hợp lệ.' })
+      .trim()
+      .refine(isValidIsoDateOnly, { message: 'Ngày ghi phải có định dạng YYYY-MM-DD.' })
+      .optional(),
+    chiSoDien: optionalMeterInt('Chỉ số điện'),
+    chiSoNuoc: optionalMeterInt('Chỉ số nước'),
+    hinhAnhDien: optionalMeterImagesSchema('Ảnh công tơ điện'),
+    hinhAnhNuoc: optionalMeterImagesSchema('Ảnh công tơ nước'),
+  })
+  .strict();
+
+export const approveChiSoSchema = z
+  .object({
+    chiSoDien: optionalMeterInt('Chỉ số điện'),
+    chiSoNuoc: optionalMeterInt('Chỉ số nước'),
+    hinhAnhDien: optionalMeterImagesSchema('Ảnh công tơ điện'),
+    hinhAnhNuoc: optionalMeterImagesSchema('Ảnh công tơ nước'),
+  })
+  .strict();
+
+export const rejectChiSoSchema = z
+  .object({
+    lyDoTuChoi: trimmedRequired(
+      BILLING_CONFIG.LY_DO_MAX_LENGTH,
+      'Vui lòng nhập lý do từ chối.',
+      `Lý do từ chối tối đa ${BILLING_CONFIG.LY_DO_MAX_LENGTH} ký tự.`,
+    ),
+  })
+  .strict();
+
+export type SubmitTenantChiSoInput = z.infer<typeof submitTenantChiSoSchema>;
+export type ApproveChiSoInput = z.infer<typeof approveChiSoSchema>;
+export type RejectChiSoInput = z.infer<typeof rejectChiSoSchema>;

@@ -16,7 +16,7 @@ import { signAccessToken } from '../src/lib/jwt.js';
 import { hashPassword } from '../src/lib/password.js';
 import { prisma } from '../src/lib/prisma.js';
 
-const TEST_PHONES = ['0933330001', '0933330002', '0933330003', '0933330004'];
+const TEST_PHONES = ['0933330001', '0933330002', '0933330003', '0933330004', '0933330098'];
 
 async function cleanupTestData(): Promise<void> {
   const accounts = await prisma.taiKhoan.findMany({
@@ -2035,5 +2035,955 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(delRoom403.status, 403);
     const delHouse403 = await apiJson(baseUrl, 'DELETE', `/api/nha-tro/${maNhaTro}`, undefined, stranger.token);
     assert.equal(delHouse403.status, 403);
+  });
+
+  it('2.3.1.10 Xóa hàng loạt phòng: nguyên khối, chặn phòng đang thuê/giữ chỗ/khác nhà trọ, xóa sạch lịch sử và giữ GIAODICHNGANHANG', async () => {
+    const owner = await createAccountWithToken('0933330001', 'Chủ trọ Batch Delete', VaiTro.CHU_TRO);
+    const stranger = await createAccountWithToken('0933330002', 'Chủ trọ Ngoài Batch', VaiTro.CHU_TRO);
+
+    const houseARes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      { tenNhaTro: 'Trọ Batch A', diaChi: '10 Đường Batch', ngayLapPhieu: 1 },
+      owner.token,
+    );
+    assert.equal(houseARes.status, 201);
+    const maNhaTroA = Number(houseARes.data.maNhaTro);
+
+    const houseBRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      { tenNhaTro: 'Trọ Batch B', diaChi: '20 Đường Batch', ngayLapPhieu: 1 },
+      owner.token,
+    );
+    assert.equal(houseBRes.status, 201);
+    const maNhaTroB = Number(houseBRes.data.maNhaTro);
+
+    const roomsARes = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/phong`,
+      {
+        tenPhong: 'B',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_000_000,
+        soLuong: 5,
+      },
+      owner.token,
+    );
+    assert.equal(roomsARes.status, 201);
+    const roomsA = roomsARes.data.danhSachPhong as Array<{ maPhong: number; tenPhong: string }>;
+    const [r1, r2, r3, r4, r5] = roomsA.map((r) => r.maPhong) as [number, number, number, number, number];
+
+    const roomsBRes = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroB}/phong`,
+      {
+        tenPhong: 'KhacNha',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_000_000,
+      },
+      owner.token,
+    );
+    assert.equal(roomsBRes.status, 201);
+    const rb1 = Number((roomsBRes.data.danhSachPhong as Array<{ maPhong: number }>)[0]!.maPhong);
+
+    // R3: TAM_NGUNG có lịch sử thanh lý + GIAODICHNGANHANG
+    const liqHd = await prisma.hopDong.create({
+      data: {
+        maPhong: r3,
+        ngayBatDau: new Date('2026-08-01'),
+        ngayKetThuc: new Date('2027-07-31'),
+        ngayChamDut: new Date('2026-10-31'),
+        giaThue: 2_000_000,
+        tienCoc: 2_000_000,
+        trangThai: 'DA_THANH_LY',
+      },
+    });
+    const inv = await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: liqHd.maHopDong,
+        loaiPhieu: 'THANH_LY',
+        kyThang: '2026-10',
+        trangThai: 'DA_PHAT_HANH',
+      },
+    });
+    const tt = await prisma.thanhToan.create({
+      data: {
+        maPhieu: inv.maPhieu,
+        hinhThuc: 'CHUYEN_KHOAN',
+        soTien: 1_500_000,
+        trangThai: 'DA_XAC_NHAN',
+        thoiDiemXacNhan: new Date('2026-10-31'),
+      },
+    });
+    const bankTx = await prisma.giaoDichNganHang.create({
+      data: {
+        maTaiKhoan: owner.tk.maTaiKhoan,
+        maThanhToan: tt.maThanhToan,
+        maGiaoDichNganHang: 'BANK-BATCH-KEEP',
+        soTien: 1_500_000,
+        thoiDiemGiaoDich: new Date('2026-10-31'),
+        noiDungChuyenKhoan: 'TT batch phong B3',
+        trangThaiDoiChieu: 'DA_KHOP',
+      },
+    });
+    await prisma.phong.update({ where: { maPhong: r3 }, data: { trangThai: TrangThaiPhong.TAM_NGUNG } });
+
+    // R4: DA_GIU_CHO, R5: DANG_THUE có hợp đồng hiệu lực
+    await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${r4}/giu-cho`,
+      { ghiChuGiuCho: 'Giữ chỗ test batch' },
+      owner.token,
+    );
+    await prisma.phong.update({ where: { maPhong: r5 }, data: { trangThai: TrangThaiPhong.DANG_THUE } });
+    await prisma.hopDong.create({
+      data: {
+        maPhong: r5,
+        ngayBatDau: new Date('2026-11-01'),
+        ngayKetThuc: new Date('2027-10-31'),
+        giaThue: 2_000_000,
+        tienCoc: 2_000_000,
+        trangThai: 'DANG_HIEU_LUC',
+      },
+    });
+
+    // Kiểm tra listPhong gắn đúng coDuLieuLichSu
+    const listBefore = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${maNhaTroA}/phong`,
+      undefined,
+      owner.token,
+    );
+    assert.equal(listBefore.status, 200);
+    const byId = new Map(
+      (listBefore.data.danhSach as Array<{ maPhong: number; coDuLieuLichSu?: boolean }>).map((p) => [
+        p.maPhong,
+        p,
+      ]),
+    );
+    assert.equal(byId.get(r1)?.coDuLieuLichSu, false);
+    assert.equal(byId.get(r2)?.coDuLieuLichSu, false);
+    assert.equal(byId.get(r3)?.coDuLieuLichSu, true);
+
+    // Chặn khi có phòng DANG_THUE -> nguyên khối không xóa R1
+    const failRented = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/phong/xoa-hang-loat`,
+      { maPhongList: [r1, r5] },
+      owner.token,
+    );
+    assert.equal(failRented.status, 409);
+    assert.equal((failRented.data.error as { code: string }).code, 'PHONG_DANG_THUE');
+    assert.ok(await prisma.phong.findUnique({ where: { maPhong: r1 } }));
+
+    // Chặn khi có phòng DA_GIU_CHO -> nguyên khối không xóa R1
+    const failHeld = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/phong/xoa-hang-loat`,
+      { maPhongList: [r1, r4] },
+      owner.token,
+    );
+    assert.equal(failHeld.status, 409);
+    assert.equal((failHeld.data.error as { code: string }).code, 'PHONG_DA_GIU_CHO');
+    assert.ok(await prisma.phong.findUnique({ where: { maPhong: r1 } }));
+
+    // Chặn khi có phòng thuộc nhà trọ khác -> 404, không xóa R1
+    const failOtherHouse = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/phong/xoa-hang-loat`,
+      { maPhongList: [r1, rb1] },
+      owner.token,
+    );
+    assert.equal(failOtherHouse.status, 404);
+    assert.equal((failOtherHouse.data.error as { code: string }).code, 'KHONG_TIM_THAY_PHONG');
+    assert.ok(await prisma.phong.findUnique({ where: { maPhong: r1 } }));
+
+    // Chặn 403 khi chủ trọ khác gọi
+    const fail403 = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/phong/xoa-hang-loat`,
+      { maPhongList: [r1] },
+      stranger.token,
+    );
+    assert.equal(fail403.status, 403);
+    assert.ok(await prisma.phong.findUnique({ where: { maPhong: r1 } }));
+
+    // Xóa thành công 3 phòng hợp lệ (R1, R2 TRONG + R3 TAM_NGUNG có lịch sử), khử trùng lặp R1
+    const deleteOk = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTroA}/phong/xoa-hang-loat`,
+      { maPhongList: [r3, r1, r2, r1] },
+      owner.token,
+    );
+    assert.equal(deleteOk.status, 200);
+    assert.equal(deleteOk.data.ok, true);
+    assert.equal(deleteOk.data.deletedCount, 3);
+    assert.deepEqual(deleteOk.data.deletedIds, [r1, r2, r3].sort((a, b) => a - b));
+
+    const remainingA = await prisma.phong.findMany({
+      where: { maNhaTro: maNhaTroA },
+      select: { maPhong: true },
+    });
+    assert.deepEqual(
+      remainingA.map((r) => r.maPhong).sort((a, b) => a - b),
+      [r4, r5].sort((a, b) => a - b),
+    );
+    assert.equal(await prisma.hopDong.findUnique({ where: { maHopDong: liqHd.maHopDong } }), null);
+
+    const bankTxAfter = await prisma.giaoDichNganHang.findUnique({
+      where: { maGiaoDich: bankTx.maGiaoDich },
+    });
+    assert.ok(bankTxAfter);
+    assert.equal(bankTxAfter.maThanhToan, null);
+  });
+
+  it('2.3.1.9 Tạo nhà trọ kèm tạo nhanh danh sách phòng tuần tự Dãy/Tầng/Phòng và lọc/xếp hạng Tầng trệt', async () => {
+    const owner = await createAccountWithToken('0933330001', 'Chủ trọ Quick Rooms', VaiTro.CHU_TRO);
+
+    // 1. Chỉ có tầng trệt (soTangMoiDay = 0): 2 dãy x 3 phòng = 6 phòng, mặc định soNguoiToiDa = 2
+    const groundRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      {
+        tenNhaTro: 'Trọ Tầng Trệt',
+        diaChi: '12 Nguyễn Huệ, Q1',
+        ngayLapPhieu: 1,
+        soNgayHanThanhToan: 5,
+        khoiTaoPhong: {
+          soDay: 2,
+          soTangMoiDay: 0,
+          soPhongMoiTang: 3,
+          dienTich: 20.5,
+          giaThueNiemYet: 3_000_000,
+        },
+      },
+      owner.token,
+    );
+    assert.equal(groundRes.status, 201);
+    assert.equal(groundRes.data.soPhong, 6);
+    const groundHouseId = Number(groundRes.data.maNhaTro);
+
+    const groundRoomsRes = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${groundHouseId}/phong`,
+      undefined,
+      owner.token,
+    );
+    assert.equal(groundRoomsRes.status, 200);
+    const groundRooms = groundRoomsRes.data.danhSach as Array<{
+      tenPhong: string;
+      khuDay: string;
+      dienTich: number | null;
+      soNguoiToiDa: number;
+      giaThueNiemYet: number;
+      trangThai: TrangThaiPhong;
+    }>;
+    assert.deepEqual(
+      groundRooms.map((r) => `${r.khuDay}:${r.tenPhong}`),
+      ['Dãy A:A1', 'Dãy A:A2', 'Dãy A:A3', 'Dãy B:B1', 'Dãy B:B2', 'Dãy B:B3'],
+    );
+    assert.ok(
+      groundRooms.every(
+        (r) =>
+          r.dienTich === 20.5 &&
+          r.soNguoiToiDa === 2 &&
+          r.giaThueNiemYet === 3_000_000 &&
+          r.trangThai === TrangThaiPhong.TRONG,
+      ),
+    );
+
+    // 2. Có tầng lầu (soTangMoiDay = 1 -> Tầng trệt + Tầng 1): 2 dãy x 2 tầng x 2 phòng = 8 phòng
+    const multiRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      {
+        tenNhaTro: 'Trọ Đa Tầng',
+        diaChi: '34 Lê Lợi, Q1',
+        ngayLapPhieu: 5,
+        khoiTaoPhong: {
+          soDay: 2,
+          soTangMoiDay: 1,
+          soPhongMoiTang: 2,
+          dienTich: null,
+          giaThueNiemYet: 2_500_000,
+        },
+      },
+      owner.token,
+    );
+    assert.equal(multiRes.status, 201);
+    assert.equal(multiRes.data.soPhong, 8);
+    const multiHouseId = Number(multiRes.data.maNhaTro);
+
+    const multiRoomsRes = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${multiHouseId}/phong`,
+      undefined,
+      owner.token,
+    );
+    assert.equal(multiRoomsRes.status, 200);
+    const multiRooms = multiRoomsRes.data.danhSach as Array<{
+      tenPhong: string;
+      khuDay: string;
+      dienTich: number | null;
+      soNguoiToiDa: number;
+      giaThueNiemYet: number;
+    }>;
+    assert.deepEqual(multiRoomsRes.data.khuDayList, [
+      'Dãy A - Tầng trệt',
+      'Dãy A - Tầng 1',
+      'Dãy B - Tầng trệt',
+      'Dãy B - Tầng 1',
+    ]);
+    assert.deepEqual(
+      multiRooms.map((r) => `${r.khuDay}:${r.tenPhong}`),
+      [
+        'Dãy A - Tầng trệt:A01',
+        'Dãy A - Tầng trệt:A02',
+        'Dãy A - Tầng 1:A101',
+        'Dãy A - Tầng 1:A102',
+        'Dãy B - Tầng trệt:B01',
+        'Dãy B - Tầng trệt:B02',
+        'Dãy B - Tầng 1:B101',
+        'Dãy B - Tầng 1:B102',
+      ],
+    );
+    assert.ok(
+      multiRooms.every(
+        (r) => r.dienTich === null && r.soNguoiToiDa === 2 && r.giaThueNiemYet === 2_500_000,
+      ),
+    );
+
+    // Kiểm tra lọc phân cấp: lọc theo Dãy trả về cả Tầng trệt + Tầng 1; lọc cụ thể từng tầng trả đúng tầng
+    const filterDayARes = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${multiHouseId}/phong?khuDay=${encodeURIComponent('Dãy A')}`,
+      undefined,
+      owner.token,
+    );
+    assert.equal(filterDayARes.status, 200);
+    assert.deepEqual(
+      (filterDayARes.data.danhSach as Array<{ tenPhong: string }>).map((r) => r.tenPhong),
+      ['A01', 'A02', 'A101', 'A102'],
+    );
+
+    const filterFloor1Res = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${multiHouseId}/phong?khuDay=${encodeURIComponent('Dãy A - Tầng 1')}`,
+      undefined,
+      owner.token,
+    );
+    assert.equal(filterFloor1Res.status, 200);
+    assert.deepEqual(
+      (filterFloor1Res.data.danhSach as Array<{ tenPhong: string }>).map((r) => r.tenPhong),
+      ['A101', 'A102'],
+    );
+
+    // 3. Vượt quá 200 phòng: 5 x (3 + 1) x 11 = 220 -> 400 và nguyên khối không tạo nhà trọ
+    const overLimitRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      {
+        tenNhaTro: 'Trọ Quá Giới Hạn',
+        diaChi: '99 Hai Bà Trưng, Q1',
+        ngayLapPhieu: 1,
+        khoiTaoPhong: {
+          soDay: 5,
+          soTangMoiDay: 3,
+          soPhongMoiTang: 11,
+          giaThueNiemYet: 2_000_000,
+        },
+      },
+      owner.token,
+    );
+    assert.equal(overLimitRes.status, 400);
+    const orphanHouse = await prisma.nhaTro.findFirst({
+      where: { maTaiKhoan: owner.tk.maTaiKhoan, tenNhaTro: 'Trọ Quá Giới Hạn' },
+    });
+    assert.equal(orphanHouse, null);
+
+    // 4. Không gửi khoiTaoPhong -> tương thích ngược, soPhong = 0
+    const emptyRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      {
+        tenNhaTro: 'Trọ Trống Tương Thích',
+        diaChi: '56 Pasteur, Q1',
+        ngayLapPhieu: 1,
+      },
+      owner.token,
+    );
+    assert.equal(emptyRes.status, 201);
+    assert.equal(emptyRes.data.soPhong, 0);
+  });
+
+  it('PATCH /api/nha-tro/:maNhaTro/phong/doi-ten-day đổi tên dãy nhiều tầng + tiền tố phòng an toàn & rollback khi trùng', async () => {
+    const owner = await createAccountWithToken('0933330098', 'Chủ Trọ Đổi Dãy', VaiTro.CHU_TRO);
+    const created = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      {
+        tenNhaTro: 'Trọ Đổi Dãy',
+        diaChi: '12 Nguyễn Văn Cừ, Q5',
+        ngayLapPhieu: 5,
+        khoiTaoPhong: {
+          soDay: 2,
+          soTangMoiDay: 1,
+          soPhongMoiTang: 2,
+          giaThueNiemYet: 2_500_000,
+        },
+      },
+      owner.token,
+    );
+    assert.equal(created.status, 201);
+    const maNhaTro = Number(created.data.maNhaTro);
+
+    const listInit = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      undefined,
+      owner.token,
+    );
+    const roomsInit = listInit.data.danhSach as Array<{
+      maPhong: number;
+      tenPhong: string;
+      khuDay: string;
+    }>;
+    const roomA01 = roomsInit.find((r) => r.tenPhong === 'A01')!;
+    const roomA101 = roomsInit.find((r) => r.tenPhong === 'A101')!;
+
+    // Đánh dấu A101 là đang thuê để đảm bảo đổi tên dãy & tiền tố vẫn giữ nguyên hợp đồng
+    await prisma.phong.update({
+      where: { maPhong: roomA101.maPhong },
+      data: { trangThai: TrangThaiPhong.DANG_THUE },
+    });
+    await prisma.hopDong.create({
+      data: {
+        maPhong: roomA101.maPhong,
+        ngayBatDau: new Date('2026-11-01'),
+        ngayKetThuc: new Date('2027-10-31'),
+        giaThue: 2_500_000,
+        tienCoc: 2_500_000,
+        trangThai: 'DANG_HIEU_LUC',
+      },
+    });
+
+    // 1. Trùng tên với Dãy B -> 409 và rollback toàn bộ (Dãy A giữ nguyên)
+    const conflictRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Dãy A', tenDayMoi: 'Khu Trước', tienToPhongMoi: 'B' },
+      owner.token,
+    );
+    assert.equal(conflictRes.status, 409);
+    assert.equal((conflictRes.data.error as { code: string }).code, 'TEN_PHONG_DA_TON_TAI');
+    const a01Still = await prisma.phong.findUnique({ where: { maPhong: roomA01.maPhong } });
+    assert.equal(a01Still?.khuDay, 'Dãy A - Tầng trệt');
+    assert.equal(a01Still?.tenPhong, 'A01');
+
+    // 2. Sai định dạng chứa " - " hoặc không đổi gì -> 400
+    const badSepRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Dãy A', tenDayMoi: 'Khu A - Tầng 1' },
+      owner.token,
+    );
+    assert.equal(badSepRes.status, 400);
+
+    const noopRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Dãy A', tenDayMoi: 'Dãy A' },
+      owner.token,
+    );
+    assert.equal(noopRes.status, 400);
+
+    // 3. Dãy không tồn tại -> 404
+    const notFoundRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Dãy Z', tenDayMoi: 'Dãy K' },
+      owner.token,
+    );
+    assert.equal(notFoundRes.status, 404);
+
+    // 4. Đổi tên Dãy A -> Khu Trước kèm đổi tiền tố phòng A -> K thành công đồng bộ cả 2 tầng
+    const renameOk = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Dãy A', tenDayMoi: 'Khu Trước', tienToPhongMoi: 'K' },
+      owner.token,
+    );
+    assert.equal(renameOk.status, 200);
+    assert.equal(renameOk.data.soPhongCapNhat, 4);
+    assert.equal(renameOk.data.soPhongDoiTen, 4);
+
+    const listAfter = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      undefined,
+      owner.token,
+    );
+    const roomsAfter = listAfter.data.danhSach as Array<{
+      maPhong: number;
+      tenPhong: string;
+      khuDay: string;
+      trangThai: string;
+    }>;
+    assert.deepEqual(listAfter.data.khuDayList, [
+      'Dãy B - Tầng trệt',
+      'Dãy B - Tầng 1',
+      'Khu Trước - Tầng trệt',
+      'Khu Trước - Tầng 1',
+    ]);
+    assert.deepEqual(
+      roomsAfter
+        .filter((r) => r.khuDay.startsWith('Khu Trước'))
+        .map((r) => `${r.khuDay}:${r.tenPhong}`),
+      [
+        'Khu Trước - Tầng trệt:K01',
+        'Khu Trước - Tầng trệt:K02',
+        'Khu Trước - Tầng 1:K101',
+        'Khu Trước - Tầng 1:K102',
+      ],
+    );
+    const k101 = roomsAfter.find((r) => r.tenPhong === 'K101')!;
+    assert.equal(k101.trangThai, TrangThaiPhong.DANG_THUE);
+
+    // 5. Đổi tiền tố nội bộ có trùng chéo trong cùng dãy (vd K01, K02 và một phòng chữ-số khác) không bị P2002:
+    // Tạo thêm 1 phòng K03 ở Khu Trước rồi đổi tên ngược nhẹ bằng cách chỉ đổi K01 -> K02 thì không,
+    // nhưng kiểm tra đổi chữ hoa/thường K -> k và ngược lại hoạt động sạch sẽ
+    const caseSwitchOk = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Khu Trước', tenDayMoi: 'Khu Trước', tienToPhongMoi: 'KT-' },
+      owner.token,
+    );
+    assert.equal(caseSwitchOk.status, 200);
+    assert.equal(caseSwitchOk.data.soPhongDoiTen, 4);
+
+    // 6. Test Va chạm nội bộ (P1 và Q1 trong cùng dãy đều đổi tiền tố sang P hoặc phòng đặc biệt tên P01 trùng)
+    const createSpecial = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      {
+        tenPhong: 'K102',
+        khuDay: 'Khu Trước - Tầng trệt',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_500_000,
+        soLuong: 1,
+      },
+      owner.token,
+    );
+    assert.equal(createSpecial.status, 201);
+    // Đổi tiền tố từ KT- -> K khiến KT-102 -> K102 sẽ đụng chính phòng K102 đã tồn tại trong cùng dãy -> 409!
+    const intraConflict = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Khu Trước', tenDayMoi: 'Khu Trước', tienToPhongMoi: 'K' },
+      owner.token,
+    );
+    assert.equal(intraConflict.status, 409);
+
+    const specialId = Number((createSpecial.data.danhSachPhong as Array<{ maPhong: number }>)[0]!.maPhong);
+    await prisma.phong.delete({ where: { maPhong: specialId } });
+
+    // 7. Chỉ đổi tên dãy mà không đổi tiền tố tên phòng
+    const renameOnlyDay = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Khu Trước', tenDayMoi: 'Khu A' },
+      owner.token,
+    );
+    assert.equal(renameOnlyDay.status, 200);
+    assert.equal(renameOnlyDay.data.soPhongCapNhat, 4);
+    assert.equal(renameOnlyDay.data.soPhongDoiTen, 0);
+  });
+
+  it('Đợt 1 — Điều chỉnh giá thuê hàng loạt (TANG_GIAM, DAT_GIA_MOI, cập nhật hợp đồng, bỏ qua thanh lý, thông báo & rollback)', async () => {
+    const owner = await createAccountWithToken('0933330001', 'Chủ Trọ Giá', VaiTro.CHU_TRO);
+    const tenant = await createAccountWithToken('0933330002', 'Khách Đang Thuê', VaiTro.KHACH_THUE);
+    const liqTenant = await createAccountWithToken('0933330003', 'Khách Thanh Lý', VaiTro.KHACH_THUE);
+
+    const created = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      {
+        tenNhaTro: 'Nhà trọ Điều Chỉnh Giá',
+        diaChi: '88 Lê Lợi',
+        ngayLapPhieu: 5,
+        khoiTaoPhong: {
+          soDay: 1,
+          soTangMoiDay: 0,
+          soPhongMoiTang: 3,
+          giaThueNiemYet: 2_500_000,
+        },
+      },
+      owner.token,
+    );
+    assert.equal(created.status, 201);
+    const maNhaTro = Number(created.data.maNhaTro);
+
+    const listInit = await apiJson(baseUrl, 'GET', `/api/nha-tro/${maNhaTro}/phong`, undefined, owner.token);
+    const rooms = listInit.data.danhSach as Array<{ maPhong: number; tenPhong: string }>;
+    const p1 = rooms[0]!;
+    const p2 = rooms[1]!;
+    const p3 = rooms[2]!;
+
+    // P1: đang thuê, hợp đồng hiệu lực; P2: đang thanh lý -> phải bị bỏ qua cập nhật HĐ & thông báo; P3: trống
+    await prisma.phong.updateMany({
+      where: { maPhong: { in: [p1.maPhong, p2.maPhong] } },
+      data: { trangThai: TrangThaiPhong.DANG_THUE },
+    });
+    const activeHd = await prisma.hopDong.create({
+      data: {
+        maPhong: p1.maPhong,
+        ngayBatDau: new Date('2026-10-01'),
+        ngayKetThuc: new Date('2027-09-30'),
+        giaThue: 2_500_000,
+        tienCoc: 2_500_000,
+        trangThai: 'DANG_HIEU_LUC',
+        thanhVien: {
+          create: {
+            taiKhoan: { connect: { maTaiKhoan: tenant.tk.maTaiKhoan } },
+            hoTen: tenant.tk.hoTen,
+            laNguoiDungTen: true,
+          },
+        },
+      },
+    });
+    const liqHd = await prisma.hopDong.create({
+      data: {
+        maPhong: p2.maPhong,
+        ngayBatDau: new Date('2026-10-01'),
+        ngayKetThuc: new Date('2027-09-30'),
+        giaThue: 2_500_000,
+        tienCoc: 2_500_000,
+        trangThai: 'DANG_HIEU_LUC',
+        thanhVien: {
+          create: {
+            taiKhoan: { connect: { maTaiKhoan: liqTenant.tk.maTaiKhoan } },
+            hoTen: liqTenant.tk.hoTen,
+            laNguoiDungTen: true,
+          },
+        },
+      },
+    });
+    // Tạo phiếu thanh lý gắn với liqHd để đánh dấu hợp đồng đang thanh lý
+    await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: liqHd.maHopDong,
+        loaiPhieu: 'THANH_LY',
+        kyThang: '2026-12',
+        hanThanhToan: new Date('2026-12-10'),
+        trangThai: 'NHAP',
+      },
+    });
+
+    // 1. Giảm sâu quá mức -> lỗi 400 và rollback hoàn toàn (không phòng nào đổi giá)
+    const badRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/dieu-chinh-gia`,
+      {
+        maPhongList: [p1.maPhong, p2.maPhong, p3.maPhong],
+        kieuDieuChinh: 'TANG_GIAM',
+        giaTri: -3_000_000,
+      },
+      owner.token,
+    );
+    assert.equal(badRes.status, 400);
+    const p1Still = await prisma.phong.findUnique({ where: { maPhong: p1.maPhong } });
+    assert.equal(Number(p1Still?.giaThueNiemYet), 2_500_000);
+
+    // 2. Tăng +200.000 đồng, áp dụng cho hợp đồng đang thuê & gửi thông báo
+    const incRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/dieu-chinh-gia`,
+      {
+        maPhongList: [p1.maPhong, p2.maPhong, p3.maPhong],
+        kieuDieuChinh: 'TANG_GIAM',
+        giaTri: 200_000,
+        apDungHopDongDangThue: true,
+        lyDo: 'Điều chỉnh giá định kỳ',
+        guiThongBao: true,
+        tieuDeThongBao: 'Thông báo giá thuê mới',
+      },
+      owner.token,
+    );
+    assert.equal(incRes.status, 200);
+    assert.equal(incRes.data.soPhongCapNhat, 3);
+    assert.equal(incRes.data.soHopDongCapNhat, 1);
+    assert.equal(incRes.data.boQuaHopDongThanhLy, 1);
+    assert.equal(incRes.data.soNguoiNhanThongBao, 1);
+
+    const [p1After, p2After, p3After, activeHdAfter, liqHdAfter, logs, notifs, liqNotifs] = await Promise.all([
+      prisma.phong.findUnique({ where: { maPhong: p1.maPhong } }),
+      prisma.phong.findUnique({ where: { maPhong: p2.maPhong } }),
+      prisma.phong.findUnique({ where: { maPhong: p3.maPhong } }),
+      prisma.hopDong.findUnique({ where: { maHopDong: activeHd.maHopDong } }),
+      prisma.hopDong.findUnique({ where: { maHopDong: liqHd.maHopDong } }),
+      prisma.nhatKyThayDoi.findMany({ where: { maDoiTuong: activeHd.maHopDong } }),
+      prisma.thongBaoNguoiNhan.findMany({ where: { maTaiKhoan: tenant.tk.maTaiKhoan } }),
+      prisma.thongBaoNguoiNhan.findMany({ where: { maTaiKhoan: liqTenant.tk.maTaiKhoan } }),
+    ]);
+    assert.equal(Number(p1After?.giaThueNiemYet), 2_700_000);
+    assert.equal(Number(p2After?.giaThueNiemYet), 2_700_000);
+    assert.equal(Number(p3After?.giaThueNiemYet), 2_700_000);
+    assert.equal(Number(activeHdAfter?.giaThue), 2_700_000);
+    assert.equal(Number(liqHdAfter?.giaThue), 2_500_000);
+    assert.ok(logs.length >= 1);
+    assert.equal(notifs.length, 1);
+    assert.equal(liqNotifs.length, 0);
+
+    // 3. Đặt giá mới cho riêng phòng trống P3
+    const setRes = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/dieu-chinh-gia`,
+      {
+        maPhongList: [p3.maPhong],
+        kieuDieuChinh: 'DAT_GIA_MOI',
+        giaTri: 3_100_000,
+        apDungHopDongDangThue: false,
+        guiThongBao: false,
+      },
+      owner.token,
+    );
+    assert.equal(setRes.status, 200);
+    assert.equal(setRes.data.soPhongCapNhat, 1);
+    const p3Final = await prisma.phong.findUnique({ where: { maPhong: p3.maPhong } });
+    assert.equal(Number(p3Final?.giaThueNiemYet), 3_100_000);
+  });
+
+  it('Đợt 3 — listPhong trả tên khách & số thành viên đang ở, tìm không dấu theo tên khách và getPhongDetail trả SĐT liên hệ', async () => {
+    const owner = await createAccountWithToken('0933330001', 'Chủ Trọ Tra Cứu', VaiTro.CHU_TRO);
+    const tenant = await createAccountWithToken('0933330002', 'Nguyễn Văn An', VaiTro.KHACH_THUE);
+
+    const created = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      {
+        tenNhaTro: 'Nhà trọ Tìm Khách',
+        diaChi: '12 Nguyễn Văn Cừ',
+        ngayLapPhieu: 1,
+        khoiTaoPhong: {
+          soDay: 1,
+          soTangMoiDay: 0,
+          soPhongMoiTang: 2,
+          giaThueNiemYet: 2_400_000,
+        },
+      },
+      owner.token,
+    );
+    assert.equal(created.status, 201);
+    const maNhaTro = Number(created.data.maNhaTro);
+
+    const listInit = await apiJson(baseUrl, 'GET', `/api/nha-tro/${maNhaTro}/phong`, undefined, owner.token);
+    const rooms = listInit.data.danhSach as Array<{ maPhong: number; tenPhong: string }>;
+    const p1 = rooms[0]!;
+    const p2 = rooms[1]!;
+
+    await prisma.phong.update({
+      where: { maPhong: p1.maPhong },
+      data: { trangThai: TrangThaiPhong.DANG_THUE },
+    });
+    await prisma.hopDong.create({
+      data: {
+        maPhong: p1.maPhong,
+        ngayBatDau: new Date('2026-11-01'),
+        ngayKetThuc: new Date('2027-10-31'),
+        giaThue: 2_400_000,
+        tienCoc: 2_400_000,
+        trangThai: 'DANG_HIEU_LUC',
+        thanhVien: {
+          create: [
+            {
+              taiKhoan: { connect: { maTaiKhoan: tenant.tk.maTaiKhoan } },
+              hoTen: 'Nguyễn Văn An',
+              laNguoiDungTen: true,
+            },
+            {
+              hoTen: 'Lê Văn Cường',
+              laNguoiDungTen: false,
+            },
+          ],
+        },
+      },
+    });
+
+    const fullList = await apiJson(baseUrl, 'GET', `/api/nha-tro/${maNhaTro}/phong`, undefined, owner.token);
+    assert.equal(fullList.status, 200);
+    const listedRooms = fullList.data.danhSach as Array<{
+      maPhong: number;
+      nguoiDungTen?: string | null;
+      soThanhVienDangO?: number;
+    }>;
+    const room1 = listedRooms.find((r) => r.maPhong === p1.maPhong)!;
+    const room2 = listedRooms.find((r) => r.maPhong === p2.maPhong)!;
+    assert.equal(room1.nguoiDungTen, 'Nguyễn Văn An');
+    assert.equal(room1.soThanhVienDangO, 2);
+    assert.equal(room2.nguoiDungTen, null);
+    assert.equal(room2.soThanhVienDangO, 0);
+
+    // Tìm tiếng Việt không dấu theo tên người đứng tên và thành viên ở cùng
+    const bySigner = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${maNhaTro}/phong?tuKhoa=${encodeURIComponent('van an')}`,
+      undefined,
+      owner.token,
+    );
+    assert.equal((bySigner.data.danhSach as Array<{ maPhong: number }>).length, 1);
+    assert.equal((bySigner.data.danhSach as Array<{ maPhong: number }>)[0]!.maPhong, p1.maPhong);
+
+    const byMember = await apiJson(
+      baseUrl,
+      'GET',
+      `/api/nha-tro/${maNhaTro}/phong?tuKhoa=${encodeURIComponent('cuong')}`,
+      undefined,
+      owner.token,
+    );
+    assert.equal((byMember.data.danhSach as Array<{ maPhong: number }>).length, 1);
+    assert.equal((byMember.data.danhSach as Array<{ maPhong: number }>)[0]!.maPhong, p1.maPhong);
+
+    const detailRes = await apiJson(baseUrl, 'GET', `/api/phong/${p1.maPhong}`, undefined, owner.token);
+    assert.equal(detailRes.status, 200);
+    assert.equal(
+      (detailRes.data.hopDongHienTai as { soDienThoaiNguoiDungTen?: string | null })
+        .soDienThoaiNguoiDungTen,
+      '0933330002',
+    );
+  });
+
+  it('DELETE /api/nha-tro/:id xóa nhà trọ có lịch sử thanh lý, KHOANTHUCHI, THONGBAO và giữ GIAODICHNGANHANG', async () => {
+    const owner = await createAccountWithToken('0933330001', 'Chủ trọ Xóa Nhà', VaiTro.CHU_TRO);
+    const houseRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      { tenNhaTro: 'Nhà Trọ Sắp Xóa', diaChi: '99 Xóa Nhà', ngayLapPhieu: 15, soNgayHanThanhToan: 5 },
+      owner.token,
+    );
+    assert.equal(houseRes.status, 201);
+    const maNhaTro = Number(houseRes.data.maNhaTro);
+
+    const roomRes = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      { tenPhong: 'X1', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2_000_000 },
+      owner.token,
+    );
+    assert.equal(roomRes.status, 201);
+    const maPhong = (roomRes.data.danhSachPhong as Array<{ maPhong: number }>)[0]!.maPhong;
+
+    const hd = await prisma.hopDong.create({
+      data: {
+        maPhong,
+        ngayBatDau: new Date('2026-10-01'),
+        ngayKetThuc: new Date('2027-10-01'),
+        giaThue: 2_000_000,
+        tienCoc: 2_000_000,
+        trangThai: 'DA_THANH_LY',
+        ngayChamDut: new Date('2026-11-30'),
+      },
+    });
+    const inv = await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: hd.maHopDong,
+        loaiPhieu: 'THANH_LY',
+        kyThang: '2026-11',
+        trangThai: 'DA_PHAT_HANH',
+      },
+    });
+    const tt = await prisma.thanhToan.create({
+      data: {
+        maPhieu: inv.maPhieu,
+        hinhThuc: 'CHUYEN_KHOAN',
+        soTien: 2_000_000,
+        trangThai: 'DA_XAC_NHAN',
+        thoiDiemXacNhan: new Date('2026-11-30'),
+      },
+    });
+    const bankTx = await prisma.giaoDichNganHang.create({
+      data: {
+        maTaiKhoan: owner.tk.maTaiKhoan,
+        maThanhToan: tt.maThanhToan,
+        maGiaoDichNganHang: 'BANK-HOUSE-DEL-01',
+        soTien: 2_000_000,
+        thoiDiemGiaoDich: new Date('2026-11-30'),
+        noiDungChuyenKhoan: 'TT nha tro xoa',
+        trangThaiDoiChieu: 'DA_KHOP',
+      },
+    });
+    await prisma.khoanThuChi.create({
+      data: {
+        maNhaTro,
+        loai: 'CHI',
+        noiDung: 'Sửa ống nước trước khi xóa',
+        soTien: 120_000,
+        ngayPhatSinh: new Date('2026-11-15'),
+      },
+    });
+    await prisma.thongBao.create({
+      data: {
+        maNhaTro,
+        loaiThongBao: 'CHUNG',
+        tieuDe: 'Thông báo cũ',
+        noiDung: 'Sẽ xóa theo nhà trọ',
+        nguoiNhan: { create: [{ maTaiKhoan: owner.tk.maTaiKhoan }] },
+      },
+    });
+
+    const delHouse = await apiJson(baseUrl, 'DELETE', `/api/nha-tro/${maNhaTro}`, undefined, owner.token);
+    assert.equal(delHouse.status, 200);
+    assert.equal(delHouse.data.ok, true);
+
+    assert.equal(await prisma.nhaTro.findUnique({ where: { maNhaTro } }), null);
+    assert.equal(await prisma.khoanThuChi.count({ where: { maNhaTro } }), 0);
+    assert.equal(await prisma.thongBao.count({ where: { maNhaTro } }), 0);
+
+    const bankTxAfter = await prisma.giaoDichNganHang.findUnique({
+      where: { maGiaoDich: bankTx.maGiaoDich },
+    });
+    assert.ok(bankTxAfter);
+    assert.equal(bankTxAfter.maThanhToan, null);
   });
 });

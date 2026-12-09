@@ -16,6 +16,22 @@ import {
 } from '@/lib/operations-api';
 import { parseNonNegativeInt } from '@/lib/property-api';
 
+const EXPENSE_SUGGESTIONS = [
+  'Tiền mạng tổng',
+  'Rác thải',
+  'Điện hành lang',
+  'Sửa chữa chung',
+  'Bảo trì thiết bị',
+  'Vệ sinh chung',
+];
+
+const INCOME_SUGGESTIONS = [
+  'Thu bồi thường',
+  'Phí gửi xe thêm',
+  'Thu tiền phế liệu',
+  'Thu khác',
+];
+
 function AddThuChiContent({
   maNhaTro,
   editingItem,
@@ -125,6 +141,25 @@ function AddThuChiContent({
         editable={!saving}
       />
 
+      {!editingItem ? (
+        <View style={styles.fieldGroup}>
+          <Text style={styles.suggestionHint}>Gợi ý nhanh</Text>
+          <View style={styles.chipRow}>
+            {(loai === LoaiKhoanThuChi.CHI ? EXPENSE_SUGGESTIONS : INCOME_SUGGESTIONS).map(
+              (suggestion) => (
+                <Chip
+                  key={suggestion}
+                  label={suggestion}
+                  selected={noiDung.trim() === suggestion}
+                  disabled={saving}
+                  onPress={() => setNoiDung(suggestion)}
+                />
+              ),
+            )}
+          </View>
+        </View>
+      ) : null}
+
       <TextField
         label="Số tiền (đồng) *"
         money
@@ -197,5 +232,6 @@ const styles = StyleSheet.create({
   },
   fieldGroup: { gap: space.small },
   label: { fontSize: font.body, fontWeight: '600', color: color.text },
+  suggestionHint: { fontSize: font.label, fontWeight: '600', color: color.subtle },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.small },
 });

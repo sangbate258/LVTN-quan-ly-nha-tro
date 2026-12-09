@@ -12,6 +12,7 @@ import {
 } from '@/lib/billing-api';
 import { formatDateTimeVi } from '@/lib/contract-api';
 import { formatTenPhongDisplay } from '@/lib/property-api';
+import { STATUS_TONES } from '@/lib/theme';
 
 import { thuPhiViewStyles as styles } from './styles';
 
@@ -37,10 +38,7 @@ export function DoiSoatTabView({
       <SectionHeader title={`Báo chuyển khoản chờ duyệt (${pendingReports.length})`} />
 
       {pendingReports.length === 0 ? (
-        <EmptyBox
-          title="Không có báo chuyển khoản chờ duyệt"
-          description="Khi Khách thuê gửi ảnh chứng từ báo đã chuyển khoản, yêu cầu sẽ hiển thị tại đây."
-        />
+        <EmptyBox title="Không có báo chuyển khoản chờ duyệt" />
       ) : (
         pendingReports.map((rep) => (
           <Card key={rep.maThanhToan} onPress={() => onReviewReport(rep)}>
@@ -57,9 +55,7 @@ export function DoiSoatTabView({
               <StatusBadge
                 meta={{
                   label: 'Chờ duyệt',
-                  bg: '#FFFBEB',
-                  border: '#FDE68A',
-                  text: '#B45309',
+                  ...STATUS_TONES.warning,
                 }}
               />
             </View>
@@ -68,8 +64,8 @@ export function DoiSoatTabView({
       )}
 
       <SectionHeader
-        title="Giao dịch ngân hàng (tài khoản Chủ trọ)"
-        subtitle="Dùng chung cho mọi nhà trọ bạn quản lý"
+        title="Giao dịch ngân hàng"
+        subtitle={houseCount >= 2 ? 'Dùng chung cho tất cả nhà trọ' : undefined}
       />
 
       <ScrollView
@@ -87,18 +83,18 @@ export function DoiSoatTabView({
           selected={doiChieuFilter === TrangThaiDoiChieu.DA_KHOP}
           onPress={() => onSelectFilter(TrangThaiDoiChieu.DA_KHOP)}
         />
-        <Chip
-          label={`Không ghi nhận (${bankTxData?.demTrangThai.KHONG_GHI_NHAN ?? 0})`}
-          selected={doiChieuFilter === TrangThaiDoiChieu.KHONG_GHI_NHAN}
-          onPress={() => onSelectFilter(TrangThaiDoiChieu.KHONG_GHI_NHAN)}
-        />
+        {(bankTxData?.demTrangThai.KHONG_GHI_NHAN ?? 0) > 0 ||
+        doiChieuFilter === TrangThaiDoiChieu.KHONG_GHI_NHAN ? (
+          <Chip
+            label={`Không ghi nhận (${bankTxData?.demTrangThai.KHONG_GHI_NHAN ?? 0})`}
+            selected={doiChieuFilter === TrangThaiDoiChieu.KHONG_GHI_NHAN}
+            onPress={() => onSelectFilter(TrangThaiDoiChieu.KHONG_GHI_NHAN)}
+          />
+        ) : null}
       </ScrollView>
 
       {!bankTxData || bankTxData.danhSach.length === 0 ? (
-        <EmptyBox
-          title="Chưa có giao dịch trong nhóm này"
-          description="Các giao dịch tiền vào từ Webhook SePay sẽ được phân loại tự động tại đây."
-        />
+        <EmptyBox title="Chưa có giao dịch trong nhóm này" />
       ) : (
         bankTxData.danhSach.map((gd) => (
           <Card

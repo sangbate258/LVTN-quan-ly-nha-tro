@@ -26,6 +26,7 @@ import {
   type WebhookConfigDto,
   type WebhookConnectDto,
 } from '@/lib/property-api';
+import { STATUS_TONES } from '@/lib/theme';
 
 function WebhookCopyButton({
   label,
@@ -163,34 +164,6 @@ export default function WebhookScreen() {
     <Screen title="Kết nối biến động số dư" hideTitle>
       <InfoBanner message="Kết nối biến động số dư để tự động gạch nợ khi khách chuyển khoản" />
 
-      <Card>
-        <SectionHeader title="Hướng dẫn SePay" />
-        <Link
-          href="https://docs.sepay.vn/dang-ky-sepay.html"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={styles.guideLink}
-        >
-          Đăng ký tài khoản SePay
-        </Link>
-        <Link
-          href="https://docs.sepay.vn/tich-hop-webhooks.html"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={styles.guideLink}
-        >
-          Cài đặt webhook trên SePay
-        </Link>
-        <Body>
-          Trong SePay, chọn Tiền vào, định dạng JSON và xác thực bằng API Key. Dán URL nhận Webhook
-          và API key Webhook do app cấp.
-        </Body>
-        <Body>
-          Sau khi lưu webhook trên SePay, mở menu ⋮ và chọn Gửi thử. Khi SePay báo thành công,
-          quay lại đây và bấm Hoàn tất.
-        </Body>
-      </Card>
-
       {!config.daThietLapNganHang ? (
         <View style={styles.gap}>
           <InfoBanner
@@ -211,15 +184,11 @@ export default function WebhookScreen() {
                   config.daKetNoi
                     ? {
                         label: 'Đã kết nối',
-                        bg: '#ECFDF5',
-                        border: '#A7F3D0',
-                        text: '#047857',
+                        ...STATUS_TONES.success,
                       }
                     : {
                         label: 'Chưa kết nối',
-                        bg: '#F1F5F9',
-                        border: '#CBD5E1',
-                        text: '#334155',
+                        ...STATUS_TONES.neutral,
                       }
                 }
               />
@@ -268,20 +237,21 @@ export default function WebhookScreen() {
                 }}
               />
             </Card>
-          ) : null}
-
-          <Button
-            title={
-              config.daKetNoi
-                ? 'Tạo lại khóa xác thực Webhook'
-                : 'Kết nối thông báo biến động số dư'
-            }
-            disabled={busy}
-            onPress={() => {
-              setActionError('');
-              setReAuthMode('connect');
-            }}
-          />
+          ) : (
+            <Button
+              title={
+                config.daKetNoi
+                  ? 'Tạo lại khóa xác thực Webhook'
+                  : 'Kết nối thông báo biến động số dư'
+              }
+              secondary={config.daKetNoi}
+              disabled={busy}
+              onPress={() => {
+                setActionError('');
+                setReAuthMode('connect');
+              }}
+            />
+          )}
 
           {config.daKetNoi ? (
             <Button
@@ -296,6 +266,34 @@ export default function WebhookScreen() {
           ) : null}
         </View>
       )}
+
+      <Card>
+        <SectionHeader title="Hướng dẫn SePay" />
+        <Link
+          href="https://docs.sepay.vn/dang-ky-sepay.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={styles.guideLink}
+        >
+          Đăng ký tài khoản SePay
+        </Link>
+        <Link
+          href="https://docs.sepay.vn/tich-hop-webhooks.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={styles.guideLink}
+        >
+          Cài đặt webhook trên SePay
+        </Link>
+        <Body>
+          Trong SePay, chọn Tiền vào, định dạng JSON và xác thực bằng API Key. Dán URL nhận Webhook
+          và API key Webhook do app cấp.
+        </Body>
+        <Body>
+          Sau khi lưu webhook trên SePay, mở menu ⋮ và chọn Gửi thử. Khi SePay báo thành công,
+          quay lại đây và bấm Hoàn tất.
+        </Body>
+      </Card>
 
       <ConfirmDialog
         visible={confirmDisconnect}

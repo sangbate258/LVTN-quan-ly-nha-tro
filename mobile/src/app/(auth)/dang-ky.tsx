@@ -39,7 +39,7 @@ export default function RegisterScreen() {
     if (!hoTen.trim()) return setError('Họ tên không được để trống.');
     if (!/^0\d{9}$/.test(phone)) return setError('Số điện thoại không hợp lệ.');
     if (!matKhau.trim() ||
-        matKhau.length < AUTH_LIMITS.PASSWORD_MIN_LENGTH || matKhau.length > AUTH_LIMITS.PASSWORD_MAX_LENGTH) {
+      matKhau.length < AUTH_LIMITS.PASSWORD_MIN_LENGTH || matKhau.length > AUTH_LIMITS.PASSWORD_MAX_LENGTH) {
       return setError(`Mật khẩu phải có từ ${AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến ${AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.`);
     }
     if (matKhau !== xacNhanMatKhau) return setError('Mật khẩu xác nhận không khớp.');
@@ -70,7 +70,7 @@ export default function RegisterScreen() {
           return;
         }
         if (error instanceof ApiError &&
-            ['SO_DIEN_THOAI_DA_LA_CHU_TRO', 'DA_CO_VAI_TRO_CHU_TRO'].includes(error.code)) {
+          ['SO_DIEN_THOAI_DA_LA_CHU_TRO', 'DA_CO_VAI_TRO_CHU_TRO'].includes(error.code)) {
           setExistingLandlord(true);
         }
         throw error;
@@ -141,7 +141,7 @@ export default function RegisterScreen() {
             />
             <TextField
               label="Số điện thoại"
-              placeholder="Nhập số điện thoại (10 số)"
+              placeholder="Nhập số điện thoại"
               autoComplete="tel"
               keyboardType="phone-pad"
               value={soDienThoai}

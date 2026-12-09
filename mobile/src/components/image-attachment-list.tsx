@@ -150,6 +150,7 @@ function ImageViewerSurface({
           source={{ uri: currentUri }}
           contentFit="contain"
           style={styles.viewerImage}
+          accessibilityLabel={`Ảnh đính kèm ${safeIndex + 1} trên ${total}`}
         />
       </View>
 
@@ -519,6 +520,7 @@ export function ImageAttachmentList({
                   source={{ uri: resolveUploadUrl(p) }}
                   contentFit="cover"
                   style={styles.thumbImg}
+                  accessibilityLabel={`Ảnh đính kèm ${idx + 1}`}
                 />
               </Pressable>
               {editable && onChange ? (
@@ -580,12 +582,6 @@ export function ImageAttachmentList({
             </View>
           </View>
         )
-      ) : null}
-
-      {editable && onChange && maxImages > 1 ? (
-        <Text style={styles.hint}>
-          Đính kèm tối đa {maxImages} ảnh (có thể chọn nhiều ảnh cùng lúc).
-        </Text>
       ) : null}
 
       <ImageViewerModal

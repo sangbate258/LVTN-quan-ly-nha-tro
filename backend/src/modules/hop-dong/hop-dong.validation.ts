@@ -1,4 +1,10 @@
-import { BILLING_CONFIG, HOP_DONG_CONFIG, TrangThaiHopDong } from '@lvtn/shared';
+import {
+  BILLING_CONFIG,
+  HOP_DONG_CONFIG,
+  LoaiYeuCauThanhVien,
+  TrangThaiDuyet,
+  TrangThaiHopDong,
+} from '@lvtn/shared';
 import { z } from 'zod';
 import { isValidIsoDateOnly } from '../../lib/date.js';
 import { isValidUploadPath, type UploadFolder } from '../../lib/upload.js';
@@ -7,6 +13,7 @@ import {
   isoDateOnlySchema,
   optionalTrimmedText,
   positiveId,
+  trimmedRequired,
 } from '../../lib/validation.js';
 import { hoTenSchema, normalizePhone } from '../tai-khoan/auth.validation.js';
 
@@ -258,3 +265,60 @@ export const updateBanGiaoNhanSchema = z
 export type CreateHopDongInput = z.infer<typeof createHopDongSchema>;
 export type UpdateHopDongInput = z.infer<typeof updateHopDongSchema>;
 export type UpdateBanGiaoNhanInput = z.infer<typeof updateBanGiaoNhanSchema>;
+
+export const listYeuCauThanhVienQuerySchema = z.object({
+  trangThai: z.preprocess(
+    emptyToUndefined,
+    z.nativeEnum(TrangThaiDuyet, { error: 'Trạng thái duyệt không hợp lệ.' }).optional(),
+  ),
+});
+
+export const createYeuCauThanhVienSchema = z
+  .object({
+    loaiYeuCau: z.nativeEnum(LoaiYeuCauThanhVien, {
+      error: 'Loại yêu cầu thành viên không hợp lệ.',
+    }),
+    maThanhVienMucTieu: positiveId('Mã thành viên mục tiêu').optional(),
+    hoTen: hoTenSchema,
+    soDienThoai: optionalPhoneSchema,
+    ngaySinh: optionalIsoDateOnlySchema('Ngày sinh'),
+    soGiayTo: optionalTrimmedText(HOP_DONG_CONFIG.SO_GIAY_TO_MAX_LENGTH, 'Số giấy tờ'),
+    queQuan: optionalTrimmedText(HOP_DONG_CONFIG.QUE_QUAN_MAX_LENGTH, 'Quê quán'),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.loaiYeuCau === LoaiYeuCauThanhVien.SUA && !data.maThanhVienMucTieu) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['maThanhVienMucTieu'],
+        message: 'Vui lòng chọn thành viên cần đề xuất chỉnh sửa.',
+      });
+    }
+    if (data.loaiYeuCau === LoaiYeuCauThanhVien.THEM && data.maThanhVienMucTieu !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['maThanhVienMucTieu'],
+        message: 'Yêu cầu thêm thành viên không được chọn thành viên mục tiêu.',
+      });
+    }
+  });
+
+export const approveYeuCauThanhVienSchema = z
+  .object({
+    xacNhanVuotSoNguoi: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export const rejectYeuCauThanhVienSchema = z
+  .object({
+    lyDoTuChoi: trimmedRequired(
+      HOP_DONG_CONFIG.LY_DO_MAX_LENGTH,
+      'Vui lòng nhập lý do từ chối.',
+      `Lý do từ chối tối đa ${HOP_DONG_CONFIG.LY_DO_MAX_LENGTH} ký tự.`,
+    ),
+  })
+  .strict();
+
+export type CreateYeuCauThanhVienInput = z.infer<typeof createYeuCauThanhVienSchema>;
+export type ApproveYeuCauThanhVienInput = z.infer<typeof approveYeuCauThanhVienSchema>;
+export type RejectYeuCauThanhVienInput = z.infer<typeof rejectYeuCauThanhVienSchema>;

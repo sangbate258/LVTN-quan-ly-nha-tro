@@ -38,6 +38,7 @@ export default function TaoThongBaoScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const reqIdRef = useRef(0);
+  const submittingRef = useRef(false);
 
   const isStale = selectedHouseId !== null && settledHouseId !== selectedHouseId;
   const effectiveLoading = houseLoading
@@ -115,7 +116,7 @@ export default function TaoThongBaoScreen() {
   }
 
   async function handleSend() {
-    if (selectedHouseId === null || submitting) return;
+    if (selectedHouseId === null || submittingRef.current || submitting) return;
     setSubmitError('');
 
     const title = tieuDe.trim();
@@ -133,6 +134,7 @@ export default function TaoThongBaoScreen() {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       await sendThongBaoChung(request, selectedHouseId, {
@@ -145,6 +147,7 @@ export default function TaoThongBaoScreen() {
     } catch (err) {
       setSubmitError(errorMessage(err));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -170,7 +173,6 @@ export default function TaoThongBaoScreen() {
       {!effectiveLoading && !houseLoading && !visibleError && selectedHouse === null ? (
         <EmptyBox
           title="Chưa có nhà trọ"
-          description="Vui lòng tạo nhà trọ trước."
           actionTitle="Tạo nhà trọ"
           onAction={() => router.push('/nha-tro/them')}
         />

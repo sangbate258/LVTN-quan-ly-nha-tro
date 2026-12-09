@@ -12,13 +12,7 @@ import {
   verifyRefreshToken,
   verifyResetToken,
 } from '../../lib/jwt.js';
-import {
-  assertPasswordAttemptAllowed,
-  hashPassword,
-  recordPasswordFailure,
-  resetPasswordFailures,
-  verifyPassword,
-} from '../../lib/password.js';
+import { hashPassword, verifyPassword } from '../../lib/password.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { issueOtp, verifyAndConsumeOtpInTx } from './otp.service.js';
 import {
@@ -191,18 +185,13 @@ export async function requestRegisterOtp(input: {
 }
 
 export async function upgradeLandlord(input: { soDienThoai: string; matKhauHienTai: string }) {
-  const throttleKey = `login:${input.soDienThoai}`;
-  assertPasswordAttemptAllowed(throttleKey);
-
   const tk = await prisma.taiKhoan.findUnique({
     where: { soDienThoai: input.soDienThoai },
   });
 
   if (!tk || !(await verifyPassword(input.matKhauHienTai, tk.matKhau))) {
-    recordPasswordFailure(throttleKey);
     throw new AppError(401, 'THONG_TIN_DANG_NHAP_KHONG_DUNG', 'Số điện thoại hoặc mật khẩu không đúng.');
   }
-  resetPasswordFailures(throttleKey);
 
   if (tk.laChuTro) {
     throw new AppError(
@@ -420,18 +409,13 @@ export async function resendOtp(input: { otpToken: string }) {
 }
 
 export async function login(input: { soDienThoai: string; matKhau: string; vaiTroGanNhat?: VaiTro }) {
-  const throttleKey = `login:${input.soDienThoai}`;
-  assertPasswordAttemptAllowed(throttleKey);
-
   const tk = await prisma.taiKhoan.findUnique({
     where: { soDienThoai: input.soDienThoai },
   });
 
   if (!tk || !(await verifyPassword(input.matKhau, tk.matKhau))) {
-    recordPasswordFailure(throttleKey);
     throw new AppError(401, 'THONG_TIN_DANG_NHAP_KHONG_DUNG', 'Số điện thoại hoặc mật khẩu không đúng.');
   }
-  resetPasswordFailures(throttleKey);
 
   if (!tk.daXacMinhSoDienThoai) {
     const otpMeta = await issueOtp(tk.soDienThoai, MucDichOtp.XAC_MINH);
@@ -488,7 +472,7 @@ export async function refreshSession(input: { refreshToken: string; vaiTro?: Vai
 }
 
 export async function logout(maTaiKhoan: number) {
-  await prisma.taiKhoan.update({
+  await prisma.taiKhoan.updateMany({
     where: { maTaiKhoan },
     data: { maThietBiNhanThongBao: null },
   });

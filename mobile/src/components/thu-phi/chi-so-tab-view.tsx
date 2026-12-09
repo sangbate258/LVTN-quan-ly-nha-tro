@@ -1,8 +1,11 @@
+import { TrangThaiDuyet } from '@lvtn/shared';
 import { Text, View } from 'react-native';
 
+import { Button } from '@/components/auth-ui';
 import { Card, EmptyBox, SectionHeader, StatusBadge } from '@/components/property-ui';
 import { formatKyThangVi, type ChiSoListItemDto } from '@/lib/billing-api';
 import { formatTenPhongDisplay } from '@/lib/property-api';
+import { STATUS_TONES } from '@/lib/theme';
 
 import { thuPhiViewStyles as styles } from './styles';
 
@@ -10,18 +13,33 @@ export function ChiSoTabView({
   kyThang,
   items,
   onOpenRoom,
+  onOpenBatch,
 }: {
   kyThang: string;
   items: ChiSoListItemDto[];
   onOpenRoom: (item: ChiSoListItemDto) => void;
+  onOpenBatch?: () => void;
 }) {
   const closedMeterCount = items.filter((i) => i.daChot).length;
+  const pendingCount = items.filter(
+    (i) => i.banGhi?.trangThai === TrangThaiDuyet.CHO_DUYET,
+  ).length;
+  const editableCount = items.filter((i) => !i.banGhi || i.banGhi.coTheSua).length;
 
   return (
     <View style={styles.sectionStack}>
       <SectionHeader
         title={`Chốt chỉ số ${formatKyThangVi(kyThang)}`}
-        subtitle={`Đã chốt ${closedMeterCount}/${items.length} phòng dùng công tơ`}
+        subtitle={
+          items.length > 0
+            ? `Đã chốt ${closedMeterCount}/${items.length} phòng dùng công tơ${pendingCount > 0 ? ` · ${pendingCount} chờ duyệt` : ''}`
+            : undefined
+        }
+        right={
+          onOpenBatch && items.length >= 2 && editableCount > 0 ? (
+            <Button title="Chốt hàng loạt" variant="soft" compact onPress={onOpenBatch} />
+          ) : undefined
+        }
       />
 
       {items.length === 0 ? (
@@ -45,30 +63,44 @@ export function ChiSoTabView({
               </View>
               <StatusBadge
                 meta={
-                  item.daChot
+                  item.banGhi?.trangThai === TrangThaiDuyet.CHO_DUYET
                     ? {
-                        label: 'Đã chốt',
-                        bg: '#ECFDF5',
-                        border: '#A7F3D0',
-                        text: '#047857',
+                        label: 'Khách gửi · Chờ duyệt',
+                        ...STATUS_TONES.info,
                       }
-                    : {
-                        label: 'Chưa chốt',
-                        bg: '#FFFBEB',
-                        border: '#FDE68A',
-                        text: '#B45309',
-                      }
+                    : item.banGhi?.trangThai === TrangThaiDuyet.TU_CHOI
+                      ? {
+                          label: 'Đã từ chối',
+                          ...STATUS_TONES.error,
+                        }
+                      : item.daChot
+                        ? {
+                            label: 'Đã chốt',
+                            ...STATUS_TONES.success,
+                          }
+                        : {
+                            label: 'Chưa chốt',
+                            ...STATUS_TONES.warning,
+                          }
                 }
               />
             </View>
 
-            {item.canDien ? (
+            {item.banGhi?.trangThai === TrangThaiDuyet.CHO_DUYET && item.banGhi.tenNguoiGui ? (
+              <Text style={styles.infoHint}>
+                Khách gửi: {item.banGhi.tenNguoiGui} (chạm để duyệt / sửa)
+              </Text>
+            ) : item.banGhi?.trangThai === TrangThaiDuyet.TU_CHOI && item.banGhi.lyDoTuChoi ? (
+              <Text style={styles.overdueText}>Từ chối: {item.banGhi.lyDoTuChoi}</Text>
+            ) : null}
+
+            {item.canDien || item.banGhi?.chiSoDien != null ? (
               <Text style={styles.meterLine}>
                 Điện: kỳ trước {item.chiSoDienTruoc ?? '—'} → kỳ này{' '}
                 {item.banGhi?.chiSoDien ?? 'chưa chốt'}
               </Text>
             ) : null}
-            {item.canNuoc ? (
+            {item.canNuoc || item.banGhi?.chiSoNuoc != null ? (
               <Text style={styles.meterLine}>
                 Nước: kỳ trước {item.chiSoNuocTruoc ?? '—'} → kỳ này{' '}
                 {item.banGhi?.chiSoNuoc ?? 'chưa chốt'}

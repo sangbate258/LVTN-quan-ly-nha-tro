@@ -3,25 +3,37 @@ import {
   LoaiDichVu,
   LoaiDoiTuongNhatKy,
   LoaiGhiNhanChiSo,
+  LoaiPhieu,
+  LoaiThongBao,
   TrangThaiDichVu,
+  TrangThaiDuyet,
   TrangThaiHopDong,
   TrangThaiPhieuBaoPhi,
+  compareKhuDayNatural,
   formatTenPhongDisplay,
 } from '@lvtn/shared';
-import type { ChiSoDienNuoc } from '../../../generated/prisma/client.js';
+import { Prisma, type ChiSoDienNuoc } from '../../../generated/prisma/client.js';
 import {
+  addMonthsKyThang,
   dateToIsoDateOnly,
   formatKyThangVi,
   isoDateOnlyToDate,
   todayVietnamDateOnly,
 } from '../../lib/date.js';
 import { AppError } from '../../lib/errors.js';
-import { prisma, type DbClient } from '../../lib/prisma.js';
-import { normalizeMeterImages, toDbMeterImages } from '../../lib/upload.js';
+import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
+import { normalizeMeterImages, safeUnlinkUploadFiles, toDbMeterImages } from '../../lib/upload.js';
 import { compareNatural } from '../../lib/validation.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
+import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
+import type {
+  ApproveChiSoInput,
+  BatchUpsertChiSoInput,
+  RejectChiSoInput,
+  SubmitTenantChiSoInput,
+} from './chi-so.validation.js';
 
-function getContractMinMeterMonth(hd: { ngayBatDau: Date; ngayTao: Date }): string {
+export function getContractMinMeterMonth(hd: { ngayBatDau: Date; ngayTao: Date }): string {
   const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
   const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
   return startMonth < entryMonth ? entryMonth : startMonth;
@@ -62,15 +74,26 @@ async function resolveRoomMeterCapabilities(tx: DbClient, maPhong: number) {
       dichVuHopDong: {
         include: { dichVu: true },
       },
+      phieuBaoPhi: {
+        where: { loaiPhieu: LoaiPhieu.THANH_LY },
+        select: { maPhieu: true },
+        take: 1,
+      },
     },
   });
 
   if (!hd) {
-    return { activeContract: null, canDien: false, canNuoc: false };
+    return {
+      activeContract: null,
+      hasLiquidationInvoice: false,
+      canDien: false,
+      canNuoc: false,
+    };
   }
 
   return {
     activeContract: hd,
+    hasLiquidationInvoice: hd.phieuBaoPhi.length > 0,
     ...resolveServiceMeterCapabilities(hd.dichVuHopDong),
   };
 }
@@ -82,11 +105,8 @@ export interface PrevNextMeterOptions {
   minContractMonth?: string;
 }
 
-/** Tách chuỗi bản ghi công tơ của một phòng thành từng phân đoạn hợp đồng độc lập. */
-export function selectContractMeterSegment(
-  allRows: ChiSoDienNuoc[],
-  options: PrevNextMeterOptions = {},
-): ChiSoDienNuoc[] {
+/** Tách toàn bộ bản ghi công tơ của một phòng thành từng phân đoạn hợp đồng theo trình tự ghi. */
+function splitRoomMeterSegments(allRows: ChiSoDienNuoc[]): ChiSoDienNuoc[][] {
   const chronological = [...allRows].sort((a, b) => a.maChiSo - b.maChiSo);
 
   const segments: ChiSoDienNuoc[][] = [];
@@ -114,6 +134,16 @@ export function selectContractMeterSegment(
   if (current.length > 0) {
     segments.push(current);
   }
+  return segments;
+}
+
+/** Tách chuỗi bản ghi công tơ của một phòng thành từng phân đoạn hợp đồng độc lập. */
+export function selectContractMeterSegment(
+  allRows: ChiSoDienNuoc[],
+  options: PrevNextMeterOptions = {},
+): ChiSoDienNuoc[] {
+  const chronological = [...allRows].sort((a, b) => a.maChiSo - b.maChiSo);
+  const segments = splitRoomMeterSegments(allRows);
 
   let selected: ChiSoDienNuoc[] | undefined;
   if (options.targetMaChiSo !== undefined) {
@@ -129,7 +159,13 @@ export function selectContractMeterSegment(
           lastOlderIdx = i;
         }
       }
-      const afterOlder = lastOlderIdx >= 0 ? chronological.slice(lastOlderIdx + 1) : chronological;
+      const firstNewerIdx = chronological.findIndex(
+        (r, idx) => idx > lastOlderIdx && r.maHopDong !== null && r.maHopDong > options.targetHopDongId!,
+      );
+      const afterOlder = chronological.slice(
+        lastOlderIdx + 1,
+        firstNewerIdx >= 0 ? firstNewerIdx : undefined,
+      );
       selected = afterOlder.filter((row) =>
         row.maHopDong !== null ? row.maHopDong === options.targetHopDongId : true,
       );
@@ -145,6 +181,7 @@ export function selectContractMeterSegment(
     }
     if (
       options.minContractMonth &&
+      (!options.targetHopDongId || row.maHopDong !== options.targetHopDongId) &&
       row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY &&
       row.kyThang !== null &&
       row.kyThang < options.minContractMonth
@@ -271,7 +308,11 @@ export function computePrevNextFromRows(
       row,
       effectiveMonth: getEffectiveMeterMonth(row),
     }))
-    .filter(({ effectiveMonth }) => effectiveMonth > kyThang)
+    .filter(({ row, effectiveMonth }) =>
+      row.loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG
+        ? effectiveMonth >= kyThang
+        : effectiveMonth > kyThang,
+    )
     .sort((a, b) => {
       if (a.effectiveMonth !== b.effectiveMonth) {
         return a.effectiveMonth.localeCompare(b.effectiveMonth);
@@ -299,7 +340,10 @@ export async function resolvePreviousAndNextReadingsInTx(
   chiSoNuocSau: number | null;
 }> {
   const allRows = await tx.chiSoDienNuoc.findMany({
-    where: { maPhong },
+    where: {
+      maPhong,
+      trangThai: TrangThaiDuyet.DA_DUYET,
+    },
     orderBy: [{ ngayGhi: 'desc' }, { maChiSo: 'desc' }],
   });
 
@@ -323,7 +367,11 @@ async function isChiSoLockedByIssuedInvoice(tx: DbClient, maChiSo: number): Prom
   return count > 0;
 }
 
-function serializeChiSoRow(row: ChiSoDienNuoc, coTheSua: boolean) {
+type ChiSoWithSender = ChiSoDienNuoc & {
+  nguoiGui?: { hoTen: string } | null;
+};
+
+function serializeChiSoRow(row: ChiSoWithSender, coTheSua: boolean) {
   return {
     maChiSo: row.maChiSo,
     maPhong: row.maPhong,
@@ -335,7 +383,206 @@ function serializeChiSoRow(row: ChiSoDienNuoc, coTheSua: boolean) {
     chiSoNuoc: row.chiSoNuoc,
     hinhAnhDien: normalizeMeterImages(row.hinhAnhDien),
     hinhAnhNuoc: normalizeMeterImages(row.hinhAnhNuoc),
+    trangThai: row.trangThai as TrangThaiDuyet,
+    maNguoiGui: row.maNguoiGui,
+    tenNguoiGui: row.nguoiGui?.hoTen ?? null,
+    lyDoTuChoi: row.lyDoTuChoi,
+    thoiDiemDuyet: row.thoiDiemDuyet ? row.thoiDiemDuyet.toISOString() : null,
     coTheSua,
+  };
+}
+
+export interface ChiSoHistoryItemDto {
+  maChiSo: number;
+  maPhong: number;
+  maHopDong: number | null;
+  loaiGhiNhan: LoaiGhiNhanChiSo;
+  kyThang: string | null;
+  ngayGhi: string;
+  chiSoDien: number | null;
+  chiSoNuoc: number | null;
+  chiSoDienTruoc: number | null;
+  chiSoNuocTruoc: number | null;
+  tieuThuDien: number | null;
+  tieuThuNuoc: number | null;
+  hinhAnhDien: string[];
+  hinhAnhNuoc: string[];
+  trangThai: TrangThaiDuyet;
+  maNguoiGui: number | null;
+  tenNguoiGui: string | null;
+  lyDoTuChoi: string | null;
+  thoiDiemDuyet: string | null;
+  coTheSua: boolean;
+}
+
+function getMeterHistoryOrderRank(loaiGhiNhan: string): number {
+  if (loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) return 0;
+  if (loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG) return 2;
+  return 1;
+}
+
+function computeSegmentHistory(
+  segmentRows: ChiSoWithSender[],
+  lockedIds: ReadonlySet<number>,
+  allowEdit: boolean,
+): ChiSoHistoryItemDto[] {
+  const ordered = [...segmentRows].sort((a, b) => {
+    const rankDiff =
+      getMeterHistoryOrderRank(a.loaiGhiNhan) - getMeterHistoryOrderRank(b.loaiGhiNhan);
+    if (rankDiff !== 0) return rankDiff;
+    const monthA = getEffectiveMeterMonth(a);
+    const monthB = getEffectiveMeterMonth(b);
+    if (monthA !== monthB) return monthA.localeCompare(monthB);
+    const dateDiff = a.ngayGhi.getTime() - b.ngayGhi.getTime();
+    if (dateDiff !== 0) return dateDiff;
+    return a.maChiSo - b.maChiSo;
+  });
+
+  let prevDien: number | null = null;
+  let prevNuoc: number | null = null;
+
+  return ordered.map((row) => {
+    const isInitial = row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU;
+    const isApproved = row.trangThai === TrangThaiDuyet.DA_DUYET;
+    const chiSoDienTruoc = isInitial || row.chiSoDien === null ? null : prevDien;
+    const chiSoNuocTruoc = isInitial || row.chiSoNuoc === null ? null : prevNuoc;
+    const tieuThuDien =
+      isApproved && chiSoDienTruoc !== null && row.chiSoDien !== null
+        ? row.chiSoDien - chiSoDienTruoc
+        : null;
+    const tieuThuNuoc =
+      isApproved && chiSoNuocTruoc !== null && row.chiSoNuoc !== null
+        ? row.chiSoNuoc - chiSoNuocTruoc
+        : null;
+
+    if (isApproved) {
+      if (row.chiSoDien !== null) prevDien = row.chiSoDien;
+      if (row.chiSoNuoc !== null) prevNuoc = row.chiSoNuoc;
+    }
+
+    const editable =
+      allowEdit &&
+      row.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY &&
+      !lockedIds.has(row.maChiSo);
+
+    return {
+      ...serializeChiSoRow(row, editable),
+      chiSoDienTruoc,
+      chiSoNuocTruoc,
+      tieuThuDien,
+      tieuThuNuoc,
+    };
+  });
+}
+
+function sortHistoryNewestFirst(items: ChiSoHistoryItemDto[]): ChiSoHistoryItemDto[] {
+  return [...items].sort((a, b) => {
+    if (a.ngayGhi !== b.ngayGhi) return b.ngayGhi.localeCompare(a.ngayGhi);
+    const rankDiff =
+      getMeterHistoryOrderRank(b.loaiGhiNhan) - getMeterHistoryOrderRank(a.loaiGhiNhan);
+    if (rankDiff !== 0) return rankDiff;
+    return b.maChiSo - a.maChiSo;
+  });
+}
+
+async function loadLockedChiSoIdSet(recordIds: number[]): Promise<Set<number>> {
+  if (recordIds.length === 0) return new Set();
+  const rows = await prisma.chiTietPhieu.findMany({
+    where: {
+      maChiSo: { in: recordIds },
+      phieuBaoPhi: {
+        trangThai: {
+          in: [
+            TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+            TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
+          ],
+        },
+      },
+    },
+    select: { maChiSo: true },
+    distinct: ['maChiSo'],
+  });
+  return new Set(rows.map((r) => r.maChiSo).filter((id): id is number => id !== null));
+}
+
+export async function listChiSoByPhong(maPhong: number, maTaiKhoan: number) {
+  const phong = await prisma.phong.findUnique({
+    where: { maPhong },
+    include: { nhaTro: { select: { maTaiKhoan: true } } },
+  });
+  if (!phong) {
+    throw new AppError(404, 'KHONG_TIM_THAY_PHONG', 'Không tìm thấy phòng.');
+  }
+  if (phong.nhaTro.maTaiKhoan !== maTaiKhoan) {
+    throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền xem chỉ số phòng này.');
+  }
+
+  const allRows = await prisma.chiSoDienNuoc.findMany({
+    where: { maPhong },
+    include: { nguoiGui: { select: { hoTen: true } } },
+    orderBy: [{ maChiSo: 'asc' }],
+  });
+  if (allRows.length === 0) {
+    return { danhSach: [] as ChiSoHistoryItemDto[] };
+  }
+
+  const lockedIds = await loadLockedChiSoIdSet(allRows.map((r) => r.maChiSo));
+  const items = splitRoomMeterSegments(allRows).flatMap((seg) =>
+    computeSegmentHistory(seg, lockedIds, true),
+  );
+
+  return {
+    danhSach: sortHistoryNewestFirst(items),
+  };
+}
+
+export async function listChiSoByHopDong(maHopDong: number, maTaiKhoan: number) {
+  const contract = await prisma.hopDong.findUnique({
+    where: { maHopDong },
+    include: {
+      phong: { include: { nhaTro: { select: { maTaiKhoan: true } } } },
+      thanhVien: { where: { ngayRoi: null }, select: { maTaiKhoan: true } },
+      phieuBaoPhi: {
+        where: { loaiPhieu: LoaiPhieu.THANH_LY },
+        select: { trangThai: true },
+        orderBy: [{ maPhieu: 'desc' }],
+        take: 1,
+      },
+    },
+  });
+  if (!contract) {
+    throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
+  }
+
+  const isLandlord = contract.phong.nhaTro.maTaiKhoan === maTaiKhoan;
+  const isActiveTenant = contract.thanhVien.some((tv) => tv.maTaiKhoan === maTaiKhoan);
+  if (!isLandlord && !isActiveTenant) {
+    throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền xem chỉ số của hợp đồng này.');
+  }
+
+  const allRows = await prisma.chiSoDienNuoc.findMany({
+    where: { maPhong: contract.maPhong },
+    include: { nguoiGui: { select: { hoTen: true } } },
+    orderBy: [{ maChiSo: 'asc' }],
+  });
+  const scopedRows = selectContractMeterSegment(allRows, {
+    targetHopDongId: maHopDong,
+    minContractMonth: getContractMinMeterMonth(contract),
+  });
+
+  const hasDraftLiquidation =
+    contract.phieuBaoPhi[0]?.trangThai === TrangThaiPhieuBaoPhi.NHAP;
+  const visibleRows =
+    !isLandlord && hasDraftLiquidation
+      ? scopedRows.filter((row) => row.loaiGhiNhan !== LoaiGhiNhanChiSo.TRA_PHONG)
+      : scopedRows;
+
+  const lockedIds = isLandlord
+    ? await loadLockedChiSoIdSet(visibleRows.map((r) => r.maChiSo))
+    : new Set<number>();
+
+  return {
+    danhSach: sortHistoryNewestFirst(computeSegmentHistory(visibleRows, lockedIds, isLandlord)),
   };
 }
 
@@ -365,6 +612,7 @@ export async function listChiSoByNhaTro(
       },
       chiSoDienNuoc: {
         where: { loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY, kyThang },
+        include: { nguoiGui: { select: { hoTen: true } } },
         take: 1,
       },
     },
@@ -374,7 +622,7 @@ export async function listChiSoByNhaTro(
     if (a.khuDay && !b.khuDay) return -1;
     if (!a.khuDay && b.khuDay) return 1;
     if (a.khuDay && b.khuDay) {
-      const cmp = compareNatural(a.khuDay, b.khuDay);
+      const cmp = compareKhuDayNatural(a.khuDay, b.khuDay);
       if (cmp !== 0) return cmp;
     }
     return compareNatural(a.tenPhong, b.tenPhong);
@@ -388,7 +636,7 @@ export async function listChiSoByNhaTro(
   const [allMeterRows, lockedRecordRows] = await Promise.all([
     roomIds.length > 0
       ? prisma.chiSoDienNuoc.findMany({
-          where: { maPhong: { in: roomIds } },
+          where: { maPhong: { in: roomIds }, trangThai: TrangThaiDuyet.DA_DUYET },
           orderBy: [{ ngayGhi: 'desc' }, { maChiSo: 'desc' }],
         })
       : Promise.resolve([]),
@@ -456,13 +704,18 @@ export async function listChiSoByNhaTro(
       canNuoc,
       chiSoDienTruoc: prevNext.chiSoDienTruoc,
       chiSoNuocTruoc: prevNext.chiSoNuocTruoc,
-      daChot: record !== null,
+      daChot: record !== null && record.trangThai === TrangThaiDuyet.DA_DUYET,
       banGhi: record ? serializeChiSoRow(record, coTheSua) : null,
     });
   }
 
+  const soChoDuyet = danhSach.filter(
+    (item) => item.banGhi?.trangThai === TrangThaiDuyet.CHO_DUYET,
+  ).length;
+
   return {
     kyThang,
+    soChoDuyet,
     danhSach,
   };
 }
@@ -504,9 +757,19 @@ export async function createChiSo(
 
     const existing = await tx.chiSoDienNuoc.findFirst({
       where: { maPhong, kyThang: input.kyThang },
-      select: { maChiSo: true },
+      select: {
+        maChiSo: true,
+        loaiGhiNhan: true,
+        trangThai: true,
+        hinhAnhDien: true,
+        hinhAnhNuoc: true,
+      },
     });
-    if (existing) {
+    if (
+      existing &&
+      (existing.trangThai === TrangThaiDuyet.DA_DUYET ||
+        existing.loaiGhiNhan !== LoaiGhiNhanChiSo.DINH_KY)
+    ) {
       throw new AppError(
         409,
         'CHI_SO_KY_DA_CHOT',
@@ -514,12 +777,20 @@ export async function createChiSo(
       );
     }
 
-    const { activeContract, canDien, canNuoc } = await resolveRoomMeterCapabilities(tx, maPhong);
+    const { activeContract, hasLiquidationInvoice, canDien, canNuoc } =
+      await resolveRoomMeterCapabilities(tx, maPhong);
     if (!activeContract) {
       throw new AppError(
         409,
         'PHONG_KHONG_CO_HOP_DONG',
         'Phòng chưa có hợp đồng đang hiệu lực để chốt chỉ số định kỳ.',
+      );
+    }
+    if (hasLiquidationInvoice) {
+      throw new AppError(
+        409,
+        'DA_CO_PHIEU_THANH_LY',
+        'Hợp đồng hiện tại đã có phiếu thanh lý, không thể chốt chỉ số định kỳ.',
       );
     }
     if (!canDien && !canNuoc) {
@@ -556,12 +827,15 @@ export async function createChiSo(
 
     const { chiSoDienTruoc, chiSoNuocTruoc, chiSoDienSau, chiSoNuocSau } =
       await resolvePreviousAndNextReadingsInTx(tx, maPhong, input.kyThang, {
+        ...(existing ? { excludeMaChiSo: existing.maChiSo } : {}),
         targetHopDongId: activeContract.maHopDong,
         minContractMonth: minMonth,
       });
 
     const nextDien = canDien ? input.chiSoDien! : null;
     const nextNuoc = canNuoc ? input.chiSoNuoc! : null;
+    const nextImgDien = canDien ? (input.hinhAnhDien ?? []) : [];
+    const nextImgNuoc = canNuoc ? (input.hinhAnhNuoc ?? []) : [];
 
     assertMeterReadingsInBounds({
       nextDien,
@@ -572,6 +846,34 @@ export async function createChiSo(
       chiSoNuocSau,
     });
 
+    if (existing) {
+      const removedImgs = [
+        ...normalizeMeterImages(existing.hinhAnhDien),
+        ...normalizeMeterImages(existing.hinhAnhNuoc),
+      ].filter((p) => !nextImgDien.includes(p) && !nextImgNuoc.includes(p));
+
+      const updated = await tx.chiSoDienNuoc.update({
+        where: { maChiSo: existing.maChiSo },
+        data: {
+          ngayGhi: isoDateOnlyToDate(ngayGhiStr),
+          chiSoDien: nextDien,
+          chiSoNuoc: nextNuoc,
+          hinhAnhDien: toDbMeterImages(nextImgDien),
+          hinhAnhNuoc: toDbMeterImages(nextImgNuoc),
+          trangThai: TrangThaiDuyet.DA_DUYET,
+          maNguoiGui: null,
+          lyDoTuChoi: null,
+          thoiDiemDuyet: new Date(),
+        },
+        include: { nguoiGui: { select: { hoTen: true } } },
+      });
+
+      if (removedImgs.length > 0) {
+        registerPostCommitHook(() => safeUnlinkUploadFiles(removedImgs));
+      }
+      return serializeChiSoRow(updated, true);
+    }
+
     const created = await tx.chiSoDienNuoc.create({
       data: {
         maPhong,
@@ -581,9 +883,12 @@ export async function createChiSo(
         ngayGhi: isoDateOnlyToDate(ngayGhiStr),
         chiSoDien: nextDien,
         chiSoNuoc: nextNuoc,
-        hinhAnhDien: toDbMeterImages(canDien ? input.hinhAnhDien : []),
-        hinhAnhNuoc: toDbMeterImages(canNuoc ? input.hinhAnhNuoc : []),
+        hinhAnhDien: toDbMeterImages(nextImgDien),
+        hinhAnhNuoc: toDbMeterImages(nextImgNuoc),
+        trangThai: TrangThaiDuyet.DA_DUYET,
+        thoiDiemDuyet: new Date(),
       },
+      include: { nguoiGui: { select: { hoTen: true } } },
     });
 
     return serializeChiSoRow(created, true);
@@ -594,6 +899,7 @@ export async function getChiSoDetail(maChiSo: number, maTaiKhoan: number) {
   const row = await prisma.chiSoDienNuoc.findUnique({
     where: { maChiSo },
     include: {
+      nguoiGui: { select: { hoTen: true } },
       phong: {
         include: {
           nhaTro: { select: { maTaiKhoan: true, tenNhaTro: true } },
@@ -610,9 +916,16 @@ export async function getChiSoDetail(maChiSo: number, maTaiKhoan: number) {
 
   const locked = await isChiSoLockedByIssuedInvoice(prisma, maChiSo);
   const kyThangRef = row.kyThang ?? dateToIsoDateOnly(row.ngayGhi).slice(0, 7);
+  const activeCap = await resolveRoomMeterCapabilities(prisma, row.maPhong);
   const prevNext = await resolvePreviousAndNextReadingsInTx(prisma, row.maPhong, kyThangRef, {
     targetMaChiSo: row.maChiSo,
     excludeMaChiSo: row.maChiSo,
+    ...(activeCap.activeContract
+      ? {
+          targetHopDongId: activeCap.activeContract.maHopDong,
+          minContractMonth: getContractMinMeterMonth(activeCap.activeContract),
+        }
+      : {}),
   });
   const logs = await prisma.nhatKyThayDoi.findMany({
     where: { loaiDoiTuong: LoaiDoiTuongNhatKy.CHI_SO, maDoiTuong: maChiSo },
@@ -690,6 +1003,13 @@ export async function updateChiSo(
         'Chỉ được chỉnh sửa chỉ số chốt định kỳ tại đây.',
       );
     }
+    if (current.trangThai !== TrangThaiDuyet.DA_DUYET) {
+      throw new AppError(
+        409,
+        'CHI_SO_CHUA_DUOC_DUYET',
+        'Chỉ số khách gửi chưa được chốt chính thức. Vui lòng dùng thao tác Duyệt hoặc Từ chối.',
+      );
+    }
 
     if (await isChiSoLockedByIssuedInvoice(tx, maChiSo)) {
       throw new AppError(
@@ -758,7 +1078,15 @@ export async function updateChiSo(
         hinhAnhDien: toDbMeterImages(nextImgDien),
         hinhAnhNuoc: toDbMeterImages(nextImgNuoc),
       },
+      include: { nguoiGui: { select: { hoTen: true } } },
     });
+
+    const removedImgs = [...currImgDien, ...currImgNuoc].filter(
+      (p) => !nextImgDien.includes(p) && !nextImgNuoc.includes(p),
+    );
+    if (removedImgs.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(removedImgs));
+    }
 
     if (JSON.stringify(beforeSnap) !== JSON.stringify(afterSnap)) {
       await tx.nhatKyThayDoi.create({
@@ -774,5 +1102,754 @@ export async function updateChiSo(
     }
 
     return serializeChiSoRow(updated, true);
+  });
+}
+
+export async function upsertChiSoBatch(
+  maNhaTro: number,
+  maTaiKhoan: number,
+  input: BatchUpsertChiSoInput,
+) {
+  const ngayGhiStr = input.ngayGhi ?? todayVietnamDateOnly();
+  const todayVN = todayVietnamDateOnly();
+  if (ngayGhiStr > todayVN) {
+    throw new AppError(400, 'NGAY_GHI_O_TUONG_LAI', 'Ngày ghi chỉ số không được sau ngày hiện tại.');
+  }
+  const currentMonthVN = todayVN.slice(0, 7);
+  if (input.kyThang > currentMonthVN) {
+    throw new AppError(
+      400,
+      'KY_CHI_SO_TUONG_LAI',
+      `Không thể chốt chỉ số cho kỳ tương lai (${formatKyThangVi(input.kyThang)}). Kỳ mới nhất được chốt là ${formatKyThangVi(currentMonthVN)}.`,
+    );
+  }
+
+  const itemByPhong = new Map<number, BatchUpsertChiSoInput['danhSach'][number]>();
+  for (const row of input.danhSach) {
+    if (itemByPhong.has(row.maPhong)) {
+      throw new AppError(
+        400,
+        'TRUNG_PHONG_TRONG_DANH_SACH',
+        'Danh sách gửi lên có phòng bị trùng lặp.',
+      );
+    }
+    itemByPhong.set(row.maPhong, row);
+  }
+  const uniqueIds = Array.from(itemByPhong.keys()).sort((a, b) => a - b);
+
+  return prisma.$transaction(
+    async (tx) => {
+      const houses = await tx.$queryRaw<Array<{ maNhaTro: number; maTaiKhoan: number }>>`
+      SELECT maNhaTro, maTaiKhoan FROM NHATRO WHERE maNhaTro = ${maNhaTro} FOR UPDATE
+    `;
+    const house = houses[0];
+    if (!house) {
+      throw new AppError(404, 'KHONG_TIM_THAY_NHA_TRO', 'Không tìm thấy nhà trọ.');
+    }
+    if (house.maTaiKhoan !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập nhà trọ này.');
+    }
+
+    const lockedRooms = await tx.$queryRaw<Array<{ maPhong: number; tenPhong: string }>>`
+      SELECT maPhong, tenPhong
+      FROM PHONG
+      WHERE maNhaTro = ${maNhaTro} AND maPhong IN (${Prisma.join(uniqueIds)})
+      ORDER BY maPhong ASC
+      FOR UPDATE
+    `;
+    if (lockedRooms.length !== uniqueIds.length) {
+      throw new AppError(
+        404,
+        'KHONG_TIM_THAY_PHONG',
+        'Một hoặc nhiều phòng không tồn tại trong nhà trọ này.',
+      );
+    }
+    const roomById = new Map(lockedRooms.map((r) => [r.maPhong, r]));
+
+    const existingSummaries = await tx.chiSoDienNuoc.findMany({
+      where: {
+        maPhong: { in: uniqueIds },
+        loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
+        kyThang: input.kyThang,
+      },
+      orderBy: [{ maChiSo: 'asc' }],
+      select: { maChiSo: true },
+    });
+    const existingIds = existingSummaries.map((e) => e.maChiSo);
+    if (existingIds.length > 0) {
+      await tx.$queryRaw`
+        SELECT maChiSo
+        FROM CHISODIENNUOC
+        WHERE maChiSo IN (${Prisma.join(existingIds)})
+        ORDER BY maChiSo ASC
+        FOR UPDATE
+      `;
+    }
+    const existingRows =
+      existingIds.length > 0
+        ? await tx.chiSoDienNuoc.findMany({ where: { maChiSo: { in: existingIds } } })
+        : [];
+    const existingByPhong = new Map(existingRows.map((r) => [r.maPhong, r]));
+
+    let soTaoMoi = 0;
+    let soCapNhat = 0;
+
+    for (const maPhong of uniqueIds) {
+      const item = itemByPhong.get(maPhong)!;
+      const room = roomById.get(maPhong)!;
+      const roomLabel = formatTenPhongDisplay(room.tenPhong, true);
+      const existing = existingByPhong.get(maPhong) ?? null;
+      const { activeContract, hasLiquidationInvoice, canDien, canNuoc } =
+        await resolveRoomMeterCapabilities(tx, maPhong);
+      if (hasLiquidationInvoice) {
+        throw new AppError(
+          409,
+          'DA_CO_PHIEU_THANH_LY',
+          `${roomLabel}: Hợp đồng hiện tại đã có phiếu thanh lý, không thể chốt chỉ số định kỳ.`,
+        );
+      }
+
+      if (existing) {
+        if (await isChiSoLockedByIssuedInvoice(tx, existing.maChiSo)) {
+          throw new AppError(
+            409,
+            'CHI_SO_DA_PHAT_HANH',
+            `${roomLabel}: Không thể sửa chỉ số vì đã có phiếu báo phí đã phát hành sử dụng lần ghi chỉ số này.`,
+          );
+        }
+
+        const needDien = canDien || existing.chiSoDien !== null;
+        const needNuoc = canNuoc || existing.chiSoNuoc !== null;
+        const nextDien = item.chiSoDien !== undefined ? item.chiSoDien : existing.chiSoDien;
+        const nextNuoc = item.chiSoNuoc !== undefined ? item.chiSoNuoc : existing.chiSoNuoc;
+
+        if (needDien && nextDien === null) {
+          throw new AppError(
+            400,
+            'THIEU_CHI_SO_DIEN',
+            `${roomLabel}: Vui lòng nhập chỉ số điện cho phòng đang dùng công tơ điện.`,
+          );
+        }
+        if (needNuoc && nextNuoc === null) {
+          throw new AppError(
+            400,
+            'THIEU_CHI_SO_NUOC',
+            `${roomLabel}: Vui lòng nhập chỉ số nước cho phòng đang dùng công tơ nước.`,
+          );
+        }
+
+        const prevNext = await resolvePreviousAndNextReadingsInTx(tx, maPhong, input.kyThang, {
+          targetMaChiSo: existing.maChiSo,
+          excludeMaChiSo: existing.maChiSo,
+          ...(activeContract
+            ? {
+                targetHopDongId: activeContract.maHopDong,
+                minContractMonth: getContractMinMeterMonth(activeContract),
+              }
+            : {}),
+        });
+        try {
+          assertMeterReadingsInBounds({
+            nextDien,
+            nextNuoc,
+            chiSoDienTruoc: prevNext.chiSoDienTruoc,
+            chiSoNuocTruoc: prevNext.chiSoNuocTruoc,
+            chiSoDienSau: prevNext.chiSoDienSau,
+            chiSoNuocSau: prevNext.chiSoNuocSau,
+          });
+        } catch (err) {
+          if (err instanceof AppError) {
+            throw new AppError(err.statusCode, err.code, `${roomLabel}: ${err.message}`, err.details);
+          }
+          throw err;
+        }
+
+        const currImgDien = normalizeMeterImages(existing.hinhAnhDien);
+        const currImgNuoc = normalizeMeterImages(existing.hinhAnhNuoc);
+        const beforeSnap = {
+          chiSoDien: existing.chiSoDien,
+          chiSoNuoc: existing.chiSoNuoc,
+          hinhAnhDien: currImgDien,
+          hinhAnhNuoc: currImgNuoc,
+        };
+        const afterSnap = {
+          chiSoDien: nextDien,
+          chiSoNuoc: nextNuoc,
+          hinhAnhDien: currImgDien,
+          hinhAnhNuoc: currImgNuoc,
+        };
+
+        if (JSON.stringify(beforeSnap) !== JSON.stringify(afterSnap) || existing.trangThai !== TrangThaiDuyet.DA_DUYET) {
+          await tx.chiSoDienNuoc.update({
+            where: { maChiSo: existing.maChiSo },
+            data: {
+              chiSoDien: nextDien,
+              chiSoNuoc: nextNuoc,
+              ...(existing.trangThai !== TrangThaiDuyet.DA_DUYET
+                ? {
+                    ngayGhi: isoDateOnlyToDate(ngayGhiStr),
+                    trangThai: TrangThaiDuyet.DA_DUYET,
+                    maNguoiGui: null,
+                    lyDoTuChoi: null,
+                    thoiDiemDuyet: new Date(),
+                  }
+                : {}),
+            },
+          });
+          if (existing.trangThai === TrangThaiDuyet.DA_DUYET) {
+            await tx.nhatKyThayDoi.create({
+              data: {
+                maTaiKhoan,
+                loaiDoiTuong: LoaiDoiTuongNhatKy.CHI_SO,
+                maDoiTuong: existing.maChiSo,
+                duLieuTruoc: beforeSnap,
+                duLieuSau: afterSnap,
+                lyDo: input.lyDo ?? 'Chốt nhanh hàng loạt',
+              },
+            });
+          }
+          soCapNhat += 1;
+        }
+        continue;
+      }
+
+      if (!activeContract) {
+        throw new AppError(
+          409,
+          'PHONG_KHONG_CO_HOP_DONG',
+          `${roomLabel}: Phòng chưa có hợp đồng đang hiệu lực để chốt chỉ số định kỳ.`,
+        );
+      }
+      if (!canDien && !canNuoc) {
+        throw new AppError(
+          400,
+          'KHONG_CO_DICH_VU_CONG_TO',
+          `${roomLabel}: Hợp đồng hiện tại không sử dụng dịch vụ điện hoặc nước theo công tơ.`,
+        );
+      }
+      const minMonth = getContractMinMeterMonth(activeContract);
+      if (input.kyThang < minMonth) {
+        throw new AppError(
+          400,
+          'KY_CHI_SO_TRUOC_HOP_DONG',
+          `${roomLabel}: Hợp đồng chỉ áp dụng chốt chỉ số từ ${formatKyThangVi(minMonth)}.`,
+        );
+      }
+      if (canDien && item.chiSoDien == null) {
+        throw new AppError(400, 'THIEU_CHI_SO_DIEN', `${roomLabel}: Vui lòng nhập chỉ số điện mới.`);
+      }
+      if (canNuoc && item.chiSoNuoc == null) {
+        throw new AppError(400, 'THIEU_CHI_SO_NUOC', `${roomLabel}: Vui lòng nhập chỉ số nước mới.`);
+      }
+
+      const prevNext = await resolvePreviousAndNextReadingsInTx(tx, maPhong, input.kyThang, {
+        targetHopDongId: activeContract.maHopDong,
+        minContractMonth: minMonth,
+      });
+      const nextDien = canDien ? item.chiSoDien! : null;
+      const nextNuoc = canNuoc ? item.chiSoNuoc! : null;
+      try {
+        assertMeterReadingsInBounds({
+          nextDien,
+          nextNuoc,
+          chiSoDienTruoc: prevNext.chiSoDienTruoc,
+          chiSoNuocTruoc: prevNext.chiSoNuocTruoc,
+          chiSoDienSau: prevNext.chiSoDienSau,
+          chiSoNuocSau: prevNext.chiSoNuocSau,
+        });
+      } catch (err) {
+        if (err instanceof AppError) {
+          throw new AppError(err.statusCode, err.code, `${roomLabel}: ${err.message}`, err.details);
+        }
+        throw err;
+      }
+
+      await tx.chiSoDienNuoc.create({
+        data: {
+          maPhong,
+          maHopDong: null,
+          loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
+          kyThang: input.kyThang,
+          ngayGhi: isoDateOnlyToDate(ngayGhiStr),
+          chiSoDien: nextDien,
+          chiSoNuoc: nextNuoc,
+          hinhAnhDien: toDbMeterImages([]),
+          hinhAnhNuoc: toDbMeterImages([]),
+          trangThai: TrangThaiDuyet.DA_DUYET,
+          thoiDiemDuyet: new Date(),
+        },
+      });
+      soTaoMoi += 1;
+    }
+
+    return {
+      ok: true as const,
+      kyThang: input.kyThang,
+      soTaoMoi,
+      soCapNhat,
+      tongDaLuu: soTaoMoi + soCapNhat,
+    };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+  );
+}
+
+export async function submitTenantChiSo(
+  maHopDong: number,
+  maTaiKhoan: number,
+  input: SubmitTenantChiSoInput,
+) {
+  const preContract = await prisma.hopDong.findUnique({
+    where: { maHopDong },
+    select: {
+      maHopDong: true,
+      maPhong: true,
+      thanhVien: {
+        where: { maTaiKhoan, ngayRoi: null },
+        select: { maTaiKhoan: true },
+      },
+    },
+  });
+  if (!preContract) {
+    throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
+  }
+  if (preContract.thanhVien.length === 0) {
+    throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền gửi chỉ số cho hợp đồng này.');
+  }
+
+  const todayVN = todayVietnamDateOnly();
+  const currentMonthVN = todayVN.slice(0, 7);
+  const kyThang = input.kyThang ?? currentMonthVN;
+  const ngayGhiStr = input.ngayGhi ?? todayVN;
+  if (ngayGhiStr > todayVN) {
+    throw new AppError(400, 'NGAY_GHI_O_TUONG_LAI', 'Ngày ghi chỉ số không được sau ngày hiện tại.');
+  }
+  if (kyThang > currentMonthVN) {
+    throw new AppError(
+      400,
+      'KY_CHI_SO_TUONG_LAI',
+      `Không thể gửi chỉ số cho kỳ tương lai (${formatKyThangVi(kyThang)}). Kỳ mới nhất là ${formatKyThangVi(currentMonthVN)}.`,
+    );
+  }
+  const prevMonthVN = addMonthsKyThang(currentMonthVN, -1);
+  if (kyThang < prevMonthVN) {
+    throw new AppError(
+      400,
+      'KY_CHI_SO_QUA_CU',
+      `Chỉ được gửi chỉ số cho kỳ hiện tại (${formatKyThangVi(currentMonthVN)}) hoặc kỳ tháng trước (${formatKyThangVi(prevMonthVN)}).`,
+    );
+  }
+
+  return prisma.$transaction(async (tx) => {
+    // Khóa PHONG trước để giữ đúng thứ tự khóa với các hàm chốt/duyệt chỉ số.
+    const lockedRooms = await tx.$queryRaw<
+      Array<{ maPhong: number; tenPhong: string; maNhaTro: number; chuSoHuu: number }>
+    >`
+      SELECT p.maPhong, p.tenPhong, p.maNhaTro, nt.maTaiKhoan AS chuSoHuu
+      FROM PHONG p
+      INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
+      WHERE p.maPhong = ${preContract.maPhong}
+      FOR UPDATE OF p
+    `;
+    const room = lockedRooms[0];
+    if (!room) {
+      throw new AppError(404, 'KHONG_TIM_THAY_PHONG', 'Không tìm thấy phòng.');
+    }
+
+    const contract = await tx.hopDong.findUnique({
+      where: { maHopDong },
+      include: {
+        dichVuHopDong: { include: { dichVu: true } },
+        thanhVien: {
+          where: { maTaiKhoan, ngayRoi: null },
+          include: { taiKhoan: { select: { hoTen: true } } },
+        },
+        phieuBaoPhi: {
+          where: { loaiPhieu: LoaiPhieu.THANH_LY },
+          select: { maPhieu: true },
+          take: 1,
+        },
+      },
+    });
+    if (!contract || contract.maPhong !== preContract.maPhong) {
+      throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
+    }
+    const senderMember = contract.thanhVien[0];
+    if (!senderMember) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền gửi chỉ số cho hợp đồng này.');
+    }
+    if (contract.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC) {
+      throw new AppError(
+        409,
+        'HOP_DONG_DA_THANH_LY',
+        'Hợp đồng đã thanh lý nên không thể gửi chỉ số.',
+      );
+    }
+    if (contract.phieuBaoPhi.length > 0) {
+      throw new AppError(
+        409,
+        'DA_CO_PHIEU_THANH_LY',
+        'Hợp đồng đã có phiếu thanh lý, không thể gửi chỉ số định kỳ.',
+      );
+    }
+
+    const { canDien, canNuoc } = resolveServiceMeterCapabilities(contract.dichVuHopDong);
+    if (!canDien && !canNuoc) {
+      throw new AppError(
+        400,
+        'KHONG_CO_DICH_VU_CONG_TO',
+        'Hợp đồng hiện tại không sử dụng dịch vụ điện hoặc nước tính theo công tơ.',
+      );
+    }
+
+    const minMonth = getContractMinMeterMonth(contract);
+    if (kyThang < minMonth) {
+      throw new AppError(
+        400,
+        'KY_CHI_SO_TRUOC_HOP_DONG',
+        `Hợp đồng chỉ ghi nhận chỉ số định kỳ từ ${formatKyThangVi(minMonth)}.`,
+      );
+    }
+
+    if (canDien && input.chiSoDien == null) {
+      throw new AppError(400, 'THIEU_CHI_SO_DIEN', 'Vui lòng nhập chỉ số điện hiện tại.');
+    }
+    if (canNuoc && input.chiSoNuoc == null) {
+      throw new AppError(400, 'THIEU_CHI_SO_NUOC', 'Vui lòng nhập chỉ số nước hiện tại.');
+    }
+
+    const existing = await tx.chiSoDienNuoc.findFirst({
+      where: { maPhong: room.maPhong, kyThang },
+      select: {
+        maChiSo: true,
+        loaiGhiNhan: true,
+        trangThai: true,
+        hinhAnhDien: true,
+        hinhAnhNuoc: true,
+      },
+    });
+    if (
+      existing &&
+      (existing.trangThai === TrangThaiDuyet.DA_DUYET ||
+        existing.loaiGhiNhan !== LoaiGhiNhanChiSo.DINH_KY)
+    ) {
+      throw new AppError(
+        409,
+        'CHI_SO_KY_DA_CHOT',
+        `Chỉ số ${formatKyThangVi(kyThang)} đã được Chủ trọ chốt chính thức, không thể gửi lại.`,
+      );
+    }
+
+    const { chiSoDienTruoc, chiSoNuocTruoc, chiSoDienSau, chiSoNuocSau } =
+      await resolvePreviousAndNextReadingsInTx(tx, room.maPhong, kyThang, {
+        ...(existing ? { excludeMaChiSo: existing.maChiSo } : {}),
+        targetHopDongId: maHopDong,
+        minContractMonth: minMonth,
+      });
+
+    const nextDien = canDien ? input.chiSoDien! : null;
+    const nextNuoc = canNuoc ? input.chiSoNuoc! : null;
+    const nextImgDien = canDien ? (input.hinhAnhDien ?? []) : [];
+    const nextImgNuoc = canNuoc ? (input.hinhAnhNuoc ?? []) : [];
+
+    assertMeterReadingsInBounds({
+      nextDien,
+      nextNuoc,
+      chiSoDienTruoc,
+      chiSoNuocTruoc,
+      chiSoDienSau,
+      chiSoNuocSau,
+    });
+
+    const saved = existing
+      ? await (async () => {
+          const removedImgs = [
+            ...normalizeMeterImages(existing.hinhAnhDien),
+            ...normalizeMeterImages(existing.hinhAnhNuoc),
+          ].filter((p) => !nextImgDien.includes(p) && !nextImgNuoc.includes(p));
+          const updated = await tx.chiSoDienNuoc.update({
+            where: { maChiSo: existing.maChiSo },
+            data: {
+              ngayGhi: isoDateOnlyToDate(ngayGhiStr),
+              chiSoDien: nextDien,
+              chiSoNuoc: nextNuoc,
+              hinhAnhDien: toDbMeterImages(nextImgDien),
+              hinhAnhNuoc: toDbMeterImages(nextImgNuoc),
+              trangThai: TrangThaiDuyet.CHO_DUYET,
+              maNguoiGui: maTaiKhoan,
+              lyDoTuChoi: null,
+              thoiDiemDuyet: null,
+            },
+            include: { nguoiGui: { select: { hoTen: true } } },
+          });
+          if (removedImgs.length > 0) {
+            registerPostCommitHook(() => safeUnlinkUploadFiles(removedImgs));
+          }
+          return updated;
+        })()
+      : await tx.chiSoDienNuoc.create({
+          data: {
+            maPhong: room.maPhong,
+            maHopDong: null,
+            loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
+            kyThang,
+            ngayGhi: isoDateOnlyToDate(ngayGhiStr),
+            chiSoDien: nextDien,
+            chiSoNuoc: nextNuoc,
+            hinhAnhDien: toDbMeterImages(nextImgDien),
+            hinhAnhNuoc: toDbMeterImages(nextImgNuoc),
+            trangThai: TrangThaiDuyet.CHO_DUYET,
+            maNguoiGui: maTaiKhoan,
+          },
+          include: { nguoiGui: { select: { hoTen: true } } },
+        });
+
+    const senderName = senderMember.taiKhoan?.hoTen ?? senderMember.hoTen;
+    const parts: string[] = [];
+    if (nextDien !== null) parts.push(`điện ${nextDien}`);
+    if (nextNuoc !== null) parts.push(`nước ${nextNuoc}`);
+    const phongLower = formatTenPhongDisplay(room.tenPhong, false);
+
+    await createNotificationInTx(tx, {
+      maNhaTro: room.maNhaTro,
+      loaiThongBao: LoaiThongBao.HOP_DONG,
+      tieuDe: `Khách gửi chỉ số ${phongLower} (${formatKyThangVi(kyThang)})`,
+      noiDung: `${senderName} vừa gửi chỉ số ${parts.join(', ')} cho ${phongLower} (${formatKyThangVi(kyThang)}), đang chờ bạn duyệt.`,
+      maDoiTuong: maHopDong,
+      recipientAccountIds: [room.chuSoHuu],
+    });
+
+    return {
+      created: !existing,
+      chiSo: serializeChiSoRow(saved, false),
+    };
+  });
+}
+
+export async function approveChiSo(
+  maChiSo: number,
+  maTaiKhoan: number,
+  input: ApproveChiSoInput,
+) {
+  const chiSoRef = await prisma.chiSoDienNuoc.findUnique({
+    where: { maChiSo },
+    select: { maPhong: true },
+  });
+  if (!chiSoRef) {
+    throw new AppError(404, 'KHONG_TIM_THAY_CHI_SO', 'Không tìm thấy bản ghi chỉ số.');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const lockedRooms = await tx.$queryRaw<
+      Array<{ maPhong: number; tenPhong: string; maNhaTro: number; chuSoHuu: number }>
+    >`
+      SELECT p.maPhong, p.tenPhong, p.maNhaTro, nt.maTaiKhoan AS chuSoHuu
+      FROM PHONG p
+      INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
+      WHERE p.maPhong = ${chiSoRef.maPhong}
+      FOR UPDATE OF p
+    `;
+    const room = lockedRooms[0];
+    if (!room) {
+      throw new AppError(404, 'KHONG_TIM_THAY_CHI_SO', 'Không tìm thấy bản ghi chỉ số.');
+    }
+    if (room.chuSoHuu !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền duyệt chỉ số này.');
+    }
+
+    await tx.$queryRaw`SELECT maChiSo FROM CHISODIENNUOC WHERE maChiSo = ${maChiSo} FOR UPDATE`;
+
+    const current = await tx.chiSoDienNuoc.findUnique({ where: { maChiSo } });
+    if (!current || current.maPhong !== chiSoRef.maPhong) {
+      throw new AppError(404, 'KHONG_TIM_THAY_CHI_SO', 'Không tìm thấy bản ghi chỉ số.');
+    }
+    if (current.loaiGhiNhan !== LoaiGhiNhanChiSo.DINH_KY || !current.kyThang) {
+      throw new AppError(409, 'CHI_SO_KHONG_THE_DUYET', 'Chỉ được duyệt bản ghi chỉ số định kỳ.');
+    }
+    if (current.trangThai !== TrangThaiDuyet.CHO_DUYET) {
+      throw new AppError(
+        409,
+        'CHI_SO_KHONG_CHO_DUYET',
+        'Bản ghi chỉ số này không còn ở trạng thái chờ duyệt.',
+      );
+    }
+
+    const { activeContract, hasLiquidationInvoice, canDien, canNuoc } =
+      await resolveRoomMeterCapabilities(tx, current.maPhong);
+    if (hasLiquidationInvoice) {
+      throw new AppError(
+        409,
+        'DA_CO_PHIEU_THANH_LY',
+        'Hợp đồng hiện tại đã có phiếu thanh lý, không thể duyệt chỉ số định kỳ.',
+      );
+    }
+    const needDien = canDien || current.chiSoDien !== null;
+    const needNuoc = canNuoc || current.chiSoNuoc !== null;
+
+    const nextDien = input.chiSoDien !== undefined ? input.chiSoDien : current.chiSoDien;
+    const nextNuoc = input.chiSoNuoc !== undefined ? input.chiSoNuoc : current.chiSoNuoc;
+    if (needDien && nextDien === null) {
+      throw new AppError(400, 'THIEU_CHI_SO_DIEN', 'Vui lòng nhập chỉ số điện hợp lệ trước khi duyệt.');
+    }
+    if (needNuoc && nextNuoc === null) {
+      throw new AppError(400, 'THIEU_CHI_SO_NUOC', 'Vui lòng nhập chỉ số nước hợp lệ trước khi duyệt.');
+    }
+
+    const currImgDien = normalizeMeterImages(current.hinhAnhDien);
+    const currImgNuoc = normalizeMeterImages(current.hinhAnhNuoc);
+    const nextImgDien = input.hinhAnhDien !== undefined ? input.hinhAnhDien : currImgDien;
+    const nextImgNuoc = input.hinhAnhNuoc !== undefined ? input.hinhAnhNuoc : currImgNuoc;
+
+    const { chiSoDienTruoc, chiSoNuocTruoc, chiSoDienSau, chiSoNuocSau } =
+      await resolvePreviousAndNextReadingsInTx(tx, current.maPhong, current.kyThang, {
+        targetMaChiSo: current.maChiSo,
+        excludeMaChiSo: current.maChiSo,
+        ...(activeContract
+          ? {
+              targetHopDongId: activeContract.maHopDong,
+              minContractMonth: getContractMinMeterMonth(activeContract),
+            }
+          : {}),
+      });
+
+    assertMeterReadingsInBounds({
+      nextDien,
+      nextNuoc,
+      chiSoDienTruoc,
+      chiSoNuocTruoc,
+      chiSoDienSau,
+      chiSoNuocSau,
+    });
+
+    const updated = await tx.chiSoDienNuoc.update({
+      where: { maChiSo },
+      data: {
+        chiSoDien: nextDien,
+        chiSoNuoc: nextNuoc,
+        hinhAnhDien: toDbMeterImages(nextImgDien),
+        hinhAnhNuoc: toDbMeterImages(nextImgNuoc),
+        trangThai: TrangThaiDuyet.DA_DUYET,
+        lyDoTuChoi: null,
+        thoiDiemDuyet: new Date(),
+      },
+      include: { nguoiGui: { select: { hoTen: true } } },
+    });
+
+    const removedImgs = [...currImgDien, ...currImgNuoc].filter(
+      (p) => !nextImgDien.includes(p) && !nextImgNuoc.includes(p),
+    );
+    if (removedImgs.length > 0) {
+      registerPostCommitHook(() => safeUnlinkUploadFiles(removedImgs));
+    }
+
+    if (activeContract) {
+      const members = await tx.thanhVienHopDong.findMany({
+        where: { maHopDong: activeContract.maHopDong, ngayRoi: null, maTaiKhoan: { not: null } },
+        select: { maTaiKhoan: true },
+      });
+      const recipientIds = members.map((m) => m.maTaiKhoan as number);
+      if (recipientIds.length > 0) {
+        const phongLower = formatTenPhongDisplay(room.tenPhong, false);
+        const parts: string[] = [];
+        if (nextDien !== null) parts.push(`điện ${nextDien}`);
+        if (nextNuoc !== null) parts.push(`nước ${nextNuoc}`);
+        await createNotificationInTx(tx, {
+          maNhaTro: room.maNhaTro,
+          loaiThongBao: LoaiThongBao.HOP_DONG,
+          tieuDe: `Đã duyệt chỉ số ${phongLower} (${formatKyThangVi(current.kyThang)})`,
+          noiDung: `Chủ trọ đã duyệt và chốt chỉ số ${parts.join(', ')} cho ${phongLower} (${formatKyThangVi(current.kyThang)}).`,
+          maDoiTuong: activeContract.maHopDong,
+          recipientAccountIds: recipientIds,
+        });
+      }
+    }
+
+    return serializeChiSoRow(updated, true);
+  });
+}
+
+export async function rejectChiSo(
+  maChiSo: number,
+  maTaiKhoan: number,
+  input: RejectChiSoInput,
+) {
+  const chiSoRef = await prisma.chiSoDienNuoc.findUnique({
+    where: { maChiSo },
+    select: { maPhong: true },
+  });
+  if (!chiSoRef) {
+    throw new AppError(404, 'KHONG_TIM_THAY_CHI_SO', 'Không tìm thấy bản ghi chỉ số.');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const lockedRooms = await tx.$queryRaw<
+      Array<{ maPhong: number; tenPhong: string; maNhaTro: number; chuSoHuu: number }>
+    >`
+      SELECT p.maPhong, p.tenPhong, p.maNhaTro, nt.maTaiKhoan AS chuSoHuu
+      FROM PHONG p
+      INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
+      WHERE p.maPhong = ${chiSoRef.maPhong}
+      FOR UPDATE OF p
+    `;
+    const room = lockedRooms[0];
+    if (!room) {
+      throw new AppError(404, 'KHONG_TIM_THAY_CHI_SO', 'Không tìm thấy bản ghi chỉ số.');
+    }
+    if (room.chuSoHuu !== maTaiKhoan) {
+      throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền từ chối chỉ số này.');
+    }
+
+    await tx.$queryRaw`SELECT maChiSo FROM CHISODIENNUOC WHERE maChiSo = ${maChiSo} FOR UPDATE`;
+
+    const current = await tx.chiSoDienNuoc.findUnique({ where: { maChiSo } });
+    if (!current || current.maPhong !== chiSoRef.maPhong) {
+      throw new AppError(404, 'KHONG_TIM_THAY_CHI_SO', 'Không tìm thấy bản ghi chỉ số.');
+    }
+    if (current.loaiGhiNhan !== LoaiGhiNhanChiSo.DINH_KY || !current.kyThang) {
+      throw new AppError(409, 'CHI_SO_KHONG_THE_TU_CHOI', 'Chỉ được từ chối bản ghi chỉ số định kỳ.');
+    }
+    if (current.trangThai !== TrangThaiDuyet.CHO_DUYET) {
+      throw new AppError(
+        409,
+        'CHI_SO_KHONG_CHO_DUYET',
+        'Bản ghi chỉ số này không còn ở trạng thái chờ duyệt.',
+      );
+    }
+
+    const updated = await tx.chiSoDienNuoc.update({
+      where: { maChiSo },
+      data: {
+        trangThai: TrangThaiDuyet.TU_CHOI,
+        lyDoTuChoi: input.lyDoTuChoi,
+        thoiDiemDuyet: new Date(),
+      },
+      include: { nguoiGui: { select: { hoTen: true } } },
+    });
+
+    const activeContract = await tx.hopDong.findFirst({
+      where: { maPhong: current.maPhong, trangThai: TrangThaiHopDong.DANG_HIEU_LUC },
+      orderBy: [{ maHopDong: 'desc' }],
+      select: { maHopDong: true },
+    });
+    if (activeContract) {
+      const members = await tx.thanhVienHopDong.findMany({
+        where: { maHopDong: activeContract.maHopDong, ngayRoi: null, maTaiKhoan: { not: null } },
+        select: { maTaiKhoan: true },
+      });
+      const recipientIds = members.map((m) => m.maTaiKhoan as number);
+      if (recipientIds.length > 0) {
+        const phongLower = formatTenPhongDisplay(room.tenPhong, false);
+        await createNotificationInTx(tx, {
+          maNhaTro: room.maNhaTro,
+          loaiThongBao: LoaiThongBao.HOP_DONG,
+          tieuDe: `Từ chối chỉ số ${phongLower} (${formatKyThangVi(current.kyThang)})`,
+          noiDung: `Chủ trọ đã từ chối chỉ số ${formatKyThangVi(current.kyThang)} bạn gửi cho ${phongLower}. Lý do: ${input.lyDoTuChoi}. Bạn có thể kiểm tra và gửi lại.`,
+          maDoiTuong: activeContract.maHopDong,
+          recipientAccountIds: recipientIds,
+        });
+      }
+    }
+
+    return serializeChiSoRow(updated, false);
   });
 }

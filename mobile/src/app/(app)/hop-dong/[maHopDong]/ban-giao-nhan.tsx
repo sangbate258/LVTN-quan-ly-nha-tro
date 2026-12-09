@@ -164,7 +164,7 @@ function BanGiaoForm({
 
   return (
     <View style={styles.wrap}>
-      <InfoBanner message="Biên bản bàn giao nhận phòng (tài sản, nội thất, số chìa khóa, hình ảnh) là thông tin đối chiếu khi trả phòng và Khách thuê có thể xem trên ứng dụng." />
+      <InfoBanner message="Khách thuê có thể xem biên bản này trên ứng dụng." />
       <Card>
         <TextField
           label="Ghi chú hiện trạng & tài sản khi nhận phòng"

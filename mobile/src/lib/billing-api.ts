@@ -7,6 +7,7 @@ import {
   LoaiKhoan,
   LoaiPhieu,
   TrangThaiDoiChieu,
+  TrangThaiDuyet,
   TrangThaiPhieuBaoPhi,
   TrangThaiThanhToan,
   type VietQrBank,
@@ -14,6 +15,7 @@ import {
 
 import { todayIsoLocal, type NhatKyThayDoiDto } from './contract-api';
 import { formatVnd, type RequestFn, type StatusMeta } from './property-api';
+import { STATUS_TONES } from './theme';
 
 export interface ChiSoRowDto {
   maChiSo: number;
@@ -26,6 +28,11 @@ export interface ChiSoRowDto {
   chiSoNuoc: number | null;
   hinhAnhDien: string[];
   hinhAnhNuoc: string[];
+  trangThai?: TrangThaiDuyet;
+  maNguoiGui?: number | null;
+  tenNguoiGui?: string | null;
+  lyDoTuChoi?: string | null;
+  thoiDiemDuyet?: string | null;
   coTheSua: boolean;
 }
 
@@ -45,6 +52,7 @@ export interface ChiSoListItemDto {
 
 export interface ChiSoListResponse {
   kyThang: string;
+  soChoDuyet?: number;
   danhSach: ChiSoListItemDto[];
 }
 
@@ -54,6 +62,13 @@ export interface ChiSoDetailDto extends ChiSoRowDto {
   chiSoDienTruoc: number | null;
   chiSoNuocTruoc: number | null;
   nhatKyThayDoi: NhatKyThayDoiDto[];
+}
+
+export interface ChiSoHistoryItemDto extends ChiSoRowDto {
+  chiSoDienTruoc: number | null;
+  chiSoNuocTruoc: number | null;
+  tieuThuDien: number | null;
+  tieuThuNuoc: number | null;
 }
 
 export interface PhieuSummaryDto {
@@ -139,11 +154,19 @@ export interface ThanhToanDto {
   ghiChu: string | null;
 }
 
+export interface ThongTinChuyenKhoanDto {
+  maNganHang: string;
+  tenNganHang: string;
+  soTaiKhoan: string;
+  tenChuTaiKhoan: string;
+}
+
 export interface PhieuDetailDto extends PhieuSummaryDto {
   vaiTroXem: 'CHU_TRO' | 'KHACH_THUE';
   ngayBatDauHopDong: string;
   dichVuCongToKySau?: string[];
   lanNhacNoGanNhat?: string | null;
+  thongTinChuyenKhoan?: ThongTinChuyenKhoanDto | null;
   chiTietPhieu: ChiTietPhieuDto[];
   thanhToan: ThanhToanDto[];
   nhatKyThayDoi: NhatKyThayDoiDto[];
@@ -319,79 +342,59 @@ export function getPhieuStatusMeta(invoice: {
     if (invoice.thieuChiSo) {
       return {
         label: 'Nháp (thiếu chỉ số)',
-        bg: '#FFFBEB',
-        border: '#FDE68A',
-        text: '#B45309',
+        ...STATUS_TONES.warning,
       };
     }
     return {
       label: 'Nháp',
-      bg: '#F1F5F9',
-      border: '#CBD5E1',
-      text: '#334155',
+      ...STATUS_TONES.neutral,
     };
   }
   if (invoice.trangThai === TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY) {
     return {
       label: 'Đã chuyển thanh lý',
-      bg: '#F1F5F9',
-      border: '#CBD5E1',
-      text: '#334155',
+      ...STATUS_TONES.neutral,
     };
   }
   if (invoice.trangThai === TrangThaiPhieuBaoPhi.DA_BO) {
     return {
       label: 'Đã bỏ',
-      bg: '#F1F5F9',
-      border: '#CBD5E1',
-      text: '#334155',
+      ...STATUS_TONES.neutral,
     };
   }
   if (invoice.loaiPhieu === LoaiPhieu.THANH_LY && invoice.tongTien <= 0) {
     if (invoice.tongTien < 0 || invoice.soTienDu > 0) {
       return {
         label: invoice.tongTien < 0 ? 'Đã tất toán · Cần hoàn cọc' : 'Đã tất toán · Cần hoàn tiền',
-        bg: '#EEF4FF',
-        border: '#BFDBFE',
-        text: '#1746A2',
+        ...STATUS_TONES.info,
       };
     }
     return {
       label: 'Đã tất toán',
-      bg: '#ECFDF5',
-      border: '#A7F3D0',
-      text: '#047857',
+      ...STATUS_TONES.success,
     };
   }
   if (invoice.soTienDu > 0) {
     return {
       label: 'Dư – cần hoàn',
-      bg: '#EEF4FF',
-      border: '#BFDBFE',
-      text: '#1746A2',
+      ...STATUS_TONES.info,
     };
   }
   if (invoice.soConThieu === 0) {
     return {
       label: 'Đã thanh toán đủ',
-      bg: '#ECFDF5',
-      border: '#A7F3D0',
-      text: '#047857',
+      ...STATUS_TONES.success,
     };
   }
   if (invoice.daQuaHan) {
     return {
       label: 'Quá hạn thanh toán',
-      bg: '#FEF2F2',
-      border: '#FECACA',
-      text: '#B91C1C',
+      ...STATUS_TONES.error,
     };
   }
   return {
     label: 'Chờ thanh toán',
-    bg: '#FFFBEB',
-    border: '#FDE68A',
-    text: '#B45309',
+    ...STATUS_TONES.warning,
   };
 }
 
@@ -430,24 +433,18 @@ export function getPaymentStatusMeta(trangThai: TrangThaiThanhToan): StatusMeta 
   if (trangThai === TrangThaiThanhToan.DA_XAC_NHAN) {
     return {
       label: 'Đã xác nhận',
-      bg: '#ECFDF5',
-      border: '#A7F3D0',
-      text: '#047857',
+      ...STATUS_TONES.success,
     };
   }
   if (trangThai === TrangThaiThanhToan.TU_CHOI) {
     return {
       label: 'Từ chối',
-      bg: '#FEF2F2',
-      border: '#FECACA',
-      text: '#B91C1C',
+      ...STATUS_TONES.error,
     };
   }
   return {
     label: 'Chờ xác nhận',
-    bg: '#FFFBEB',
-    border: '#FDE68A',
-    text: '#B45309',
+    ...STATUS_TONES.warning,
   };
 }
 
@@ -455,24 +452,18 @@ export function getDoiChieuStatusMeta(trangThai: TrangThaiDoiChieu): StatusMeta 
   if (trangThai === TrangThaiDoiChieu.DA_KHOP) {
     return {
       label: 'Đã thanh toán',
-      bg: '#ECFDF5',
-      border: '#A7F3D0',
-      text: '#047857',
+      ...STATUS_TONES.success,
     };
   }
   if (trangThai === TrangThaiDoiChieu.CAN_DOI_CHIEU) {
     return {
       label: 'Cần đối chiếu',
-      bg: '#FEF2F2',
-      border: '#FECACA',
-      text: '#B91C1C',
+      ...STATUS_TONES.error,
     };
   }
   return {
     label: 'Không ghi nhận',
-    bg: '#F1F5F9',
-    border: '#CBD5E1',
-    text: '#334155',
+    ...STATUS_TONES.neutral,
   };
 }
 
@@ -480,6 +471,14 @@ export function listChiSo(request: RequestFn, maNhaTro: number, kyThang: string)
   return request<ChiSoListResponse>(
     `/api/nha-tro/${maNhaTro}/chi-so?kyThang=${encodeURIComponent(kyThang)}`,
   );
+}
+
+export function listChiSoByPhong(request: RequestFn, maPhong: number) {
+  return request<{ danhSach: ChiSoHistoryItemDto[] }>(`/api/phong/${maPhong}/chi-so`);
+}
+
+export function listChiSoByHopDong(request: RequestFn, maHopDong: number) {
+  return request<{ danhSach: ChiSoHistoryItemDto[] }>(`/api/hop-dong/${maHopDong}/chi-so`);
 }
 
 export function createChiSo(
@@ -513,6 +512,38 @@ export function updateChiSo(
   },
 ) {
   return request<ChiSoRowDto>(`/api/chi-so/${maChiSo}`, body, 'PATCH');
+}
+
+export function submitTenantChiSo(
+  request: RequestFn,
+  maHopDong: number,
+  body: {
+    kyThang?: string;
+    ngayGhi?: string;
+    chiSoDien?: number | null;
+    chiSoNuoc?: number | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
+  },
+) {
+  return request<ChiSoRowDto>(`/api/hop-dong/${maHopDong}/chi-so`, body);
+}
+
+export function approveChiSo(
+  request: RequestFn,
+  maChiSo: number,
+  body: {
+    chiSoDien?: number | null;
+    chiSoNuoc?: number | null;
+    hinhAnhDien?: string[];
+    hinhAnhNuoc?: string[];
+  } = {},
+) {
+  return request<ChiSoRowDto>(`/api/chi-so/${maChiSo}/duyet`, body);
+}
+
+export function rejectChiSo(request: RequestFn, maChiSo: number, lyDoTuChoi: string) {
+  return request<ChiSoRowDto>(`/api/chi-so/${maChiSo}/tu-choi`, { lyDoTuChoi });
 }
 
 export function listPhieuByNhaTro(
@@ -695,4 +726,80 @@ export function reportTransferProof(
 
 export function listCongNo(request: RequestFn, maNhaTro: number) {
   return request<CongNoResponse>(`/api/nha-tro/${maNhaTro}/cong-no`);
+}
+
+export interface BatchChiSoResult {
+  ok: boolean;
+  kyThang: string;
+  soTaoMoi: number;
+  soCapNhat: number;
+  tongDaLuu: number;
+}
+
+export function upsertChiSoBatch(
+  request: RequestFn,
+  maNhaTro: number,
+  body: {
+    kyThang: string;
+    ngayGhi?: string;
+    lyDo?: string | null;
+    danhSach: { maPhong: number; chiSoDien?: number | null; chiSoNuoc?: number | null }[];
+  },
+) {
+  return request<BatchChiSoResult>(`/api/nha-tro/${maNhaTro}/chi-so/hang-loat`, body);
+}
+
+export interface BatchCreatePhieuResult {
+  ok: boolean;
+  kyThang: string;
+  soDaTao: number;
+  maPhieuList: number[];
+  boQua: { maHopDong: number; tenPhong: string; lyDo: string }[];
+}
+
+export function createPhieuBatch(
+  request: RequestFn,
+  maNhaTro: number,
+  body: { kyThang: string; maHopDongList?: number[] },
+) {
+  return request<BatchCreatePhieuResult>(`/api/nha-tro/${maNhaTro}/phieu-bao-phi/lap-hang-loat`, body);
+}
+
+export interface BatchPublishPhieuResult {
+  ok: boolean;
+  kyThang: string;
+  soDaPhatHanh: number;
+  tongTienPhatHanh: number;
+  daPhatHanh: { maPhieu: number; tenPhong: string; tongTien: number }[];
+  boQua: { maPhieu: number; tenPhong: string; code: string; lyDo: string }[];
+}
+
+export function publishPhieuBatch(
+  request: RequestFn,
+  maNhaTro: number,
+  body: { kyThang: string; maPhieuList?: number[] },
+) {
+  return request<BatchPublishPhieuResult>(
+    `/api/nha-tro/${maNhaTro}/phieu-bao-phi/phat-hanh-hang-loat`,
+    body,
+  );
+}
+
+export interface BatchRemindResult {
+  ok: boolean;
+  soPhieuDaNhac: number;
+  soNguoiNhan: number;
+  maPhieuDaNhac: number[];
+  thoiDiemGui: string;
+}
+
+export function sendDebtReminderBatch(
+  request: RequestFn,
+  maNhaTro: number,
+  maPhieuList?: number[],
+) {
+  return request<BatchRemindResult>(
+    `/api/nha-tro/${maNhaTro}/cong-no/nhac-hang-loat`,
+    maPhieuList ? { maPhieuList } : {},
+  );
 }

@@ -7,11 +7,14 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import {
   BenChiuChiPhi,
+  CachTinhDichVu,
+  LoaiDichVu,
   LoaiDoiTuongNhatKy,
   LoaiKhoan,
   LoaiKhoanThuChi,
   LoaiPhieu,
   LoaiThongBao,
+  TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhong,
   TrangThaiPhieuBaoPhi,
@@ -1483,5 +1486,321 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
 
     const delTcOk = await api('DELETE', `/api/thu-chi/${maKhoanThuChi}`, { token: landlord.token });
     assert.equal(delTcOk.status, 200);
+  });
+
+  it('Đợt 2 — GET /api/thong-ke (coCauThu chia tỷ lệ đúng từng đồng & xuHuong6Thang) và GET /api/thong-ke/dong-tien (4 nguồn, lọc Thu/Chi, chặn IDOR)', async () => {
+    const landlord = await createAccountWithToken(TEST_PHONES[0]!, 'Chủ Trọ Đợt 2', VaiTro.CHU_TRO);
+    const otherLandlord = await createAccountWithToken(TEST_PHONES[1]!, 'Chủ Trọ Khác Đợt 2', VaiTro.CHU_TRO);
+
+    const house = await prisma.nhaTro.create({
+      data: {
+        maTaiKhoan: landlord.tk.maTaiKhoan,
+        tenNhaTro: 'Nhà Trọ Tài Chính',
+        diaChi: '10 Nguyễn Huệ',
+        ngayLapPhieu: 1,
+        soNgayHanThanhToan: 5,
+      },
+    });
+    const alienHouse = await prisma.nhaTro.create({
+      data: {
+        maTaiKhoan: otherLandlord.tk.maTaiKhoan,
+        tenNhaTro: 'Nhà Người Khác',
+        diaChi: '99 Lê Lợi',
+        ngayLapPhieu: 1,
+        soNgayHanThanhToan: 5,
+      },
+    });
+
+    const svcDien = await prisma.dichVu.create({
+      data: {
+        maNhaTro: house.maNhaTro,
+        tenDichVu: 'Điện',
+        loaiDichVu: LoaiDichVu.DIEN,
+        cachTinh: CachTinhDichVu.THEO_CHI_SO,
+        donViTinh: 'kWh',
+        donGia: 3_500,
+        trangThai: TrangThaiDichVu.DANG_DUNG,
+      },
+    });
+    const svcNuoc = await prisma.dichVu.create({
+      data: {
+        maNhaTro: house.maNhaTro,
+        tenDichVu: 'Nước',
+        loaiDichVu: LoaiDichVu.NUOC,
+        cachTinh: CachTinhDichVu.THEO_CHI_SO,
+        donViTinh: 'm³',
+        donGia: 15_000,
+        trangThai: TrangThaiDichVu.DANG_DUNG,
+      },
+    });
+    const svcWifi = await prisma.dichVu.create({
+      data: {
+        maNhaTro: house.maNhaTro,
+        tenDichVu: 'Wifi',
+        loaiDichVu: LoaiDichVu.KHAC,
+        cachTinh: CachTinhDichVu.CO_DINH_THANG,
+        donViTinh: 'phòng',
+        donGia: 100_000,
+        trangThai: TrangThaiDichVu.DANG_DUNG,
+      },
+    });
+
+    const room1 = await prisma.phong.create({
+      data: {
+        maNhaTro: house.maNhaTro,
+        tenPhong: 'P101',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_000_000,
+        trangThai: TrangThaiPhong.DANG_THUE,
+      },
+    });
+    const room2 = await prisma.phong.create({
+      data: {
+        maNhaTro: house.maNhaTro,
+        tenPhong: 'P102',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 1_500_000,
+        trangThai: TrangThaiPhong.TRONG,
+      },
+    });
+    const alienRoom = await prisma.phong.create({
+      data: {
+        maNhaTro: alienHouse.maNhaTro,
+        tenPhong: 'X1',
+        khuDay: 'Dãy 1',
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 4_000_000,
+        trangThai: TrangThaiPhong.DANG_THUE,
+      },
+    });
+
+    const hdActive = await prisma.hopDong.create({
+      data: {
+        maPhong: room1.maPhong,
+        ngayBatDau: isoDateOnlyToDate('2026-08-01'),
+        ngayKetThuc: isoDateOnlyToDate('2027-08-01'),
+        giaThue: 2_000_000,
+        tienCoc: 2_000_000,
+        trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+      },
+    });
+    const hdLiq = await prisma.hopDong.create({
+      data: {
+        maPhong: room2.maPhong,
+        ngayBatDau: isoDateOnlyToDate('2026-07-01'),
+        ngayKetThuc: isoDateOnlyToDate('2027-07-01'),
+        ngayChamDut: isoDateOnlyToDate('2026-11-18'),
+        giaThue: 1_500_000,
+        tienCoc: 1_500_000,
+        trangThai: TrangThaiHopDong.DA_THANH_LY,
+      },
+    });
+    const hdAlien = await prisma.hopDong.create({
+      data: {
+        maPhong: alienRoom.maPhong,
+        ngayBatDau: isoDateOnlyToDate('2026-10-01'),
+        ngayKetThuc: isoDateOnlyToDate('2027-10-01'),
+        giaThue: 4_000_000,
+        tienCoc: 4_000_000,
+        trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+      },
+    });
+
+    // Phiếu T11/2026 tổng 2.333.000 đ (tiền phòng 2.000.000, điện 175.000, nước 58.000, wifi 100.000) -> trả trước 1.000.000 đ lúc 00:30+07 ngày 01/11/2026 (2026-10-31T17:30Z)
+    const phieu1 = await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: hdActive.maHopDong,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        kyThang: '2026-11',
+        ngayPhatHanh: isoDateOnlyToDate('2026-11-01'),
+        hanThanhToan: isoDateOnlyToDate('2026-11-06'),
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+        chiTietPhieu: {
+          create: [
+            { loaiKhoan: LoaiKhoan.TIEN_PHONG, noiDung: 'Tiền thuê phòng', soLuong: 1, donGia: 2_000_000, soTien: 2_000_000 },
+            { maDichVu: svcDien.maDichVu, loaiKhoan: LoaiKhoan.DICH_VU, noiDung: 'Điện (50 kWh)', soLuong: 50, donGia: 3_500, soTien: 175_000 },
+            { maDichVu: svcNuoc.maDichVu, loaiKhoan: LoaiKhoan.DICH_VU, noiDung: 'Nước', soLuong: 4, donGia: 14_500, soTien: 58_000 },
+            { maDichVu: svcWifi.maDichVu, loaiKhoan: LoaiKhoan.DICH_VU, noiDung: 'Wifi', soLuong: 1, donGia: 100_000, soTien: 100_000 },
+          ],
+        },
+        thanhToan: {
+          create: {
+            hinhThuc: 'CHUYEN_KHOAN',
+            soTien: 1_000_000,
+            trangThai: TrangThaiThanhToan.DA_XAC_NHAN,
+            tenNguoiTra: 'Khách P101',
+            thoiDiemTao: new Date('2026-11-01T00:30:00+07:00'),
+            thoiDiemXacNhan: new Date('2026-11-01T00:30:00+07:00'),
+          },
+        },
+      },
+    });
+
+    // Phiếu T10/2026 trả đủ 1.000.000 vào T10/2026 (xuất hiện ở xuHuong6Thang T10, không vào trongKy T11)
+    await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: hdActive.maHopDong,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        kyThang: '2026-10',
+        ngayPhatHanh: isoDateOnlyToDate('2026-10-01'),
+        hanThanhToan: isoDateOnlyToDate('2026-10-06'),
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+        chiTietPhieu: {
+          create: { loaiKhoan: LoaiKhoan.TIEN_PHONG, noiDung: 'Tiền phòng T10', soLuong: 1, donGia: 1_000_000, soTien: 1_000_000 },
+        },
+        thanhToan: {
+          create: {
+            hinhThuc: 'TIEN_MAT',
+            soTien: 1_000_000,
+            trangThai: TrangThaiThanhToan.DA_XAC_NHAN,
+            thoiDiemTao: new Date('2026-10-10T10:00:00+07:00'),
+            thoiDiemXacNhan: new Date('2026-10-10T10:00:00+07:00'),
+          },
+        },
+      },
+    });
+
+    // Phiếu thanh lý T11/2026 hoàn khách 300.000 đ (tiền cọc 1.500.000 -> tiền cọc đã dùng = -300.000 -> thành khoản CHI 300.000 trên Sổ dòng tiền!)
+    const phieuLiq = await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: hdLiq.maHopDong,
+        loaiPhieu: LoaiPhieu.THANH_LY,
+        kyThang: '2026-11',
+        ngayPhatHanh: isoDateOnlyToDate('2026-11-18'),
+        hanThanhToan: null,
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+        chiTietPhieu: {
+          create: [
+            { loaiKhoan: LoaiKhoan.DIEU_CHINH, noiDung: 'Hoàn tiền thừa', soLuong: 1, donGia: -300_000, soTien: -300_000, lyDoDieuChinh: 'Hoàn trả khách' },
+            { loaiKhoan: LoaiKhoan.KHAU_TRU_COC, noiDung: 'Khấu trừ cọc', soLuong: 1, donGia: -1_500_000, soTien: -1_500_000 },
+          ],
+        },
+      },
+    });
+
+    // Khoản thu chi khác T11 + Sự cố Chủ trọ chịu T11 + Giao dịch nhà người khác (cô lập hoàn toàn)
+    const thuKhac = await prisma.khoanThuChi.create({
+      data: { maNhaTro: house.maNhaTro, loai: LoaiKhoanThuChi.THU, noiDung: 'Thu bồi thường', soTien: 150_000, ngayPhatSinh: isoDateOnlyToDate('2026-11-12') },
+    });
+    await prisma.khoanThuChi.create({
+      data: { maNhaTro: house.maNhaTro, loai: LoaiKhoanThuChi.CHI, noiDung: 'Tiền mạng tổng', soTien: 220_000, ngayPhatSinh: isoDateOnlyToDate('2026-11-05') },
+    });
+    const suCo = await prisma.suCo.create({
+      data: {
+        maPhong: room1.maPhong,
+        maHopDong: hdActive.maHopDong,
+        maTaiKhoan: landlord.tk.maTaiKhoan,
+        moTa: 'Sửa ống nước',
+        trangThai: TrangThaiSuCo.HOAN_TAT,
+        chiPhi: 80_000,
+        benChiuChiPhi: BenChiuChiPhi.CHU_TRO,
+        ngayHoanTat: new Date('2026-11-22T09:00:00+07:00'),
+      },
+    });
+    await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: hdAlien.maHopDong,
+        loaiPhieu: LoaiPhieu.DINH_KY,
+        kyThang: '2026-11',
+        ngayPhatHanh: isoDateOnlyToDate('2026-11-01'),
+        hanThanhToan: isoDateOnlyToDate('2026-11-06'),
+        trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+        chiTietPhieu: { create: { loaiKhoan: LoaiKhoan.TIEN_PHONG, noiDung: 'Phòng X1', soLuong: 1, donGia: 4_000_000, soTien: 4_000_000 } },
+        thanhToan: {
+          create: {
+            hinhThuc: 'TIEN_MAT',
+            soTien: 4_000_000,
+            trangThai: TrangThaiThanhToan.DA_XAC_NHAN,
+            thoiDiemTao: new Date('2026-11-10T10:00:00+07:00'),
+            thoiDiemXacNhan: new Date('2026-11-10T10:00:00+07:00'),
+          },
+        },
+      },
+    });
+
+    // 1. Kiểm tra GET /api/thong-ke trả đủ coCauThu & xuHuong6Thang
+    const statsRes = await api(
+      'GET',
+      `/api/thong-ke?maNhaTro=${house.maNhaTro}&tuNgay=2026-11-01&denNgay=2026-11-30`,
+      { token: landlord.token },
+    );
+    assert.equal(statsRes.status, 200);
+    const trongKy = statsRes.data!.trongKy as Record<string, number>;
+    const coCauThu = statsRes.data!.coCauThu as Record<string, number>;
+    const xuHuong = statsRes.data!.xuHuong6Thang as Array<{ kyThang: string; tongThu: number; tongChi: number; chenhLech: number }>;
+
+    assert.equal(trongKy.thucThuPhieu, 1_000_000);
+    assert.equal(trongKy.tienCocDaDung, -300_000);
+    assert.equal(trongKy.tongThu, 850_000); // 1.000.000 - 300.000 + 150.000
+    assert.equal(trongKy.tongChi, 300_000); // 220.000 + 80.000
+    assert.equal(trongKy.chenhLech, 550_000);
+
+    // Bất biến tổng phân bổ cơ cấu hóa đơn == thucThuPhieu chính xác tới từng đồng
+    assert.equal(
+      coCauThu.tienPhong + coCauThu.dien + coCauThu.nuoc + coCauThu.dichVuKhac + coCauThu.suCoVaKhac,
+      trongKy.thucThuPhieu,
+    );
+    assert.ok(coCauThu.tienPhong > 0);
+    assert.ok(coCauThu.dien > 0);
+    assert.ok(coCauThu.nuoc > 0);
+    assert.ok(coCauThu.dichVuKhac >= 0);
+    assert.ok(coCauThu.tienPhong > coCauThu.dien);
+    assert.equal(coCauThu.tienCocDaDung, -300_000);
+    assert.equal(coCauThu.thuKhac, 150_000);
+
+    // Xu hướng 6 tháng kết thúc tại 2026-11 (2026-06..2026-11)
+    assert.deepEqual(
+      xuHuong.map((m) => m.kyThang),
+      ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'],
+    );
+    assert.equal(xuHuong[4]!.tongThu, 1_000_000); // T10
+    assert.equal(xuHuong[5]!.tongThu, 850_000);   // T11 (khớp tongThu kỳ)
+    assert.equal(xuHuong[5]!.tongChi, 300_000);
+
+    // 2. Kiểm tra GET /api/thong-ke/dong-tien đủ 4 nguồn, khớp chênh lệch và phân quyền 403
+    const ledgerRes = await api(
+      'GET',
+      `/api/thong-ke/dong-tien?maNhaTro=${house.maNhaTro}&tuNgay=2026-11-01&denNgay=2026-11-30`,
+      { token: landlord.token },
+    );
+    assert.equal(ledgerRes.status, 200);
+    const ledgerBody = ledgerRes.data as {
+      tongThu: number;
+      tongChi: number;
+      chenhLech: number;
+      tongGiaoDich: number;
+      biCatGioiHan: boolean;
+      danhSach: Array<{ id: string; nguon: string; ngay: string; thoiDiem: string; loai: string; soTien: number; maDoiTuong: number }>;
+    };
+    assert.equal(ledgerBody.tongGiaoDich, 5);
+    assert.equal(ledgerBody.biCatGioiHan, false);
+    assert.equal(ledgerBody.chenhLech, trongKy.chenhLech); // 550.000 khớp 100% thống kê
+    assert.equal(ledgerBody.tongThu, 1_150_000); // 1.000.000 + 150.000
+    assert.equal(ledgerBody.tongChi, 600_000);   // 300.000 (hoàn thanh lý) + 220.000 + 80.000
+    assert.ok(ledgerBody.danhSach.every((x) => x.thoiDiem.endsWith('Z')));
+    assert.ok(ledgerBody.danhSach.some((x) => x.nguon === 'THANH_TOAN' && x.maDoiTuong === phieu1.maPhieu && x.ngay === '2026-11-01'));
+    assert.ok(ledgerBody.danhSach.some((x) => x.nguon === 'THANH_LY_COC' && x.loai === LoaiKhoanThuChi.CHI && x.maDoiTuong === phieuLiq.maPhieu && x.soTien === 300_000));
+    assert.ok(ledgerBody.danhSach.some((x) => x.nguon === 'THU_CHI_KHAC' && x.maDoiTuong === thuKhac.maKhoanThuChi));
+    assert.ok(ledgerBody.danhSach.some((x) => x.nguon === 'SU_CO' && x.maDoiTuong === suCo.maSuCo));
+
+    // Lọc chỉ Khoản Chi & kiểm tra limit + IDOR 403
+    const chiOnly = await api(
+      'GET',
+      `/api/thong-ke/dong-tien?maNhaTro=${house.maNhaTro}&tuNgay=2026-11-01&denNgay=2026-11-30&loai=CHI&limit=2`,
+      { token: landlord.token },
+    );
+    assert.equal(chiOnly.status, 200);
+    assert.equal(chiOnly.data!.tongGiaoDich, 3);
+    assert.equal(chiOnly.data!.biCatGioiHan, true);
+    assert.equal((chiOnly.data!.danhSach as unknown[]).length, 2);
+
+    const idorRes = await api(
+      'GET',
+      `/api/thong-ke/dong-tien?maNhaTro=${house.maNhaTro}`,
+      { token: otherLandlord.token },
+    );
+    assert.equal(idorRes.status, 403);
   });
 });

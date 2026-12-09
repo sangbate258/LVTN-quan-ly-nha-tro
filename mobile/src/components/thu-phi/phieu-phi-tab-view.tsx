@@ -27,6 +27,8 @@ export function PhieuPhiTabView({
   onSelectFilter,
   onOpenCreate,
   onOpenInvoice,
+  onPressPublishBatch,
+  publishingBatch = false,
 }: {
   kyThang: string;
   items: PhieuSummaryDto[];
@@ -35,9 +37,18 @@ export function PhieuPhiTabView({
   onSelectFilter: (next: PhieuFilter) => void;
   onOpenCreate: () => void;
   onOpenInvoice: (maPhieu: number) => void;
+  onPressPublishBatch?: () => void;
+  publishingBatch?: boolean;
 }) {
   const draftCount = items.filter((p) => p.trangThai === TrangThaiPhieuBaoPhi.NHAP).length;
+  const readyPublishCount = items.filter(
+    (p) =>
+      p.trangThai === TrangThaiPhieuBaoPhi.NHAP &&
+      p.loaiPhieu === LoaiPhieu.DINH_KY &&
+      !p.thieuChiSo,
+  ).length;
   const issuedCount = items.filter((p) => p.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH).length;
+  const missingMeterCount = items.filter((p) => p.thieuChiSo).length;
   const liquidationCount = items.filter((p) => p.loaiPhieu === LoaiPhieu.THANH_LY).length;
 
   const filteredPhieu = items.filter((item) => {
@@ -50,10 +61,7 @@ export function PhieuPhiTabView({
 
   return (
     <View style={styles.sectionStack}>
-      <SectionHeader
-        title={`Phiếu báo phí ${formatKyThangVi(kyThang)}`}
-        subtitle={`Tổng ${items.length} phiếu (${draftCount} nháp · ${issuedCount} đã phát hành)`}
-      />
+      <SectionHeader title={`Phiếu báo phí ${formatKyThangVi(kyThang)}`} />
 
       <Button
         title={
@@ -63,6 +71,19 @@ export function PhieuPhiTabView({
         }
         onPress={onOpenCreate}
       />
+
+      {onPressPublishBatch && readyPublishCount >= 1 ? (
+        <Button
+          title={
+            publishingBatch
+              ? 'Đang phát hành…'
+              : `Phát hành nhanh (${readyPublishCount} phiếu đủ chỉ số)`
+          }
+          variant="soft"
+          disabled={publishingBatch}
+          onPress={onPressPublishBatch}
+        />
+      ) : null}
 
       {items.length > 0 ? (
         <ScrollView
@@ -85,16 +106,20 @@ export function PhieuPhiTabView({
             selected={filter === 'DA_PHAT_HANH'}
             onPress={() => onSelectFilter('DA_PHAT_HANH')}
           />
-          <Chip
-            label="Thiếu chỉ số"
-            selected={filter === 'THIEU_CHI_SO'}
-            onPress={() => onSelectFilter('THIEU_CHI_SO')}
-          />
-          <Chip
-            label={`Thanh lý (${liquidationCount})`}
-            selected={filter === 'THANH_LY'}
-            onPress={() => onSelectFilter('THANH_LY')}
-          />
+          {missingMeterCount > 0 || filter === 'THIEU_CHI_SO' ? (
+            <Chip
+              label={`Thiếu chỉ số (${missingMeterCount})`}
+              selected={filter === 'THIEU_CHI_SO'}
+              onPress={() => onSelectFilter('THIEU_CHI_SO')}
+            />
+          ) : null}
+          {liquidationCount > 0 || filter === 'THANH_LY' ? (
+            <Chip
+              label={`Thanh lý (${liquidationCount})`}
+              selected={filter === 'THANH_LY'}
+              onPress={() => onSelectFilter('THANH_LY')}
+            />
+          ) : null}
         </ScrollView>
       ) : null}
 
@@ -102,7 +127,6 @@ export function PhieuPhiTabView({
         <EmptyBox
           icon={{ ios: 'doc.text', android: 'receipt_long' }}
           title="Chưa có phiếu báo phí phù hợp"
-          description="Bạn có thể bấm Lập phiếu báo phí để tạo nháp cho hợp đồng trong kỳ này."
         />
       ) : (
         filteredPhieu.map((item) => (
@@ -110,7 +134,7 @@ export function PhieuPhiTabView({
             <View style={styles.rowBetween}>
               <View style={styles.flexOne}>
                 <Text style={styles.cardTitle}>
-                  {formatTenPhongDisplay(item.tenPhong)} · {item.maThamChieu}
+                  {formatTenPhongDisplay(item.tenPhong)}
                   {item.loaiPhieu === LoaiPhieu.THANH_LY ? ' · Thanh lý' : ''}
                 </Text>
                 <Text style={styles.cardSub}>

@@ -24,7 +24,7 @@ export function ContractServicePicker({
   memberCount,
   disabled,
   sectionTitle,
-  sectionSubtitle = 'Mỗi hợp đồng áp dụng tối đa 1 dịch vụ nước.',
+  sectionSubtitle,
   emptyMessage,
   markStopped = false,
   waterMismatchText,
@@ -133,10 +133,15 @@ export function ContractServicePicker({
   );
 
   const hasMeterContent = Boolean(showDien || showNuoc || lockedDienMessage || lockedNuocMessage);
+  const resolvedSectionSubtitle =
+    sectionSubtitle ??
+    (services.filter((s) => s.loaiDichVu === LoaiDichVu.NUOC).length > 1
+      ? 'Mỗi hợp đồng áp dụng tối đa 1 dịch vụ nước.'
+      : undefined);
 
   return (
     <>
-      <SectionHeader title={sectionTitle} subtitle={sectionSubtitle} />
+      <SectionHeader title={sectionTitle} subtitle={resolvedSectionSubtitle} />
       <Card>
         {services.length === 0 ? (
           <InfoBanner tone={meterLayout === 'card' ? 'warning' : 'info'} message={emptyMessage} />
@@ -221,7 +226,7 @@ const styles = StyleSheet.create({
   },
   serviceCardActive: {
     borderColor: color.primary,
-    backgroundColor: '#F8FAFF',
+    backgroundColor: color.surfaceTint,
   },
   serviceRow: {
     minHeight: touch - 8,

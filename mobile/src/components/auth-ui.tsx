@@ -1,15 +1,17 @@
 import { SymbolView } from 'expo-symbols';
-import { useState, type PropsWithChildren, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
@@ -18,59 +20,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { formatVndByUnit, formatVndInput } from '@/lib/property-api';
+import { theme } from '@/lib/theme';
+
+export { theme };
 
 const webNoOutline: TextStyle | undefined =
   Platform.OS === 'web'
     ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
     : undefined;
-
-export const theme = {
-  color: {
-    background: '#F3F6FA',
-    surface: '#FFFFFF',
-    surfaceMuted: '#F8FAFC',
-    text: '#0F172A',
-    secondaryText: '#334155',
-    muted: '#475569',
-    subtle: '#64748B',
-    primary: '#1746A2',
-    pressed: '#123578',
-    primarySoft: '#E8F0FE',
-    primaryBorder: '#C6DAFC',
-    border: '#E6EBF2',
-    cardBorder: 'rgba(15, 23, 42, 0.08)',
-    inputBorder: '#CBD5E1',
-    divider: '#F1F5F9',
-    segmentBg: '#EEF2F6',
-    white: '#FFFFFF',
-    error: '#B91C1C',
-    errorSoft: '#FEF2F2',
-    errorBorder: '#FECACA',
-    success: '#047857',
-    successSoft: '#ECFDF5',
-    successBorder: '#A7F3D0',
-    warning: '#B45309',
-    warningSoft: '#FFFBEB',
-    warningBorder: '#FDE68A',
-    disabled: '#E2E8F0',
-  },
-  font: { title: 26, section: 17, body: 15, label: 13 },
-  space: { xs: 4, small: 8, md: 12, medium: 16, large: 24 },
-  radius: { sm: 10, md: 12, lg: 16, xl: 20, pill: 999 },
-  touch: 48,
-  shadow: {
-    modal: Platform.select({
-      web: { boxShadow: '0 12px 32px rgba(15, 23, 42, 0.16)' },
-      default: {
-        shadowColor: '#0F172A',
-        shadowOpacity: 0.16,
-        shadowRadius: 16,
-        shadowOffset: { width: 0, height: 8 },
-        elevation: 8,
-      },
-    }),
-  },
-};
 
 export function Screen({
   title,
@@ -79,6 +36,11 @@ export function Screen({
   centered = false,
   safeTop = false,
   inTab = false,
+  scrollable = true,
+  refreshing = false,
+  onRefresh,
+  floatingStatus = '',
+  onDismissStatus,
   children,
 }: PropsWithChildren<{
   title: string;
@@ -87,7 +49,28 @@ export function Screen({
   centered?: boolean;
   safeTop?: boolean;
   inTab?: boolean;
+  scrollable?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+  floatingStatus?: string;
+  onDismissStatus?: () => void;
 }>) {
+  const { width } = useWindowDimensions();
+  const contentMaxWidth = width >= 768 ? 680 : 460;
+  const onDismissRef = useRef(onDismissStatus);
+  useEffect(() => {
+    onDismissRef.current = onDismissStatus;
+  }, [onDismissStatus]);
+
+  const hasDismiss = Boolean(onDismissStatus);
+  useEffect(() => {
+    if (!floatingStatus || !hasDismiss) return;
+    const timer = setTimeout(() => {
+      onDismissRef.current?.();
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [floatingStatus, hasDismiss]);
+
   const edges: ('top' | 'right' | 'bottom' | 'left')[] = [
     'left',
     'right',
@@ -95,29 +78,87 @@ export function Screen({
     ...(inTab ? [] : (['bottom'] as const)),
   ];
 
+  const headerBlock = !hideTitle ? (
+    <View style={styles.headerBlock}>
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+    </View>
+  ) : null;
+
   return (
     <SafeAreaView style={styles.safe} edges={edges}>
       <KeyboardAvoidingView
         style={styles.fill}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScrollView
-          contentContainerStyle={[styles.scroll, centered && styles.scrollCentered]}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.content}>
-            {!hideTitle ? (
-              <View style={styles.headerBlock}>
-                <Text accessibilityRole="header" style={styles.title}>
-                  {title}
-                </Text>
-                {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+        {scrollable ? (
+          <ScrollView
+            contentContainerStyle={[styles.scroll, centered && styles.scrollCentered]}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              onRefresh ? (
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={onRefresh}
+                  tintColor={color.primary}
+                  colors={[color.primary]}
+                />
+              ) : undefined
+            }
+          >
+            <View style={[styles.content, { maxWidth: contentMaxWidth }]}>
+              {headerBlock}
+              {children}
+            </View>
+          </ScrollView>
+        ) : (
+          <View style={[styles.fill, styles.nonScrollWrap]}>
+            {headerBlock ? (
+              <View style={[styles.nonScrollHeader, { maxWidth: contentMaxWidth }]}>
+                {headerBlock}
               </View>
             ) : null}
             {children}
           </View>
-        </ScrollView>
+        )}
       </KeyboardAvoidingView>
+      {floatingStatus ? (
+        <View pointerEvents="box-none" style={styles.floatingWrap}>
+          <View
+            accessibilityLiveRegion="polite"
+            role="status"
+            style={[styles.floatingSnackbar, { maxWidth: contentMaxWidth }]}
+          >
+            <SymbolView
+              name={{
+                ios: 'checkmark.circle',
+                android: 'check_circle',
+                web: 'check_circle',
+              }}
+              size={18}
+              tintColor={color.success}
+            />
+            <Text style={styles.statusText}>{floatingStatus}</Text>
+            {onDismissStatus ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đóng thông báo"
+                hitSlop={8}
+                onPress={onDismissStatus}
+                style={styles.floatingClose}
+              >
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={16}
+                  tintColor={color.success}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -187,6 +228,7 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={resolved === 'success' ? title : undefined}
       accessibilityState={{ disabled }}
+      hitSlop={compact ? 4 : undefined}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -235,6 +277,7 @@ export function Button({
 export function TextField({
   label,
   money,
+  suffix,
   helper,
   value,
   onChangeText,
@@ -244,10 +287,16 @@ export function TextField({
   onBlur,
   style,
   ...props
-}: TextInputProps & { label: string; money?: true | 'signed'; helper?: string }) {
+}: TextInputProps & {
+  label: string;
+  money?: true | 'signed';
+  suffix?: string;
+  helper?: string;
+}) {
   const [focused, setFocused] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const signed = money === 'signed';
+  const resolvedSuffix = money ? 'đ' : suffix;
   const isPassword = Boolean(secureTextEntry);
   const displayValue = money && value !== undefined ? formatVndInput(value, '', signed) : value;
   const numericRaw = displayValue ? displayValue.replace(/[.,\sđ₫]/g, '') : '';
@@ -274,7 +323,7 @@ export function TextField({
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      {money ? (
+      {resolvedSuffix ? (
         <View
           style={[
             styles.moneyContainer,
@@ -285,11 +334,11 @@ export function TextField({
           <TextInput
             accessibilityLabel={label}
             value={displayValue}
-            onChangeText={handleMoneyChange}
+            onChangeText={money ? handleMoneyChange : onChangeText}
             keyboardType={resolvedKeyboardType}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={color.subtle}
             onFocus={(e) => {
               setFocused(true);
               onFocus?.(e);
@@ -306,7 +355,7 @@ export function TextField({
             ]}
             {...props}
           />
-          <Text style={styles.moneySuffix}>đ</Text>
+          <Text style={styles.moneySuffix}>{resolvedSuffix}</Text>
         </View>
       ) : isPassword ? (
         <View
@@ -324,7 +373,7 @@ export function TextField({
             secureTextEntry={!revealed}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={color.subtle}
             onFocus={(e) => {
               setFocused(true);
               onFocus?.(e);
@@ -344,6 +393,7 @@ export function TextField({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={revealed ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+            hitSlop={4}
             onPress={() => setRevealed((prev) => !prev)}
             style={styles.eyeButton}
           >
@@ -366,7 +416,7 @@ export function TextField({
           keyboardType={resolvedKeyboardType}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholderTextColor="#94A3B8"
+          placeholderTextColor={color.subtle}
           onFocus={(e) => {
             setFocused(true);
             onFocus?.(e);
@@ -438,7 +488,7 @@ export function DialogModal({
   const keyboardWrapped = avoidKeyboard ? (
     <KeyboardAvoidingView
       style={styles.fill}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {innerBody}
     </KeyboardAvoidingView>
@@ -450,6 +500,7 @@ export function DialogModal({
     <Modal
       visible={visible}
       transparent
+      animationType="fade"
       accessibilityLabel={accessibilityLabel}
       onRequestClose={onRequestClose}
     >
@@ -474,6 +525,39 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   content: { alignSelf: 'center', width: '100%', maxWidth: 460, gap: space.medium },
+  nonScrollWrap: { flex: 1 },
+  nonScrollHeader: {
+    alignSelf: 'center',
+    width: '100%',
+    paddingHorizontal: space.medium,
+    paddingTop: space.medium,
+  },
+  floatingWrap: {
+    position: 'absolute',
+    left: space.medium,
+    right: space.medium,
+    bottom: space.medium,
+    alignItems: 'center',
+  },
+  floatingSnackbar: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: color.successSoft,
+    borderWidth: 1,
+    borderColor: color.successBorder,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    ...theme.shadow.modal,
+  },
+  floatingClose: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   headerBlock: { gap: 4 },
   title: {
     fontSize: font.title,
@@ -557,8 +641,8 @@ const styles = StyleSheet.create({
     fontSize: font.body,
   },
   eyeButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
@@ -615,7 +699,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.primary,
   },
   buttonCompact: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: radius.sm,
@@ -631,7 +715,7 @@ const styles = StyleSheet.create({
   ghost: {
     backgroundColor: 'transparent',
     borderColor: 'transparent',
-    minHeight: 42,
+    minHeight: 44,
   },
   successButton: {
     flexDirection: 'row',
@@ -643,9 +727,9 @@ const styles = StyleSheet.create({
     backgroundColor: color.errorSoft,
     borderColor: color.errorBorder,
   },
-  secondaryPressed: { backgroundColor: '#E2E8F0' },
-  softPressed: { backgroundColor: '#D2E3FC' },
-  dangerPressed: { backgroundColor: '#FEE2E2' },
+  secondaryPressed: { backgroundColor: color.disabled },
+  softPressed: { backgroundColor: color.primarySoftPressed },
+  dangerPressed: { backgroundColor: color.errorSoftPressed },
   pressed: { backgroundColor: color.pressed, borderColor: color.pressed },
   disabled: { backgroundColor: color.disabled, borderColor: color.border },
   buttonText: {

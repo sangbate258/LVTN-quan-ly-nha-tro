@@ -1,7 +1,17 @@
 import {
   CachTinhDichVu,
+  compareKhuDayNatural,
+  formatSoTangMoTa,
   formatTenPhongDisplay,
+  KHU_DAY_TANG_SEPARATOR,
   LoaiDichVu,
+  matchesKhuDayFilter,
+  MAX_KHOI_TAO_PHONG_NHA_TRO,
+  MAX_SO_DAY_KHOI_TAO_PHONG,
+  MAX_SO_TANG_MOI_DAY_KHOI_TAO_PHONG,
+  parseKhuDay,
+  SO_NGUOI_TOI_DA_MAC_DINH,
+  taoDanhSachPhongTheoDayTang,
   taoTenPhong,
   TrangThaiDichVu,
   TrangThaiHopDong,
@@ -10,8 +20,22 @@ import {
 } from '@lvtn/shared';
 
 import type { HttpMethod } from '@/lib/api';
+import { STATUS_TONES } from '@/lib/theme';
 
-export { formatTenPhongDisplay, taoTenPhong };
+export {
+  compareKhuDayNatural,
+  formatSoTangMoTa,
+  formatTenPhongDisplay,
+  KHU_DAY_TANG_SEPARATOR,
+  matchesKhuDayFilter,
+  MAX_KHOI_TAO_PHONG_NHA_TRO,
+  MAX_SO_DAY_KHOI_TAO_PHONG,
+  MAX_SO_TANG_MOI_DAY_KHOI_TAO_PHONG,
+  parseKhuDay,
+  SO_NGUOI_TOI_DA_MAC_DINH,
+  taoDanhSachPhongTheoDayTang,
+  taoTenPhong,
+};
 
 export type RequestFn = <T>(path: string, body?: object, method?: HttpMethod) => Promise<T>;
 
@@ -62,6 +86,9 @@ export interface PhongDto {
   trangThai: TrangThaiPhong;
   ghiChu: string | null;
   ghiChuGiuCho: string | null;
+  coDuLieuLichSu?: boolean;
+  nguoiDungTen?: string | null;
+  soThanhVienDangO?: number;
 }
 
 export interface ActiveContractSummaryDto {
@@ -73,6 +100,7 @@ export interface ActiveContractSummaryDto {
   tienCoc: number;
   trangThai: TrangThaiHopDong;
   nguoiDungTen: string | null;
+  soDienThoaiNguoiDungTen?: string | null;
   soThanhVien: number;
 }
 
@@ -144,42 +172,30 @@ export interface StatusMeta {
 export const PHONG_STATUS_META: Record<TrangThaiPhong, StatusMeta> = {
   [TrangThaiPhong.TRONG]: {
     label: 'Trống',
-    bg: '#ECFDF5',
-    border: '#A7F3D0',
-    text: '#047857',
+    ...STATUS_TONES.success,
   },
   [TrangThaiPhong.DA_GIU_CHO]: {
     label: 'Đã giữ chỗ',
-    bg: '#FFFBEB',
-    border: '#FDE68A',
-    text: '#B45309',
+    ...STATUS_TONES.warning,
   },
   [TrangThaiPhong.DANG_THUE]: {
     label: 'Đang thuê',
-    bg: '#EEF4FF',
-    border: '#BFDBFE',
-    text: '#1746A2',
+    ...STATUS_TONES.info,
   },
   [TrangThaiPhong.TAM_NGUNG]: {
     label: 'Tạm ngừng',
-    bg: '#F1F5F9',
-    border: '#CBD5E1',
-    text: '#334155',
+    ...STATUS_TONES.neutral,
   },
 };
 
 export const DICH_VU_STATUS_META: Record<TrangThaiDichVu, StatusMeta> = {
   [TrangThaiDichVu.DANG_DUNG]: {
     label: 'Đang dùng',
-    bg: '#ECFDF5',
-    border: '#A7F3D0',
-    text: '#047857',
+    ...STATUS_TONES.success,
   },
   [TrangThaiDichVu.NGUNG]: {
     label: 'Ngừng sử dụng',
-    bg: '#F1F5F9',
-    border: '#CBD5E1',
-    text: '#334155',
+    ...STATUS_TONES.neutral,
   },
 };
 
@@ -339,6 +355,15 @@ export function getNhaTro(request: RequestFn, maNhaTro: number) {
   return request<NhaTroDto>(`/api/nha-tro/${maNhaTro}`);
 }
 
+export interface KhoiTaoPhongInput {
+  soDay: number;
+  soTangMoiDay: number;
+  soPhongMoiTang: number;
+  dienTich?: number | null;
+  giaThueNiemYet: number;
+  soNguoiToiDa?: number;
+}
+
 export function createNhaTro(
   request: RequestFn,
   input: {
@@ -346,6 +371,7 @@ export function createNhaTro(
     diaChi: string;
     ngayLapPhieu: number;
     soNgayHanThanhToan: number;
+    khoiTaoPhong?: KhoiTaoPhongInput;
   },
 ) {
   return request<NhaTroDto>('/api/nha-tro', input);
@@ -437,6 +463,70 @@ export function updateGhiChuGiuCho(
 
 export function deletePhong(request: RequestFn, maPhong: number) {
   return request<{ ok: boolean; maPhong: number }>(`/api/phong/${maPhong}`, undefined, 'DELETE');
+}
+
+export function deletePhongsBatch(
+  request: RequestFn,
+  maNhaTro: number,
+  maPhongList: number[],
+) {
+  return request<{ ok: boolean; deletedCount: number; deletedIds: number[] }>(
+    `/api/nha-tro/${maNhaTro}/phong/xoa-hang-loat`,
+    { maPhongList },
+  );
+}
+
+export interface RenameDayResult {
+  ok: boolean;
+  tenDayCu: string;
+  tenDayMoi: string;
+  soPhongCapNhat: number;
+  soPhongDoiTen: number;
+}
+
+export function renameDay(
+  request: RequestFn,
+  maNhaTro: number,
+  input: {
+    tenDayCu: string;
+    tenDayMoi: string;
+    tienToPhongMoi?: string | null;
+  },
+) {
+  return request<RenameDayResult>(
+    `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+    input,
+    'PATCH',
+  );
+}
+
+export interface AdjustRentBatchResult {
+  ok: boolean;
+  soPhongCapNhat: number;
+  soHopDongCapNhat: number;
+  boQuaHopDongThanhLy: number;
+  soNguoiNhanThongBao: number;
+}
+
+export function adjustRentBatch(
+  request: RequestFn,
+  maNhaTro: number,
+  input: {
+    maPhongList: number[];
+    kieuDieuChinh: 'DAT_GIA_MOI' | 'TANG_GIAM';
+    giaTri: number;
+    apDungHopDongDangThue?: boolean;
+    lyDo?: string | null;
+    guiThongBao?: boolean;
+    tieuDeThongBao?: string | null;
+    noiDungThongBao?: string | null;
+  },
+) {
+  return request<AdjustRentBatchResult>(
+    `/api/nha-tro/${maNhaTro}/phong/dieu-chinh-gia`,
+    input,
+    'PATCH',
+  );
 }
 
 export function boGiuChoPhong(request: RequestFn, maPhong: number) {

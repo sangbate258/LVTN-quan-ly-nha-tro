@@ -310,7 +310,7 @@ export default function SuCoDetailScreen() {
               ) : null}
               {visibleDetail.daTinhVaoPhieu && visibleDetail.maPhieuLienQuan ? (
                 <Button
-                  title={`Xem phiếu báo phí #${visibleDetail.maPhieuLienQuan}`}
+                  title="Xem phiếu báo phí liên quan"
                   secondary
                   onPress={() => router.push(`/thu-phi/phieu/${visibleDetail.maPhieuLienQuan}`)}
                 />
@@ -355,7 +355,7 @@ export default function SuCoDetailScreen() {
 
               {visibleDetail.daTinhVaoPhieu ? (
                 <InfoBanner
-                  message={`Chi phí sự cố đã được đưa vào phiếu #${visibleDetail.maPhieuLienQuan}, không thể chỉnh sửa chi phí hoặc bên chịu chi phí.`}
+                  message="Chi phí sự cố đã được đưa vào phiếu báo phí, không thể chỉnh sửa chi phí hoặc bên chịu chi phí."
                 />
               ) : (
                 <>

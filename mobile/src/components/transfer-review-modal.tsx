@@ -122,6 +122,7 @@ function TransferReviewContent({
             source={{ uri: resolveUploadUrl(report.hinhAnhChungTu) }}
             contentFit="cover"
             style={styles.thumb}
+            accessibilityLabel="Ảnh chứng từ chuyển khoản"
           />
         </Pressable>
       ) : (

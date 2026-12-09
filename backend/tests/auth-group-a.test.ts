@@ -13,12 +13,11 @@ import {
 } from '@lvtn/shared';
 import { createApp } from '../src/app.js';
 import { env } from '../src/lib/env.js';
-import { clearPasswordThrottleForTest, hashPassword, verifyPassword } from '../src/lib/password.js';
+import { hashPassword, verifyPassword } from '../src/lib/password.js';
 import { prisma } from '../src/lib/prisma.js';
 import { resetSmsSender, setSmsSenderForTest } from '../src/lib/sms.js';
 import { clearPendingRegistrationsForTest } from '../src/modules/tai-khoan/pending-register.store.js';
 import { cascadeDeleteNhaTrosInTx } from '../src/modules/nha-tro/nha-tro.service.js';
-import { requireAuth, requireRole } from '../src/middlewares/auth.js';
 import { verifyReAuthToken } from '../src/lib/jwt.js';
 
 async function createTestContractForTenant(
@@ -169,7 +168,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
 
   beforeEach(async () => {
     lastOtp = '';
-    clearPasswordThrottleForTest();
     clearPendingRegistrationsForTest();
     setSmsSenderForTest({
       async sendOtp(_phone, maOtp) {
@@ -181,7 +179,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
 
   after(async () => {
     resetSmsSender();
-    clearPasswordThrottleForTest();
     clearPendingRegistrationsForTest();
     await cleanupTestData();
     if (server) {
@@ -552,30 +549,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     });
     assert.equal(refreshed.status, 200);
     assert.equal(refreshed.data.vaiTro, VaiTro.KHACH_THUE);
-
-    const expressMod = await import('express');
-    const roleTestApp = expressMod.default();
-    roleTestApp.get('/chu-tro', requireAuth, requireRole(VaiTro.CHU_TRO), (_req, res) => {
-      res.json({ ok: true });
-    });
-    const { errorHandler } = await import('../src/lib/errors.js');
-    roleTestApp.use(errorHandler);
-    const roleSrv: http.Server = await new Promise((resolve) => {
-      const s = roleTestApp.listen(0, '127.0.0.1', () => resolve(s));
-    });
-    try {
-      const rolePort = (roleSrv.address() as AddressInfo).port;
-      const callLandlordApi = await apiJson(
-        `http://127.0.0.1:${rolePort}`,
-        'GET',
-        '/chu-tro',
-        undefined,
-        String(tc9Login.data.accessToken),
-      );
-      assert.equal(callLandlordApi.status, 403);
-    } finally {
-      await new Promise<void>((resolve, reject) => roleSrv.close((e) => (e ? reject(e) : resolve())));
-    }
   });
 
   it('OTP đăng nhập giữ tùy chọn gần nhất; không có tùy chọn thì mặc định Chủ trọ', async () => {
@@ -1440,19 +1413,19 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.ok(await prisma.suCo.findUnique({ where: { maSuCo: edgeSuCo.maSuCo } }));
   });
 
-  it('chặn brute-force mật khẩu (429 QUA_NHIEU_LAN_THU) sau 10 lần sai trên login & re-auth và reset khi nhập đúng', async () => {
+  it('cho phép nhập sai mật khẩu thoải mái không khóa 429 trên login, re-auth và change-password', async () => {
     const hash = await hashPassword('MatKhau123');
     await prisma.taiKhoan.create({
       data: {
         soDienThoai: '0922220009',
-        hoTen: 'Test Throttle',
+        hoTen: 'Test Unlimited Retry',
         matKhau: hash,
         laChuTro: true,
         daXacMinhSoDienThoai: true,
       },
     });
 
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       const fail = await apiJson(baseUrl, 'POST', '/api/auth/login', {
         soDienThoai: '0922220009',
         matKhau: 'SaiMatKhau999',
@@ -1460,17 +1433,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
       assert.equal(fail.status, 401);
     }
 
-    const blockedLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
-      soDienThoai: '0922220009',
-      matKhau: 'MatKhau123',
-    });
-    assert.equal(blockedLogin.status, 429);
-    assert.equal(
-      (blockedLogin.data.error as Record<string, unknown>).code,
-      'QUA_NHIEU_LAN_THU',
-    );
-
-    clearPasswordThrottleForTest();
     const okLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220009',
       matKhau: 'MatKhau123',
@@ -1478,7 +1440,7 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(okLogin.status, 200);
     const token = String(okLogin.data.accessToken);
 
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       const failReauth = await apiJson(
         baseUrl,
         'POST',
@@ -1489,24 +1451,6 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
       assert.equal(failReauth.status, 401);
     }
 
-    const blockedReauth = await apiJson(
-      baseUrl,
-      'POST',
-      '/api/account/re-auth',
-      { matKhauHienTai: 'MatKhau123' },
-      token,
-    );
-    assert.equal(blockedReauth.status, 429);
-    assert.equal(
-      (blockedReauth.data.error as Record<string, unknown>).code,
-      'QUA_NHIEU_LAN_THU',
-    );
-
-    // Nhập đúng giúp xóa bộ đếm sai
-    clearPasswordThrottleForTest();
-    for (let i = 0; i < 5; i += 1) {
-      await apiJson(baseUrl, 'POST', '/api/account/re-auth', { matKhauHienTai: 'SaiMatKhau' }, token);
-    }
     const okReauth = await apiJson(
       baseUrl,
       'POST',
@@ -1515,50 +1459,26 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
       token,
     );
     assert.equal(okReauth.status, 200);
-    for (let i = 0; i < 6; i += 1) {
-      const afterReset = await apiJson(
-        baseUrl,
-        'POST',
-        '/api/account/re-auth',
-        { matKhauHienTai: 'SaiMatKhau' },
-        token,
-      );
-      assert.equal(afterReset.status, 401);
-    }
 
-    // 4 lần sai qua change-password dùng chung bộ đếm với re-auth -> lần kế tiếp chạm ngưỡng 10 bị 429 trên cả hai endpoint
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       const failChange = await apiJson(
         baseUrl,
         'POST',
         '/api/account/change-password',
-        { matKhauHienTai: 'SaiMatKhau', matKhauMoi: 'MatKhauMoi9', xacNhanMatKhauMoi: 'MatKhauMoi9' },
+        { matKhauHienTai: 'SaiMatKhau999', matKhauMoi: 'MatKhauMoi9', xacNhanMatKhauMoi: 'MatKhauMoi9' },
         token,
       );
       assert.equal(failChange.status, 400);
       assert.equal((failChange.data.error as Record<string, unknown>).code, 'MAT_KHAU_HIEN_TAI_SAI');
     }
-    const blockedChange = await apiJson(
+
+    const okChange = await apiJson(
       baseUrl,
       'POST',
       '/api/account/change-password',
       { matKhauHienTai: 'MatKhau123', matKhauMoi: 'MatKhauMoi9', xacNhanMatKhauMoi: 'MatKhauMoi9' },
       token,
     );
-    assert.equal(blockedChange.status, 429);
-    assert.equal((blockedChange.data.error as Record<string, unknown>).code, 'QUA_NHIEU_LAN_THU');
-
-    const blockedReauthToo = await apiJson(
-      baseUrl,
-      'POST',
-      '/api/account/re-auth',
-      { matKhauHienTai: 'MatKhau123' },
-      token,
-    );
-    assert.equal(blockedReauthToo.status, 429);
-    assert.equal(
-      (blockedReauthToo.data.error as Record<string, unknown>).code,
-      'QUA_NHIEU_LAN_THU',
-    );
+    assert.equal(okChange.status, 200);
   });
 });

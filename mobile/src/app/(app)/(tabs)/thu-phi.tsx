@@ -6,11 +6,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import {
-  Body,
   Button,
   DialogModal,
   FormError,
-  FormStatus,
   Screen,
   theme,
 } from '@/components/auth-ui';
@@ -34,6 +32,7 @@ import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   createManualPhieu,
+  createPhieuBatch,
   currentKyThangVN,
   formatKyThangVi,
   formatVnd,
@@ -42,7 +41,9 @@ import {
   listCongNo,
   listPendingTransferReports,
   listPhieuByNhaTro,
+  publishPhieuBatch,
   sendDebtReminder,
+  sendDebtReminderBatch,
   shiftKyThang,
   type BankTransactionDto,
   type BankTxListResponse,
@@ -101,6 +102,7 @@ function LandlordBillingHub() {
   );
 
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -114,15 +116,26 @@ function LandlordBillingHub() {
   const [bankTxData, setBankTxData] = useState<BankTxListResponse | null>(null);
   const [settledKey, setSettledKey] = useState('');
   const reqIdRef = useRef(0);
+  const creatingManualRef = useRef(false);
+  const creatingBatchRef = useRef(false);
+  const publishingBatchRef = useRef(false);
+  const remindingAllRef = useRef(false);
+  const remindingRef = useRef(false);
 
   // Modals
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [creatingContractId, setCreatingContractId] = useState<number | null>(null);
+  const [creatingBatch, setCreatingBatch] = useState(false);
   const [createError, setCreateError] = useState('');
+
+  const [publishBatchOpen, setPublishBatchOpen] = useState(false);
+  const [publishingBatch, setPublishingBatch] = useState(false);
 
   const [cashTarget, setCashTarget] = useState<CongNoItemDto | null>(null);
   const [remindTarget, setRemindTarget] = useState<CongNoItemDto | null>(null);
   const [reminding, setReminding] = useState(false);
+  const [remindAllOpen, setRemindAllOpen] = useState(false);
+  const [remindingAll, setRemindingAll] = useState(false);
   const [remindedIds, setRemindedIds] = useState<number[]>([]);
 
   const [reviewTarget, setReviewTarget] = useState<PendingTransferReportDto | null>(null);
@@ -191,6 +204,7 @@ function LandlordBillingHub() {
   const runTabLoad = useCallback(
     async (options?: {
       showLoading?: boolean;
+      showRefreshing?: boolean;
       notice?: string;
       resetReminded?: boolean;
       isActive?: () => boolean;
@@ -203,6 +217,9 @@ function LandlordBillingHub() {
       if (options?.showLoading) {
         setActionError('');
         setLoading(true);
+      } else if (options?.showRefreshing) {
+        setActionError('');
+        setRefreshing(true);
       }
       try {
         const res = await loadTabData();
@@ -227,6 +244,12 @@ function LandlordBillingHub() {
         } else {
           setPendingReports(res.pending);
           setBankTxData(res.bank);
+          if (
+            doiChieuFilter === TrangThaiDoiChieu.KHONG_GHI_NHAN &&
+            res.bank.demTrangThai.KHONG_GHI_NHAN === 0
+          ) {
+            setDoiChieuFilter(TrangThaiDoiChieu.CAN_DOI_CHIEU);
+          }
         }
       } catch (err) {
         if ((options?.isActive && !options.isActive()) || reqId !== reqIdRef.current) return;
@@ -235,10 +258,11 @@ function LandlordBillingHub() {
       } finally {
         if ((!options?.isActive || options.isActive()) && reqId === reqIdRef.current) {
           setLoading(false);
+          setRefreshing(false);
         }
       }
     },
-    [loadTabData, scopeKey, selectedHouseId],
+    [doiChieuFilter, loadTabData, scopeKey, selectedHouseId],
   );
 
   useFocusEffect(
@@ -254,6 +278,10 @@ function LandlordBillingHub() {
   function triggerRefresh(notice = '') {
     void runTabLoad({ showLoading: true, notice });
   }
+
+  const handleRefresh = useCallback(() => {
+    void runTabLoad({ showRefreshing: true, resetReminded: true });
+  }, [runTabLoad]);
 
   function switchTab(nextTab: ThuPhiTab) {
     if (nextTab === activeTab) return;
@@ -286,7 +314,15 @@ function LandlordBillingHub() {
   }
 
   async function handleCreateManualPhieu(maHopDong: number) {
-    if (creatingContractId !== null) return;
+    if (
+      creatingManualRef.current ||
+      creatingBatchRef.current ||
+      creatingContractId !== null ||
+      creatingBatch
+    ) {
+      return;
+    }
+    creatingManualRef.current = true;
     setCreateError('');
     setCreatingContractId(maHopDong);
     try {
@@ -296,12 +332,100 @@ function LandlordBillingHub() {
     } catch (err) {
       setCreateError(errorMessage(err));
     } finally {
+      creatingManualRef.current = false;
       setCreatingContractId(null);
     }
   }
 
+  async function handleCreateBatchPhieu() {
+    if (
+      selectedHouseId === null ||
+      creatingBatchRef.current ||
+      creatingManualRef.current ||
+      creatingBatch ||
+      creatingContractId !== null
+    ) {
+      return;
+    }
+    creatingBatchRef.current = true;
+    setCreateError('');
+    setCreatingBatch(true);
+    try {
+      const res = await createPhieuBatch(request, selectedHouseId, { kyThang: effectiveKyThang });
+      setCreateModalOpen(false);
+      triggerRefresh(
+        res.soDaTao > 0
+          ? `Đã lập nháp ${res.soDaTao} phiếu báo phí.`
+          : 'Không có phòng mới nào cần lập phiếu kỳ này.',
+      );
+    } catch (err) {
+      setCreateError(errorMessage(err));
+    } finally {
+      creatingBatchRef.current = false;
+      setCreatingBatch(false);
+    }
+  }
+
+  async function handlePublishBatch() {
+    if (selectedHouseId === null || publishingBatchRef.current || publishingBatch) return;
+    publishingBatchRef.current = true;
+    setPublishingBatch(true);
+    setActionError('');
+    try {
+      const res = await publishPhieuBatch(request, selectedHouseId, { kyThang: effectiveKyThang });
+      setPublishBatchOpen(false);
+      const skipText =
+        res.boQua.length > 0 ? ` (bỏ qua ${res.boQua.length} phiếu chưa đủ điều kiện)` : '';
+      triggerRefresh(`Đã phát hành ${res.soDaPhatHanh} phiếu báo phí${skipText}.`);
+    } catch (err) {
+      setPublishBatchOpen(false);
+      setActionError(errorMessage(err));
+    } finally {
+      publishingBatchRef.current = false;
+      setPublishingBatch(false);
+    }
+  }
+
+  async function handleRemindAll() {
+    if (selectedHouseId === null || remindingAllRef.current || remindingAll) return;
+    const targetIds = (visibleCongNo?.danhSach ?? [])
+      .filter((item) => item.coTaiKhoanNhanNhacNo && !remindedIds.includes(item.maPhieu))
+      .map((item) => item.maPhieu);
+    if (targetIds.length === 0) {
+      setRemindAllOpen(false);
+      return;
+    }
+    remindingAllRef.current = true;
+    setRemindingAll(true);
+    setActionError('');
+    try {
+      const res = await sendDebtReminderBatch(request, selectedHouseId, targetIds);
+      const sentSet = new Set(res.maPhieuDaNhac);
+      setRemindedIds((prev) => Array.from(new Set([...prev, ...res.maPhieuDaNhac])));
+      setCongNoData((prev) =>
+        prev
+          ? {
+              ...prev,
+              danhSach: prev.danhSach.map((it) =>
+                sentSet.has(it.maPhieu) ? { ...it, lanNhacNoGanNhat: res.thoiDiemGui } : it,
+              ),
+            }
+          : prev,
+      );
+      setRemindAllOpen(false);
+      setStatusMessage(`Đã gửi lời nhắc cho ${res.soPhieuDaNhac} phiếu (${res.soNguoiNhan} lượt).`);
+    } catch (err) {
+      setRemindAllOpen(false);
+      setActionError(errorMessage(err));
+    } finally {
+      remindingAllRef.current = false;
+      setRemindingAll(false);
+    }
+  }
+
   async function handleSendReminder() {
-    if (!remindTarget || reminding) return;
+    if (!remindTarget || remindingRef.current || reminding) return;
+    remindingRef.current = true;
     setReminding(true);
     setActionError('');
     try {
@@ -328,6 +452,7 @@ function LandlordBillingHub() {
       setRemindTarget(null);
       setActionError(errorMessage(err));
     } finally {
+      remindingRef.current = false;
       setReminding(false);
     }
   }
@@ -364,44 +489,54 @@ function LandlordBillingHub() {
   const canStepForward = effectiveKyThang < maxKy;
 
   return (
-    <Screen title="Thu phí & đối soát" inTab>
-      <Card>
-        <View style={styles.segmentBar}>
-          {(
-            [
-              { key: 'chi-so', label: 'Chỉ số' },
-              { key: 'phieu-phi', label: 'Phiếu phí' },
-              {
-                key: 'cong-no',
-                label: `Công nợ${visibleCongNo ? ` (${visibleCongNo.soPhieuConNo})` : ''}`,
-              },
-              { key: 'doi-soat', label: 'Đối soát' },
-            ] as const
-          ).map((item) => {
-            const active = activeTab === item.key;
-            return (
-              <Pressable
-                key={item.key}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => switchTab(item.key)}
-                style={({ pressed }) => [
-                  styles.segmentItem,
-                  active && styles.segmentItemActive,
-                  pressed && !active && styles.segmentItemPressed,
-                ]}
+    <Screen
+      title="Thu phí & đối soát"
+      inTab
+      refreshing={refreshing}
+      onRefresh={handleRefresh}
+      floatingStatus={statusMessage}
+      onDismissStatus={() => setStatusMessage('')}
+    >
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.segmentBar}
+      >
+        {(
+          [
+            { key: 'chi-so', label: 'Chỉ số' },
+            { key: 'phieu-phi', label: 'Phiếu phí' },
+            {
+              key: 'cong-no',
+              label: `Công nợ${visibleCongNo ? ` (${visibleCongNo.soPhieuConNo})` : ''}`,
+            },
+            { key: 'doi-soat', label: 'Đối soát' },
+          ] as const
+        ).map((item) => {
+          const active = activeTab === item.key;
+          return (
+            <Pressable
+              key={item.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              hitSlop={4}
+              onPress={() => switchTab(item.key)}
+              style={({ pressed }) => [
+                styles.segmentItem,
+                active && styles.segmentItemActive,
+                pressed && !active && styles.segmentItemPressed,
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[styles.segmentText, active && styles.segmentTextActive]}
               >
-                <Text
-                  numberOfLines={1}
-                  style={[styles.segmentText, active && styles.segmentTextActive]}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </Card>
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
 
       {houseError ? (
         <View style={{ gap: 8 }}>
@@ -421,6 +556,7 @@ function LandlordBillingHub() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tháng trước"
+              hitSlop={4}
               onPress={() => stepMonth(-1)}
               style={({ pressed }) => [styles.monthBtn, pressed && styles.monthBtnPressed]}
             >
@@ -432,6 +568,7 @@ function LandlordBillingHub() {
               accessibilityLabel="Tháng sau"
               accessibilityState={{ disabled: !canStepForward }}
               disabled={!canStepForward}
+              hitSlop={4}
               onPress={() => stepMonth(1)}
               style={({ pressed }) => [
                 styles.monthBtn,
@@ -462,7 +599,6 @@ function LandlordBillingHub() {
         </Card>
       ) : null}
 
-      <FormStatus message={statusMessage} />
       <FormError message={actionError} />
 
       {effectiveLoading ? <LoadingBox label="Đang tải dữ liệu…" /> : null}
@@ -484,6 +620,12 @@ function LandlordBillingHub() {
               },
             })
           }
+          onOpenBatch={() =>
+            router.push({
+              pathname: '/thu-phi/chi-so/hang-loat',
+              params: { kyThang: effectiveKyThang },
+            })
+          }
         />
       ) : null}
 
@@ -499,6 +641,8 @@ function LandlordBillingHub() {
             setCreateModalOpen(true);
           }}
           onOpenInvoice={(maPhieu) => router.push(`/thu-phi/phieu/${maPhieu}`)}
+          onPressPublishBatch={() => setPublishBatchOpen(true)}
+          publishingBatch={publishingBatch}
         />
       ) : null}
 
@@ -509,6 +653,8 @@ function LandlordBillingHub() {
           onOpenInvoice={(maPhieu) => router.push(`/thu-phi/phieu/${maPhieu}`)}
           onPressCash={setCashTarget}
           onPressRemind={setRemindTarget}
+          onPressRemindAll={() => setRemindAllOpen(true)}
+          remindingAll={remindingAll}
         />
       ) : null}
 
@@ -533,14 +679,25 @@ function LandlordBillingHub() {
         fixedLayout
         dialogStyle={styles.modalDialog}
         onRequestClose={() => {
-          if (creatingContractId === null) setCreateModalOpen(false);
+          if (creatingContractId === null && !creatingBatch) setCreateModalOpen(false);
         }}
       >
         <Text accessibilityRole="header" style={styles.modalTitle}>
           Lập phiếu báo phí ({formatKyThangVi(effectiveKyThang)})
         </Text>
-        <Body>Chọn hợp đồng đang hiệu lực chưa có phiếu trong kỳ này:</Body>
         <FormError message={createError} />
+
+        {visibleEligibleContracts.length >= 2 ? (
+          <Button
+            title={
+              creatingBatch
+                ? 'Đang lập nháp hàng loạt…'
+                : `Lập nháp tất cả (${visibleEligibleContracts.length} phòng)`
+            }
+            disabled={creatingBatch || creatingContractId !== null}
+            onPress={() => void handleCreateBatchPhieu()}
+          />
+        ) : null}
 
         <ScrollView
           style={styles.modalList}
@@ -554,7 +711,7 @@ function LandlordBillingHub() {
               <Card
                 key={hd.maHopDong}
                 onPress={
-                  creatingContractId === null
+                  creatingContractId === null && !creatingBatch
                     ? () => handleCreateManualPhieu(hd.maHopDong)
                     : undefined
                 }
@@ -575,10 +732,51 @@ function LandlordBillingHub() {
         <Button
           title="Đóng"
           secondary
-          disabled={creatingContractId !== null}
+          disabled={creatingContractId !== null || creatingBatch}
           onPress={() => setCreateModalOpen(false)}
         />
       </DialogModal>
+
+      <ConfirmDialog
+        visible={publishBatchOpen}
+        title="Phát hành nhanh phiếu báo phí"
+        message={(() => {
+          const ready = visiblePhieuItems.filter(
+            (p) => p.trangThai === 'NHAP' && p.loaiPhieu === 'DINH_KY' && !p.thieuChiSo,
+          );
+          const totalAmount = ready.reduce((sum, item) => sum + item.tongTien, 0);
+          const skippedCount = visiblePhieuItems.filter(
+            (p) => p.trangThai === 'NHAP' && p.loaiPhieu === 'DINH_KY' && p.thieuChiSo,
+          ).length;
+          return `Xác nhận phát hành ${ready.length} phiếu nháp đủ chỉ số cho ${formatKyThangVi(effectiveKyThang)} với tổng số tiền ${formatVnd(totalAmount)}?${
+            skippedCount > 0
+              ? `\n\nSẽ tự động bỏ qua ${skippedCount} phiếu đang còn thiếu chỉ số điện/nước.`
+              : ''
+          }`;
+        })()}
+        confirmTitle={publishingBatch ? 'Đang phát hành…' : 'Phát hành tất cả'}
+        busy={publishingBatch}
+        onCancel={() => {
+          if (!publishingBatch) setPublishBatchOpen(false);
+        }}
+        onConfirm={() => void handlePublishBatch()}
+      />
+
+      <ConfirmDialog
+        visible={remindAllOpen}
+        title="Nhắc thanh toán hàng loạt"
+        message={`Gửi thông báo nhắc thanh toán một lượt cho ${
+          (visibleCongNo?.danhSach ?? []).filter(
+            (item) => item.coTaiKhoanNhanNhacNo && !remindedIds.includes(item.maPhieu),
+          ).length
+        } phiếu còn nợ có tài khoản Khách thuê trên ứng dụng?`}
+        confirmTitle={remindingAll ? 'Đang gửi…' : 'Gửi nhắc tất cả'}
+        busy={remindingAll}
+        onCancel={() => {
+          if (!remindingAll) setRemindAllOpen(false);
+        }}
+        onConfirm={() => void handleRemindAll()}
+      />
 
       <CashPaymentModal
         visible={cashTarget !== null}
@@ -639,35 +837,34 @@ const styles = StyleSheet.create({
   },
   segmentBar: {
     flexDirection: 'row',
-    gap: 4,
-    padding: 4,
-    borderRadius: radius.md,
-    backgroundColor: color.segmentBg,
+    gap: 8,
+    paddingVertical: 2,
   },
   segmentItem: {
-    flex: 1,
-    minHeight: 38,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  segmentItemActive: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
     backgroundColor: color.surface,
     borderWidth: 1,
     borderColor: color.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentItemActive: {
+    backgroundColor: color.primary,
+    borderColor: color.primary,
   },
   segmentItemPressed: {
-    backgroundColor: 'rgba(255, 255, 255, 0.5)',
+    backgroundColor: color.surfaceMuted,
   },
   segmentText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: color.muted,
     textAlign: 'center',
   },
   segmentTextActive: {
-    color: color.primary,
+    color: color.white,
     fontWeight: '700',
   },
   monthBar: {
@@ -676,7 +873,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   monthBtn: {
-    minHeight: 38,
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: radius.sm,
@@ -688,7 +885,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   monthBtnPressed: {
-    backgroundColor: '#D2E3FC',
+    backgroundColor: color.primarySoftPressed,
   },
   monthBtnText: { fontSize: 13, fontWeight: '700', color: color.primary },
   monthBtnTextDisabled: { color: color.subtle },

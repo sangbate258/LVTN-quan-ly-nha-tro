@@ -41,10 +41,7 @@ export default function NhaTroListScreen() {
         </>
       ) : null}
       {!loading && !error && houses.length === 0 ? (
-        <EmptyBox
-          title="Chưa có nhà trọ nào"
-          description="Nhấn Thêm nhà trọ để bắt đầu thiết lập phòng và dịch vụ."
-        />
+        <EmptyBox title="Chưa có nhà trọ nào" />
       ) : null}
       {houses.map((house) => {
         const isCurrent = house.maNhaTro === selectedHouseId;

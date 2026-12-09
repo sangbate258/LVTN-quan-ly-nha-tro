@@ -3,7 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Button, FormError, Screen } from '@/components/auth-ui';
+import { Button, FormError, Screen, theme } from '@/components/auth-ui';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { NhaTroForm, type NhaTroFormValues } from '@/components/nha-tro-form';
 import {
@@ -196,6 +196,6 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: theme.color.disabled,
   },
 });
