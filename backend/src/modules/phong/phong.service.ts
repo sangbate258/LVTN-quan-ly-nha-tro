@@ -1292,6 +1292,7 @@ export async function adjustRentBatch(
 
     let soHopDongCapNhat = 0;
     let boQuaHopDongThanhLy = 0;
+    const updatedContracts: typeof activeContracts = [];
     if (input.apDungHopDongDangThue) {
       for (const hd of activeContracts) {
         if (hd.phieuBaoPhi.length > 0) {
@@ -1317,6 +1318,7 @@ export async function adjustRentBatch(
             },
           });
           soHopDongCapNhat += 1;
+          updatedContracts.push(hd);
         }
       }
     }
@@ -1329,9 +1331,7 @@ export async function adjustRentBatch(
     }
 
     let soNguoiNhanThongBao = 0;
-    const contractsToNotify = input.guiThongBao
-      ? activeContracts.filter((hd) => hd.phieuBaoPhi.length === 0)
-      : [];
+    const contractsToNotify = updatedContracts;
     if (contractsToNotify.length > 0) {
       const recipientIds = Array.from(
         new Set(
@@ -1346,8 +1346,8 @@ export async function adjustRentBatch(
         const reasonSuffix = input.lyDo ? ` Lý do: ${input.lyDo}.` : '';
         const defaultBody =
           input.kieuDieuChinh === 'DAT_GIA_MOI'
-            ? `Giá thuê phòng mới tại ${house.tenNhaTro} là ${formatVndPlain(input.giaTri)}${input.apDungHopDongDangThue ? ', áp dụng cho hợp đồng từ kỳ phiếu báo phí tiếp theo.' : '.'}${reasonSuffix}`
-            : `Giá thuê phòng tại ${house.tenNhaTro} được điều chỉnh ${input.giaTri >= 0 ? `tăng ${formatVndPlain(input.giaTri)}` : `giảm ${formatVndPlain(Math.abs(input.giaTri))}`}${input.apDungHopDongDangThue ? ', áp dụng cho hợp đồng từ kỳ phiếu báo phí tiếp theo.' : '.'}${reasonSuffix}`;
+            ? `Giá thuê phòng mới tại ${house.tenNhaTro} là ${formatVndPlain(input.giaTri)}, áp dụng cho hợp đồng từ kỳ phiếu báo phí tiếp theo.${reasonSuffix}`
+            : `Giá thuê phòng tại ${house.tenNhaTro} được điều chỉnh ${input.giaTri >= 0 ? `tăng ${formatVndPlain(input.giaTri)}` : `giảm ${formatVndPlain(Math.abs(input.giaTri))}`}, áp dụng cho hợp đồng từ kỳ phiếu báo phí tiếp theo.${reasonSuffix}`;
         await createNotificationInTx(tx, {
           maNhaTro,
           loaiThongBao: LoaiThongBao.CHUNG,

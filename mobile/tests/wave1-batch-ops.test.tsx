@@ -353,17 +353,19 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
     expect(screen.getByText('Phòng đang thuê (1)')).toBeTruthy();
 
     const switches = screen.getAllByRole('switch');
+    expect(switches).toHaveLength(1);
+    expect(screen.queryByText('Gửi thông báo cho khách thuê')).toBeNull();
+    expect(screen.queryByLabelText('Tiêu đề thông báo')).toBeNull();
+
     await fireEvent(switches[0]!, 'valueChange', true);
-    expect(screen.getByText('Gửi thông báo cho khách thuê')).toBeTruthy();
+    expect(screen.getByLabelText('Lý do điều chỉnh *')).toBeTruthy();
+    expect(screen.getByLabelText('Tiêu đề thông báo')).toBeTruthy();
 
     await fireEvent.press(screen.getByText('Lưu thay đổi (2 phòng)'));
     expect(screen.getByText('Vui lòng nhập lý do điều chỉnh giá thuê.')).toBeTruthy();
     expect(mockAdjustRentBatch).not.toHaveBeenCalled();
 
     await fireEvent.changeText(screen.getByLabelText('Lý do điều chỉnh *'), 'Điều chỉnh theo mặt bằng');
-    // Tắt công tắc gửi thông báo -> guiThongBao phải được tôn trọng là false
-    const updatedSwitches = screen.getAllByRole('switch');
-    await fireEvent(updatedSwitches[1]!, 'valueChange', false);
     await fireEvent.press(screen.getByText('Lưu thay đổi (2 phòng)'));
 
     await waitFor(() => {
@@ -373,7 +375,7 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
         giaTri: 200000,
         apDungHopDongDangThue: true,
         lyDo: 'Điều chỉnh theo mặt bằng',
-        guiThongBao: false,
+        tieuDeThongBao: 'Thông báo điều chỉnh giá thuê phòng',
       });
     });
     expect(mockRefreshHouses).toHaveBeenCalledWith(10);

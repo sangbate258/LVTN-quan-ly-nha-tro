@@ -570,7 +570,6 @@ export function adjustRentBatch(
     giaTri: number;
     apDungHopDongDangThue?: boolean;
     lyDo?: string | null;
-    guiThongBao?: boolean;
     tieuDeThongBao?: string | null;
     noiDungThongBao?: string | null;
   },

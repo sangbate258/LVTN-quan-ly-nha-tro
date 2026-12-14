@@ -47,7 +47,6 @@ export default function AdjustRentScreen() {
   const [giaTriText, setGiaTriText] = useState('');
   const [applyContracts, setApplyContracts] = useState(false);
   const [lyDo, setLyDo] = useState('');
-  const [sendNotification, setSendNotification] = useState(true);
   const [tieuDeThongBao, setTieuDeThongBao] = useState('Thông báo điều chỉnh giá thuê phòng');
   const [noiDungThongBao, setNoiDungThongBao] = useState('');
   const [loading, setLoading] = useState(true);
@@ -168,7 +167,7 @@ export default function AdjustRentScreen() {
       return;
     }
 
-    const willNotify = selectedRentedCount > 0 && sendNotification;
+    const willApplyContracts = selectedRentedCount > 0 && applyContracts;
     setLocalError('');
     savingRef.current = true;
     void run(async () => {
@@ -177,16 +176,15 @@ export default function AdjustRentScreen() {
           maPhongList: selectedRooms.map((r) => r.maPhong),
           kieuDieuChinh: mode,
           giaTri: parsedValue,
-          apDungHopDongDangThue: selectedRentedCount > 0 ? applyContracts : false,
-          ...(selectedRentedCount > 0 && applyContracts
-            ? { lyDo: lyDo.trim() }
-            : {}),
-          guiThongBao: willNotify,
-          ...(willNotify && tieuDeThongBao.trim()
-            ? { tieuDeThongBao: tieuDeThongBao.trim() }
-            : {}),
-          ...(willNotify && noiDungThongBao.trim()
-            ? { noiDungThongBao: noiDungThongBao.trim() }
+          apDungHopDongDangThue: willApplyContracts,
+          ...(willApplyContracts
+            ? {
+                lyDo: lyDo.trim(),
+                ...(tieuDeThongBao.trim() ? { tieuDeThongBao: tieuDeThongBao.trim() } : {}),
+                ...(noiDungThongBao.trim()
+                  ? { noiDungThongBao: noiDungThongBao.trim() }
+                  : {}),
+              }
             : {}),
         });
         await refreshHouses(selectedHouse.maNhaTro);
@@ -260,7 +258,7 @@ export default function AdjustRentScreen() {
                 <View style={styles.switchInfo}>
                   <Text style={styles.switchLabel}>Áp dụng cho hợp đồng đang thuê</Text>
                   <Text style={styles.switchHint}>
-                    Chỉ tính từ kỳ phiếu tiếp theo và tự ghi nhật ký thay đổi.
+                    Chỉ tính từ kỳ phiếu tiếp theo, tự ghi nhật ký thay đổi và tự động gửi thông báo cho khách thuê.
                   </Text>
                 </View>
                 <Switch
@@ -273,37 +271,18 @@ export default function AdjustRentScreen() {
               </View>
 
               {applyContracts ? (
-                <TextField
-                  label="Lý do điều chỉnh *"
-                  maxLength={255}
-                  placeholder="Ví dụ: Điều chỉnh giá điện nước/mặt bằng"
-                  value={lyDo}
-                  editable={!busy}
-                  onChangeText={(val) => {
-                    setLyDo(val);
-                    if (localError) setLocalError('');
-                  }}
-                />
-              ) : null}
-
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={styles.switchLabel}>Gửi thông báo cho khách thuê</Text>
-                  <Text style={styles.switchHint}>
-                    Gửi thông báo tới tài khoản khách thuộc các phòng đã chọn.
-                  </Text>
-                </View>
-                <Switch
-                  value={sendNotification}
-                  disabled={busy}
-                  onValueChange={setSendNotification}
-                  trackColor={{ false: color.inputBorder, true: color.primary }}
-                  thumbColor={color.white}
-                />
-              </View>
-
-              {sendNotification ? (
                 <>
+                  <TextField
+                    label="Lý do điều chỉnh *"
+                    maxLength={255}
+                    placeholder="Ví dụ: Điều chỉnh giá điện nước/mặt bằng"
+                    value={lyDo}
+                    editable={!busy}
+                    onChangeText={(val) => {
+                      setLyDo(val);
+                      if (localError) setLocalError('');
+                    }}
+                  />
                   <TextField
                     label="Tiêu đề thông báo"
                     maxLength={150}

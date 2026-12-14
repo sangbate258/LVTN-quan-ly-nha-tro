@@ -83,8 +83,8 @@ Mở **Danh sách phòng** của `Khu Trọ QA Chính`:
 5. **`C3`:** Lọc vào `Dãy T`, bấm **Đổi tên / quản lý "Dãy T"** → đổi tên dãy thành `Khu Test` và đổi tiền tố thành `K` → thấy xem trước `K01, K02, K03` → Lưu. *(Nếu vừa tạo thêm tầng phụ trống, có thể thử đổi tên hoặc xóa riêng tầng trống đó ngay trong cùng hộp thoại.)*
 
 ### Bước 10 — Điều chỉnh giá thuê hàng loạt (`C6`)
-- Ở Danh sách phòng bấm **Điều chỉnh giá**: chọn chế độ **Tăng/giảm** (`+500 đ`), tích chọn `P101` và `P108`, bật **Áp dụng cho hợp đồng đang thuê** (nhập `Lý do điều chỉnh *`), giữ bật công tắc **Gửi thông báo cho khách thuê** → Lưu.
-- **Đạt khi:** `P101` tăng giá hợp đồng + ghi Nhật ký thay đổi + có thông báo khách (nếu tắt công tắc Gửi thông báo thì không bắn thông báo); `P108` (đã thanh lý) không bị lỗi. *(Nếu muốn giữ giá `2.000 đ` cho dễ nhẩm, bấm lại chọn **Đặt giá mới** `2.000 đ` cho `P101`).*
+- Ở Danh sách phòng bấm **Điều chỉnh giá**: chọn chế độ **Tăng/giảm** (`+500 đ`), tích chọn `P101` và `P108`, bật **Áp dụng cho hợp đồng đang thuê** (nhập `Lý do điều chỉnh *`, màn hình tự mở phần tiêu đề/nội dung thông báo) → Lưu. *(Nếu tắt **Áp dụng cho hợp đồng đang thuê** thì chỉ đổi giá niêm yết của phòng và không gửi thông báo cho khách).*
+- **Đạt khi:** `P101` tăng giá hợp đồng + ghi Nhật ký thay đổi + **tự động gửi thông báo cho khách thuê**; `P108` (đã thanh lý) không bị lỗi. *(Nếu muốn giữ giá `2.000 đ` cho dễ nhẩm, bấm lại chọn **Đặt giá mới** `2.000 đ` cho `P101`).*
 
 ### Bước 11 — Ràng buộc Dịch vụ, Nước theo suất & Sửa dịch vụ (`D1, D2, D3`)
 1. **`D1`:** Vào **Tôi → Quản lý dịch vụ** (`Khu Trọ QA Chính`), bấm thêm dịch vụ thấy tab Điện & Nước khóa tạo trùng. Tạm ngừng thử `Tiền nước`, rồi mở màn Thêm dịch vụ thấy banner + nút **`Dùng lại "Tiền nước" ngay`** → bấm dùng lại ngay!

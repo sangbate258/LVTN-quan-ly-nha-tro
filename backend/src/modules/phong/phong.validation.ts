@@ -263,7 +263,6 @@ export const adjustRentBatchSchema = z
       .max(999_999_999_999, 'Giá trị điều chỉnh vượt quá giới hạn.'),
     apDungHopDongDangThue: z.boolean().default(false),
     lyDo: optionalTrimmedText(255, 'Lý do điều chỉnh'),
-    guiThongBao: z.boolean().default(false),
     tieuDeThongBao: optionalTrimmedText(150, 'Tiêu đề thông báo'),
     noiDungThongBao: optionalTrimmedText(1000, 'Nội dung thông báo'),
   })

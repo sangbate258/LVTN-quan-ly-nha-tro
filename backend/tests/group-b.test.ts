@@ -2742,7 +2742,6 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
         giaTri: 200_000,
         apDungHopDongDangThue: true,
         lyDo: 'Điều chỉnh giá định kỳ',
-        guiThongBao: true,
         tieuDeThongBao: 'Thông báo giá thuê mới',
       },
       owner.token,
@@ -2782,7 +2781,6 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
         kieuDieuChinh: 'DAT_GIA_MOI',
         giaTri: 3_100_000,
         apDungHopDongDangThue: false,
-        guiThongBao: false,
       },
       owner.token,
     );
@@ -3290,8 +3288,8 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     );
     assert.equal(adjMissingReason.status, 400);
 
-    // Tắt guiThongBao -> không gửi thông báo cho khách thuê
-    const adjSilent = await apiJson(
+    // Chỉ đổi giá niêm yết (apDungHopDongDangThue: false) -> không đổi hợp đồng và không gửi thông báo
+    const adjListedOnly = await apiJson(
       baseUrl,
       'PATCH',
       `/api/nha-tro/${maNhaTro}/phong/dieu-chinh-gia`,
@@ -3299,20 +3297,19 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
         maPhongList: [createdRooms[0]!.maPhong],
         kieuDieuChinh: 'TANG_GIAM',
         giaTri: 100_000,
-        apDungHopDongDangThue: true,
-        lyDo: 'Điều chỉnh nội bộ',
-        guiThongBao: false,
+        apDungHopDongDangThue: false,
       },
       owner.token,
     );
-    assert.equal(adjSilent.status, 200);
-    assert.equal(adjSilent.data.soNguoiNhanThongBao, 0);
+    assert.equal(adjListedOnly.status, 200);
+    assert.equal(adjListedOnly.data.soHopDongCapNhat, 0);
+    assert.equal(adjListedOnly.data.soNguoiNhanThongBao, 0);
     const silentNotifsCount = await prisma.thongBaoNguoiNhan.count({
       where: { maTaiKhoan: tenant.tk.maTaiKhoan },
     });
     assert.equal(silentNotifsCount, 0);
 
-    // Bật guiThongBao: true -> gửi thông báo cho khách thuê kèm lý do
+    // Bật apDungHopDongDangThue: true -> tự động gửi thông báo cho khách thuê kèm lý do
     const adjAutoNotify = await apiJson(
       baseUrl,
       'PATCH',
@@ -3323,11 +3320,11 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
         giaTri: 50_000,
         apDungHopDongDangThue: true,
         lyDo: 'Nâng cấp hành lang',
-        guiThongBao: true,
       },
       owner.token,
     );
     assert.equal(adjAutoNotify.status, 200);
+    assert.equal(adjAutoNotify.data.soHopDongCapNhat, 1);
     assert.equal(adjAutoNotify.data.soNguoiNhanThongBao, 1);
     const rentNotifs = await prisma.thongBaoNguoiNhan.findMany({
       where: { maTaiKhoan: tenant.tk.maTaiKhoan },
