@@ -5,6 +5,7 @@ import {
   TrangThaiDichVu,
   TrangThaiPhong,
   VaiTro,
+  findDuplicateContractMember,
 } from '@lvtn/shared';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -358,14 +359,17 @@ function LapHopDongForm({
       return null;
     }
 
-    const ngayKetThuc = parseDateViToIso(ngayKetThucVi);
-    if (!ngayKetThuc) {
-      setFormError('Ngày kết thúc hợp đồng không hợp lệ (nhập DD/MM/YYYY).');
-      return null;
-    }
-    if (ngayKetThuc <= ngayBatDau) {
-      setFormError('Ngày kết thúc phải sau ngày bắt đầu hợp đồng.');
-      return null;
+    let ngayKetThuc: string | null = null;
+    if (ngayKetThucVi.trim()) {
+      ngayKetThuc = parseDateViToIso(ngayKetThucVi);
+      if (!ngayKetThuc) {
+        setFormError('Ngày kết thúc hợp đồng không hợp lệ (nhập DD/MM/YYYY hoặc chọn Không thời hạn).');
+        return null;
+      }
+      if (ngayKetThuc <= ngayBatDau) {
+        setFormError('Ngày kết thúc phải sau ngày bắt đầu hợp đồng.');
+        return null;
+      }
     }
 
     const giaThue = parseNonNegativeInt(giaThueText);
@@ -448,6 +452,12 @@ function LapHopDongForm({
 
     if (cleanMembers.filter((m) => m.laNguoiDungTen).length !== 1) {
       setFormError('Hợp đồng phải có đúng một thành viên là người đứng tên.');
+      return null;
+    }
+
+    const duplicateMember = findDuplicateContractMember(cleanMembers);
+    if (duplicateMember) {
+      setFormError(duplicateMember.message);
       return null;
     }
 
@@ -534,7 +544,13 @@ function LapHopDongForm({
           value={ngayKetThucVi}
           onChangeText={setNgayKetThucVi}
           editable={!busy}
+          clearable
           minDate={parsedStartIso ? addDaysIso(parsedStartIso, 1) : undefined}
+          helperText={
+            ngayKetThucVi.trim()
+              ? undefined
+              : 'Đang chọn hợp đồng Không thời hạn (không tự nhắc hết hạn).'
+          }
           quickOptions={[
             {
               label: '+6 tháng',
@@ -549,6 +565,10 @@ function LapHopDongForm({
                 const base = parseDateViToIso(ngayBatDauVi) ?? todayIso;
                 setNgayKetThucVi(formatDateVi(addMonthsIso(base, 12)));
               },
+            },
+            {
+              label: 'Không thời hạn',
+              onSelect: () => setNgayKetThucVi(''),
             },
           ]}
         />

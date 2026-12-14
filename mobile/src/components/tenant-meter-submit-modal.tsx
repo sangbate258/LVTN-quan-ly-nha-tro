@@ -1,6 +1,6 @@
 import { BILLING_CONFIG, TrangThaiDuyet } from '@lvtn/shared';
 import { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import {
   Body,
@@ -173,8 +173,6 @@ function TenantMeterSubmitContent({
   return (
     <DialogModal
       maxWidth={460}
-      scrollable={false}
-      fixedLayout
       onRequestClose={() => {
         if (dismissOverlayRef.current()) return;
         if (!saving && !uploadingImage) onClose();
@@ -183,12 +181,7 @@ function TenantMeterSubmitContent({
         <ModalOverlayHost dismissRef={dismissOverlayRef}>{content}</ModalOverlayHost>
       )}
     >
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
+      <View style={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>
           Gửi chỉ số · {formatKyThangVi(kyThang)}
         </Text>
@@ -293,16 +286,13 @@ function TenantMeterSubmitContent({
             onPress={onClose}
           />
         </View>
-      </ScrollView>
+      </View>
     </DialogModal>
   );
 }
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  scroll: {
-    maxHeight: 540,
-  },
   content: {
     gap: space.medium,
   },

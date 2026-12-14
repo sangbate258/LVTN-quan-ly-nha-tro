@@ -163,6 +163,12 @@ export default function AdjustRentScreen() {
       return;
     }
 
+    if (selectedRentedCount > 0 && applyContracts && !lyDo.trim()) {
+      setLocalError('Vui lòng nhập lý do điều chỉnh giá thuê.');
+      return;
+    }
+
+    const willNotify = selectedRentedCount > 0 && sendNotification;
     setLocalError('');
     savingRef.current = true;
     void run(async () => {
@@ -172,14 +178,14 @@ export default function AdjustRentScreen() {
           kieuDieuChinh: mode,
           giaTri: parsedValue,
           apDungHopDongDangThue: selectedRentedCount > 0 ? applyContracts : false,
-          ...(selectedRentedCount > 0 && applyContracts && lyDo.trim()
+          ...(selectedRentedCount > 0 && applyContracts
             ? { lyDo: lyDo.trim() }
             : {}),
-          guiThongBao: selectedRentedCount > 0 ? sendNotification : false,
-          ...(selectedRentedCount > 0 && sendNotification && tieuDeThongBao.trim()
+          guiThongBao: willNotify,
+          ...(willNotify && tieuDeThongBao.trim()
             ? { tieuDeThongBao: tieuDeThongBao.trim() }
             : {}),
-          ...(selectedRentedCount > 0 && sendNotification && noiDungThongBao.trim()
+          ...(willNotify && noiDungThongBao.trim()
             ? { noiDungThongBao: noiDungThongBao.trim() }
             : {}),
         });
@@ -268,12 +274,15 @@ export default function AdjustRentScreen() {
 
               {applyContracts ? (
                 <TextField
-                  label="Lý do điều chỉnh (tùy chọn)"
+                  label="Lý do điều chỉnh *"
                   maxLength={255}
                   placeholder="Ví dụ: Điều chỉnh giá điện nước/mặt bằng"
                   value={lyDo}
                   editable={!busy}
-                  onChangeText={setLyDo}
+                  onChangeText={(val) => {
+                    setLyDo(val);
+                    if (localError) setLocalError('');
+                  }}
                 />
               ) : null}
 

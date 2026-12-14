@@ -15,7 +15,7 @@ export default function AddNhaTroScreen() {
   const params = useLocalSearchParams<{ firstHouse?: string }>();
   const isFirstHouse = params.firstHouse === '1';
   const { request } = useAuth();
-  const { refreshHouses, upsertHouseCache } = useNhaTro();
+  const { houses = [], refreshHouses, upsertHouseCache } = useNhaTro();
   const { busy, error, run } = useAuthAction();
 
   useEffect(() => {
@@ -43,6 +43,7 @@ export default function AddNhaTroScreen() {
       ) : null}
       <NhaTroForm
         allowInitialRooms
+        existingHouseNames={houses.map((h) => h.tenNhaTro)}
         submitLabel="Lưu nhà trọ"
         cancelLabel={isFirstHouse ? 'Để sau' : 'Hủy'}
         busy={busy}

@@ -724,7 +724,7 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
       {
         method: 'PATCH',
         token: ctx.landlord.token,
-        body: { chiSoDien: 160 },
+        body: { chiSoDien: 160, lyDo: 'Kiểm tra vượt kỳ sau' },
       },
     );
     assert.equal(exceedNextDien.status, 400);
@@ -735,7 +735,7 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
       {
         method: 'PATCH',
         token: ctx.landlord.token,
-        body: { chiSoNuoc: 30 },
+        body: { chiSoNuoc: 30, lyDo: 'Kiểm tra vượt kỳ sau' },
       },
     );
     assert.equal(exceedNextNuoc.status, 400);
@@ -828,7 +828,7 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
     const updSvc = await apiJson(`/api/dich-vu/${ctxMid.svcWifiId}`, {
       method: 'PATCH',
       token: ctxMid.landlord.token,
-      body: { donGia: 250_000 },
+      body: { donGia: 250_000, lyDo: 'Cập nhật giá Wifi' },
     });
     assert.equal(updSvc.status, 200);
 
@@ -2494,7 +2494,12 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
     const switchMethodRes = await apiJson(`/api/dich-vu/${ctx.svcNuocId}`, {
       method: 'PATCH',
       token: ctx.landlord.token,
-      body: { cachTinh: CachTinhDichVu.CO_DINH_THANG, donViTinh: 'tháng', donGia: 80_000 },
+      body: {
+        cachTinh: CachTinhDichVu.CO_DINH_THANG,
+        donViTinh: 'tháng',
+        donGia: 80_000,
+        lyDo: 'Chuyển cách tính nước',
+      },
     });
     assert.equal(switchMethodRes.status, 200);
 
@@ -2516,7 +2521,12 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
     const restoreNuocRes = await apiJson(`/api/dich-vu/${ctx.svcNuocId}`, {
       method: 'PATCH',
       token: ctx.landlord.token,
-      body: { cachTinh: CachTinhDichVu.THEO_CHI_SO, donViTinh: 'm³', donGia: 12_000 },
+      body: {
+        cachTinh: CachTinhDichVu.THEO_CHI_SO,
+        donViTinh: 'm³',
+        donGia: 12_000,
+        lyDo: 'Khôi phục cách tính nước',
+      },
     });
     assert.equal(restoreNuocRes.status, 200);
 
@@ -2723,5 +2733,74 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
       body: { chiSoDien: 295, lyDo: 'Vượt chỉ số trả phòng cùng tháng' },
     });
     assert.equal(blockedEditBeyondTraPhong.status, 400);
+  });
+
+  it('bắt buộc lý do khi sửa tiền phiếu nháp, sửa chỉ số đơn lẻ/hàng loạt đã duyệt và tự gửi thông báo kèm lý do', async () => {
+    const ctx = await setupPropertyAndContract();
+    const todayVN = todayVietnamDateOnly();
+    const currKy = todayVN.slice(0, 7);
+    const nextKy = addMonthsKyThang(currKy, 1);
+
+    const meterRes = await apiJson<{ maChiSo: number }>(`/api/phong/${ctx.maPhong}/chi-so`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: { kyThang: currKy, chiSoDien: 130, chiSoNuoc: 25 },
+    });
+    assert.equal(meterRes.status, 201);
+
+    // Chỉnh chỉ số đã duyệt (chưa phát hành) đơn lẻ và hàng loạt KHÔNG bắt buộc lý do, vẫn ghi nhật ký & KHÔNG bắn thông báo làm phiền khách
+    const okSingleNoReason = await apiJson(`/api/chi-so/${meterRes.data.maChiSo}`, {
+      method: 'PATCH',
+      token: ctx.landlord.token,
+      body: { chiSoDien: 135 },
+    });
+    assert.equal(okSingleNoReason.status, 200);
+
+    const okBatchNoReason = await apiJson(`/api/nha-tro/${ctx.maNhaTro}/chi-so/hang-loat`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: {
+        kyThang: currKy,
+        ngayGhi: todayVN,
+        danhSach: [{ maPhong: ctx.maPhong, chiSoDien: 138, chiSoNuoc: 26 }],
+      },
+    });
+    assert.equal(okBatchNoReason.status, 200);
+
+    const meterAuditLogs = await prisma.nhatKyThayDoi.findMany({
+      where: { loaiDoiTuong: 'CHI_SO', maDoiTuong: meterRes.data.maChiSo },
+      orderBy: { maNhatKy: 'asc' },
+    });
+    assert.equal(meterAuditLogs.length, 2);
+    assert.equal(meterAuditLogs[0]!.lyDo, null);
+
+    const meterNotifs = await prisma.thongBaoNguoiNhan.findMany({
+      where: { maTaiKhoan: ctx.tenant1Id },
+    });
+    assert.equal(meterNotifs.length, 0);
+
+    // Phiếu nháp thay đổi số tiền dịch vụ mà bỏ trống lyDoDieuChinh vẫn lưu thành công (200)
+    const draftRes = await apiJson<{
+      maPhieu: number;
+      chiTietPhieu: Array<{ maChiTiet: number; loaiKhoan: string; noiDung: string }>;
+    }>(`/api/hop-dong/${ctx.maHopDong}/phieu-bao-phi`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: { kyThang: nextKy },
+    });
+    assert.equal(draftRes.status, 201);
+    const wifiLine = draftRes.data.chiTietPhieu.find(
+      (c) => c.loaiKhoan === LoaiKhoan.DICH_VU && c.noiDung === 'Wifi',
+    )!;
+
+    const okDraftWithoutReason = await apiJson<{ tongTien: number }>(
+      `/api/phieu-bao-phi/${draftRes.data.maPhieu}/nhap`,
+      {
+        method: 'PATCH',
+        token: ctx.landlord.token,
+        body: { dichVuCapNhat: [{ maChiTiet: wifiLine.maChiTiet, soTien: 50_000 }] },
+      },
+    );
+    assert.equal(okDraftWithoutReason.status, 200);
   });
 });

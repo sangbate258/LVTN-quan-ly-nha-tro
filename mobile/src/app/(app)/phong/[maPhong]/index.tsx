@@ -45,6 +45,7 @@ import {
   listHopDongByNhaTro,
   type HopDongSummaryDto,
 } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   BEN_CHIU_LABEL,
@@ -180,6 +181,26 @@ export default function PhongDetailScreen() {
         active = false;
       };
     }, [fetchDetail, invalidId]),
+  );
+
+  useLiveRefresh(
+    () =>
+      fetchDetail()
+        .then((res) => {
+          setRoom(res.detail);
+          setPastContracts(res.pastContracts);
+          setRoomBilling(res.roomBilling);
+          setMeterHistory(res.meterHistory);
+          setIncidents(res.incidents);
+          setHistoryError(res.historyError);
+          setBillingError(res.billingError);
+          setMeterError(res.meterError);
+          setSuCoError(res.suCoError);
+          setLoadError('');
+          setAccessDenied(false);
+        })
+        .catch(() => undefined),
+    !invalidId && !loading && !busy && holdMode === null && confirmAction === null,
   );
 
   function retry() {
@@ -344,10 +365,7 @@ export default function PhongDetailScreen() {
               onPress={() => setActiveTab(tab.key)}
               style={[styles.tabPill, selected && styles.tabPillSelected]}
             >
-              <Text
-                numberOfLines={1}
-                style={[styles.tabPillText, selected && styles.tabPillTextSelected]}
-              >
+              <Text style={[styles.tabPillText, selected && styles.tabPillTextSelected]}>
                 {tab.label}
               </Text>
             </Pressable>
@@ -410,7 +428,7 @@ export default function PhongDetailScreen() {
               />
               <KeyValueRow
                 label="Thời hạn hợp đồng"
-                value={`${formatDateVi(room.hopDongHienTai.ngayBatDau)} – ${formatDateVi(room.hopDongHienTai.ngayKetThuc)}`}
+                value={`${formatDateVi(room.hopDongHienTai.ngayBatDau)} – ${room.hopDongHienTai.ngayKetThuc ? formatDateVi(room.hopDongHienTai.ngayKetThuc) : 'Không thời hạn'}`}
               />
               <Button
                 title="Xem chi tiết hợp đồng"
@@ -710,8 +728,11 @@ export default function PhongDetailScreen() {
                   <StatusBadge meta={HOP_DONG_STATUS_META[hd.trangThai]} />
                 </View>
                 <Body>
-                  {formatDateVi(hd.ngayBatDau)} – {formatDateVi(hd.ngayChamDut ?? hd.ngayKetThuc)} ·{' '}
-                  {formatVnd(hd.giaThue)} / tháng
+                  {formatDateVi(hd.ngayBatDau)} –{' '}
+                  {hd.ngayChamDut || hd.ngayKetThuc
+                    ? formatDateVi((hd.ngayChamDut ?? hd.ngayKetThuc)!)
+                    : 'Không thời hạn'}{' '}
+                  · {formatVnd(hd.giaThue)} / tháng
                 </Body>
               </Card>
             ))
@@ -853,9 +874,10 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   tabPill: {
-    flex: 1,
-    minHeight: 40,
-    paddingHorizontal: 6,
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 44,
+    paddingHorizontal: 8,
     borderRadius: theme.radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -871,7 +893,6 @@ const styles = StyleSheet.create({
   },
   tabPillTextSelected: {
     color: theme.color.primary,
-    fontWeight: '700',
   },
   contactRow: {
     flexDirection: 'row',

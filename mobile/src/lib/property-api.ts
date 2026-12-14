@@ -94,7 +94,7 @@ export interface PhongDto {
 export interface ActiveContractSummaryDto {
   maHopDong: number;
   ngayBatDau: string;
-  ngayKetThuc: string;
+  ngayKetThuc: string | null;
   ngayChamDut: string | null;
   giaThue: number;
   tienCoc: number;
@@ -307,6 +307,17 @@ export function parsePositiveDecimal(raw: string): number | null {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+export function sanitizeCardHolderInput(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'D')
+    .toUpperCase()
+    .replace(/[^A-Z\s]/g, '')
+    .replace(/^\s+/, '')
+    .replace(/\s+/g, ' ');
+}
+
 export function normalizeCardHolderPreview(raw: string): string {
   return raw
     .normalize('NFD')
@@ -413,6 +424,9 @@ export function createPhong(
   input: {
     tenPhong: string;
     khuDay: string;
+    danhSachKhuDay?: string[];
+    laDayMoi?: boolean;
+    laTangMoi?: boolean;
     dienTich?: number | null;
     soNguoiToiDa: number;
     giaThueNiemYet: number;
@@ -500,6 +514,45 @@ export function renameDay(
   );
 }
 
+export interface RenameTangResult {
+  ok: boolean;
+  tenDay: string;
+  tenTangCu: string;
+  tenTangMoi: string;
+  soPhongCapNhat: number;
+}
+
+export function renameTang(
+  request: RequestFn,
+  maNhaTro: number,
+  input: {
+    tenDay: string;
+    tenTangCu: string;
+    tenTangMoi: string;
+  },
+) {
+  return request<RenameTangResult>(
+    `/api/nha-tro/${maNhaTro}/phong/doi-ten-tang`,
+    input,
+    'PATCH',
+  );
+}
+
+export function deleteZone(
+  request: RequestFn,
+  maNhaTro: number,
+  input: {
+    tenDay: string;
+    tenTang?: string | null;
+    chiKhongTang?: boolean;
+  },
+) {
+  return request<{ ok: boolean; deletedCount: number; deletedIds: number[] }>(
+    `/api/nha-tro/${maNhaTro}/phong/xoa-khu-vuc`,
+    input,
+  );
+}
+
 export interface AdjustRentBatchResult {
   ok: boolean;
   soPhongCapNhat: number;
@@ -576,6 +629,7 @@ export function updateDichVu(
     donViTinh: string;
     donGia: number;
     apDungMaHopDong: number[];
+    lyDo?: string | null;
   }>,
 ) {
   return request<DichVuDto>(`/api/dich-vu/${maDichVu}`, input, 'PATCH');

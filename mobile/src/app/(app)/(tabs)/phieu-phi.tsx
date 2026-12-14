@@ -30,6 +30,7 @@ import {
   listHopDongKhachThue,
   type HopDongSummaryDto,
 } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 
 type InvoiceFilter = 'ALL' | 'UNPAID' | 'PAID' | 'THANH_LY';
@@ -93,6 +94,21 @@ export default function TenantInvoicesTabScreen() {
       .catch((err) => setLoadError(errorMessage(err)))
       .finally(() => setRefreshing(false));
   }, [fetchData, isTenant]);
+
+  useLiveRefresh(
+    () =>
+      fetchData()
+        .then((res) => {
+          setContracts(res.contracts);
+          setSelectedContractId((prev) =>
+            prev === 'ALL' || res.contracts.some((c) => c.maHopDong === prev) ? prev : 'ALL',
+          );
+          setInvoices(res.invoices);
+          setLoadError('');
+        })
+        .catch(() => undefined),
+    isTenant && !loading && !refreshing,
+  );
 
   useFocusEffect(
     useCallback(() => {

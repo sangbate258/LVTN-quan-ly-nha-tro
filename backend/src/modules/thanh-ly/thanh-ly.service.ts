@@ -342,13 +342,20 @@ export async function submitTenantCheckoutRequest(
 
     const membership = await tx.thanhVienHopDong.findFirst({
       where: { maHopDong, maTaiKhoan, ngayRoi: null },
-      select: { maThanhVien: true, hoTen: true },
+      select: { maThanhVien: true, hoTen: true, laNguoiDungTen: true },
     });
     if (!membership) {
       throw new AppError(
         403,
         'KHONG_CO_QUYEN',
         'Chỉ thành viên đang cư trú trong hợp đồng mới được báo trả phòng.',
+      );
+    }
+    if (!membership.laNguoiDungTen) {
+      throw new AppError(
+        403,
+        'CHI_NGUOI_DUNG_TEN_BAO_TRA',
+        'Chỉ người đứng tên hợp đồng mới có quyền gửi hoặc đổi yêu cầu trả phòng.',
       );
     }
 
@@ -494,15 +501,22 @@ export async function cancelCheckoutNotice(maHopDong: number, maTaiKhoan: number
   return prisma.$transaction(async (tx) => {
     const locked = await lockContractRowInTx(tx, maHopDong);
     const isLandlord = locked.chuSoHuu === maTaiKhoan;
-    let tenantMember: { maThanhVien: number; hoTen: string } | null = null;
+    let tenantMember: { maThanhVien: number; hoTen: string; laNguoiDungTen: boolean } | null = null;
 
     if (!isLandlord) {
       tenantMember = await tx.thanhVienHopDong.findFirst({
         where: { maHopDong, maTaiKhoan, ngayRoi: null },
-        select: { maThanhVien: true, hoTen: true },
+        select: { maThanhVien: true, hoTen: true, laNguoiDungTen: true },
       });
       if (!tenantMember) {
         throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền thao tác hợp đồng này.');
+      }
+      if (!tenantMember.laNguoiDungTen) {
+        throw new AppError(
+          403,
+          'CHI_NGUOI_DUNG_TEN_BAO_TRA',
+          'Chỉ người đứng tên hợp đồng mới có quyền hủy yêu cầu trả phòng.',
+        );
       }
     }
 
@@ -613,7 +627,7 @@ export async function getThanhLyChuanBi(
 
   const todayVN = todayVietnamDateOnly(now);
   const ngayBatDauIso = dateToIsoDateOnly(contract.ngayBatDau);
-  const ngayKetThucIso = dateToIsoDateOnly(contract.ngayKetThuc);
+  const ngayKetThucIso = contract.ngayKetThuc ? dateToIsoDateOnly(contract.ngayKetThuc) : null;
   const ngayDuKienTraIso = contract.ngayDuKienTra ? dateToIsoDateOnly(contract.ngayDuKienTra) : null;
   const ngayChamDutIso = contract.ngayChamDut ? dateToIsoDateOnly(contract.ngayChamDut) : null;
   const giaThue = toVnd(contract.giaThue);

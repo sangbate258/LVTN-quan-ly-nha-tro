@@ -63,6 +63,7 @@ import {
 } from '@/lib/billing-api';
 import { formatDateTimeVi, formatDateVi } from '@/lib/contract-api';
 import { formatInvoiceShareText, shareTextMessage } from '@/lib/contact-actions';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { formatTenPhongDisplay, formatUnitDisplay } from '@/lib/property-api';
 
 export default function InvoiceDetailScreen() {
@@ -79,6 +80,7 @@ export default function InvoiceDetailScreen() {
   const [invoice, setInvoice] = useState<PhieuDetailDto | null>(null);
 
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [adjustPreset, setAdjustPreset] = useState<'FORFEIT_DEPOSIT' | null>(null);
   const [cashOpen, setCashOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -244,6 +246,30 @@ export default function InvoiceDetailScreen() {
         active = false;
       };
     }, [loadDetail]),
+  );
+
+  useLiveRefresh(
+    () =>
+      loadDetail()
+        .then((next) => {
+          invoiceRef.current = next;
+          setInvoice(next);
+          setError('');
+          setAccessDenied(false);
+        })
+        .catch(() => undefined),
+    !loading &&
+      !refreshing &&
+      !acting &&
+      !shouldPollTenantPayment &&
+      !adjustOpen &&
+      !cashOpen &&
+      !reportOpen &&
+      !historyOpen &&
+      !auditOpen &&
+      reviewReport === null &&
+      previewPhoto === null &&
+      confirmAction === null,
   );
 
   function openPendingReview(tt: ThanhToanDto) {
@@ -447,7 +473,7 @@ export default function InvoiceDetailScreen() {
           />
           {isLandlord && isDraft ? (
             <Button
-              title="Đi chốt chỉ số phòng này"
+              title={`Chốt chỉ số cho phiếu này (${formatKyThangVi(shiftKyThang(invoice.kyThang, -1))})`}
               secondary
               onPress={() =>
                 router.push(
@@ -621,8 +647,31 @@ export default function InvoiceDetailScreen() {
               title="Điều chỉnh khoản / miễn phí"
               variant="soft"
               disabled={acting}
-              onPress={() => setAdjustOpen(true)}
+              onPress={() => {
+                setAdjustPreset(null);
+                setAdjustOpen(true);
+              }}
             />
+            {isLiquidation &&
+            Math.abs(
+              invoice.chiTietPhieu.find((ct) => ct.loaiKhoan === LoaiKhoan.KHAU_TRU_COC)?.soTien ??
+                0,
+            ) > 0 &&
+            !invoice.chiTietPhieu.some(
+              (ct) =>
+                ct.loaiKhoan === LoaiKhoan.DIEU_CHINH &&
+                ct.noiDung.toLowerCase().includes('phạt mất cọc'),
+            ) ? (
+              <Button
+                title="Phạt mất cọc"
+                secondary
+                disabled={acting}
+                onPress={() => {
+                  setAdjustPreset('FORFEIT_DEPOSIT');
+                  setAdjustOpen(true);
+                }}
+              />
+            ) : null}
             <Button
               title="Xóa phiếu nháp"
               variant="danger"
@@ -635,13 +684,23 @@ export default function InvoiceDetailScreen() {
         {isLandlord && isIssued ? (
           <>
             {invoice.soConThieu > 0 ? (
-              <Button title="Thu tiền mặt" onPress={() => setCashOpen(true)} />
+              <>
+                <Button title="Thu tiền mặt" onPress={() => setCashOpen(true)} />
+                <Button
+                  title="Xem / Chia sẻ mã VietQR"
+                  variant="soft"
+                  onPress={() => router.push(`/thu-phi/vietqr/${invoice.maPhieu}`)}
+                />
+              </>
             ) : null}
             {invoice.coTheSuaDaPhatHanh ? (
               <Button
                 title="Chỉnh sửa phiếu đã phát hành"
                 secondary
-                onPress={() => setAdjustOpen(true)}
+                onPress={() => {
+                  setAdjustPreset(null);
+                  setAdjustOpen(true);
+                }}
               />
             ) : null}
             {invoice.soConThieu > 0 ? (() => {
@@ -750,9 +809,14 @@ export default function InvoiceDetailScreen() {
       <InvoiceAdjustModal
         visible={adjustOpen}
         invoice={invoice}
-        onClose={() => setAdjustOpen(false)}
+        initialPreset={adjustPreset}
+        onClose={() => {
+          setAdjustOpen(false);
+          setAdjustPreset(null);
+        }}
         onSaved={(updated) => {
           setAdjustOpen(false);
+          setAdjustPreset(null);
           setInvoice(updated);
           setStatusMessage(
             updated.trangThai === TrangThaiPhieuBaoPhi.NHAP

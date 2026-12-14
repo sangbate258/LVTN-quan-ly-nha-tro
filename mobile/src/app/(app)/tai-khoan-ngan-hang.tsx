@@ -14,11 +14,12 @@ import {
 } from '@/components/property-ui';
 import { ReAuthModal } from '@/components/re-auth-modal';
 import { useAuthAction } from '@/hooks/use-auth-action';
-import { ApiError, errorMessage } from '@/lib/api';
+import { errorMessage, isApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   getBankAccount,
   normalizeCardHolderPreview,
+  sanitizeCardHolderInput,
   updateBankAccount,
   type BankAccountDto,
 } from '@/lib/property-api';
@@ -90,6 +91,10 @@ export default function BankAccountScreen() {
       setSoTaiKhoan(bankData?.soTaiKhoan ?? '');
       setTenChuTaiKhoan(bankData?.tenChuTaiKhoan ?? '');
       setStep('edit');
+      return;
+    }
+    if (step === 'confirm') {
+      submitSave(token);
     }
   }
 
@@ -121,15 +126,16 @@ export default function BankAccountScreen() {
     setStep('confirm');
   }
 
-  function submitSave() {
-    if (!reAuthToken) {
+  function submitSave(tokenOverride?: string) {
+    const token = tokenOverride ?? reAuthToken;
+    if (!token) {
       setReAuthVisible(true);
       return;
     }
     void run(async () => {
       try {
         const saved = await updateBankAccount(request, {
-          reAuthToken,
+          reAuthToken: token,
           maNganHang: selectedBin,
           soTaiKhoan,
           tenChuTaiKhoan,
@@ -141,9 +147,10 @@ export default function BankAccountScreen() {
           'Đã lưu tài khoản ngân hàng nhận tiền. Thông tin này dùng chung cho tất cả nhà trọ của bạn.',
         );
       } catch (err) {
-        if (err instanceof ApiError && err.code === 'REAUTH_TOKEN_KHONG_HOP_LE') {
+        if (isApiError(err) && err.code === 'REAUTH_TOKEN_KHONG_HOP_LE') {
           setReAuthToken('');
           setReAuthVisible(true);
+          return;
         }
         throw err;
       }
@@ -235,10 +242,11 @@ export default function BankAccountScreen() {
           <TextField
             label="Tên chủ tài khoản"
             autoCapitalize="characters"
+            autoCorrect={false}
             maxLength={100}
-            placeholder="Ví dụ: NGUYỄN VĂN AN"
+            placeholder="Ví dụ: NGUYEN VAN AN"
             value={tenChuTaiKhoan}
-            onChangeText={(value) => setTenChuTaiKhoan(value.toUpperCase())}
+            onChangeText={(value) => setTenChuTaiKhoan(sanitizeCardHolderInput(value))}
             editable={!busy}
           />
 
@@ -277,7 +285,7 @@ export default function BankAccountScreen() {
           <Button
             title={busy ? 'Đang lưu…' : 'Xác nhận lưu'}
             disabled={busy}
-            onPress={submitSave}
+            onPress={() => submitSave()}
           />
           <Button
             title="Quay lại sửa"

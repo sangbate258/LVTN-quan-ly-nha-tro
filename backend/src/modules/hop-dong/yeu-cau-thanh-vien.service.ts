@@ -17,7 +17,7 @@ import { prisma } from '../../lib/prisma.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 import {
-  assertUniquePhones,
+  assertUniqueContractMembers,
   buildAuditSnapshot,
   fetchFullContractInTx,
   lockActiveContractForLandlord,
@@ -329,19 +329,55 @@ export async function createYeuCauThanhVien(
             `Thành viên "${target.hoTen}" đã liên kết tài khoản nên không thể thay đổi số điện thoại.`,
           );
         }
-      } else if (input.soDienThoai) {
-        assertUniquePhones([
-          ...activeMembers
-            .filter((tv) => tv.maThanhVien !== target.maThanhVien)
-            .map((tv) => tv.taiKhoan?.soDienThoai),
-          input.soDienThoai,
+      }
+      const otherActive = activeMembers.filter((tv) => tv.maThanhVien !== target.maThanhVien);
+      const effectivePhone =
+        target.maTaiKhoan !== null
+          ? (target.taiKhoan?.soDienThoai ?? null)
+          : (input.soDienThoai ?? null);
+      assertUniqueContractMembers([
+        ...otherActive.map((tv) => ({
+          hoTen: tv.hoTen,
+          soDienThoai: tv.taiKhoan?.soDienThoai ?? null,
+          soGiayTo: tv.soGiayTo,
+        })),
+        {
+          hoTen: input.hoTen,
+          soDienThoai: effectivePhone,
+          soGiayTo: input.soGiayTo ?? target.soGiayTo,
+        },
+      ]);
+    } else {
+      assertUniqueContractMembers([
+        ...activeMembers.map((tv) => ({
+          hoTen: tv.hoTen,
+          soDienThoai: tv.taiKhoan?.soDienThoai ?? null,
+          soGiayTo: tv.soGiayTo,
+        })),
+        {
+          hoTen: input.hoTen,
+          soDienThoai: input.soDienThoai ?? null,
+          soGiayTo: input.soGiayTo ?? null,
+        },
+      ]);
+      const pendingAdds = await tx.yeuCauThanhVien.findMany({
+        where: {
+          maHopDong,
+          loaiYeuCau: LoaiYeuCauThanhVien.THEM,
+          trangThai: TrangThaiDuyet.CHO_DUYET,
+        },
+        select: { hoTen: true, soDienThoai: true, soGiayTo: true },
+      });
+      if (pendingAdds.length > 0) {
+        assertUniqueContractMembers([
+          ...pendingAdds,
+          {
+            hoTen: input.hoTen,
+            soDienThoai: input.soDienThoai ?? null,
+            soGiayTo: input.soGiayTo ?? null,
+          },
         ]);
       }
-    } else if (input.soDienThoai) {
-      assertUniquePhones([
-        ...activeMembers.map((tv) => tv.taiKhoan?.soDienThoai),
-        input.soDienThoai,
-      ]);
     }
 
     const savedPhone =
@@ -484,12 +520,18 @@ export async function approveYeuCauThanhVien(
         );
       }
 
-      if (reqRow.soDienThoai) {
-        assertUniquePhones([
-          ...activeMembers.map((tv) => tv.taiKhoan?.soDienThoai),
-          reqRow.soDienThoai,
-        ]);
-      }
+      assertUniqueContractMembers([
+        ...activeMembers.map((tv) => ({
+          hoTen: tv.hoTen,
+          soDienThoai: tv.taiKhoan?.soDienThoai ?? null,
+          soGiayTo: tv.soGiayTo,
+        })),
+        {
+          hoTen: reqRow.hoTen,
+          soDienThoai: reqRow.soDienThoai,
+          soGiayTo: reqRow.soGiayTo,
+        },
+      ]);
 
       const resolved = await resolveMemberAccountInTx(tx, {
         hoTen: reqRow.hoTen,
@@ -532,6 +574,7 @@ export async function approveYeuCauThanhVien(
         );
       }
 
+      const otherActive = activeMembers.filter((tv) => tv.maThanhVien !== target.maThanhVien);
       let nextMaTaiKhoan = target.maTaiKhoan;
       if (target.maTaiKhoan !== null) {
         const currentPhone = target.taiKhoan?.soDienThoai ?? null;
@@ -542,12 +585,32 @@ export async function approveYeuCauThanhVien(
             `Thành viên "${target.hoTen}" đã liên kết tài khoản nên không thể thay đổi số điện thoại.`,
           );
         }
-      } else if (reqRow.soDienThoai) {
-        const otherActive = activeMembers.filter((tv) => tv.maThanhVien !== target.maThanhVien);
-        assertUniquePhones([
-          ...otherActive.map((tv) => tv.taiKhoan?.soDienThoai),
-          reqRow.soDienThoai,
-        ]);
+      }
+
+      const preserveMaskedOptional =
+        target.maTaiKhoan === null || reqRow.maNguoiGui !== target.maTaiKhoan;
+      const effectiveSoGiayTo = preserveMaskedOptional
+        ? (reqRow.soGiayTo ?? target.soGiayTo)
+        : reqRow.soGiayTo;
+      const effectivePhone =
+        target.maTaiKhoan !== null
+          ? (target.taiKhoan?.soDienThoai ?? null)
+          : reqRow.soDienThoai;
+
+      assertUniqueContractMembers([
+        ...otherActive.map((tv) => ({
+          hoTen: tv.hoTen,
+          soDienThoai: tv.taiKhoan?.soDienThoai ?? null,
+          soGiayTo: tv.soGiayTo,
+        })),
+        {
+          hoTen: reqRow.hoTen,
+          soDienThoai: effectivePhone,
+          soGiayTo: effectiveSoGiayTo,
+        },
+      ]);
+
+      if (target.maTaiKhoan === null && reqRow.soDienThoai) {
         const resolved = await resolveMemberAccountInTx(tx, {
           hoTen: reqRow.hoTen,
           soDienThoai: reqRow.soDienThoai,
@@ -566,14 +629,12 @@ export async function approveYeuCauThanhVien(
         ketQuaTaiKhoan = resolved.ketQua;
       }
 
-      const preserveMaskedOptional =
-        target.maTaiKhoan === null || reqRow.maNguoiGui !== target.maTaiKhoan;
       await tx.thanhVienHopDong.update({
         where: { maThanhVien: target.maThanhVien },
         data: {
           hoTen: reqRow.hoTen,
           ngaySinh: preserveMaskedOptional ? (reqRow.ngaySinh ?? target.ngaySinh) : reqRow.ngaySinh,
-          soGiayTo: preserveMaskedOptional ? (reqRow.soGiayTo ?? target.soGiayTo) : reqRow.soGiayTo,
+          soGiayTo: effectiveSoGiayTo,
           queQuan: preserveMaskedOptional ? (reqRow.queQuan ?? target.queQuan) : reqRow.queQuan,
           maTaiKhoan: nextMaTaiKhoan,
         },

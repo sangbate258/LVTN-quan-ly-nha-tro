@@ -18,7 +18,7 @@ import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
 
 interface ReminderContractItem {
   maHopDong: number;
-  ngayKetThuc: Date;
+  ngayKetThuc: Date | null;
   phong: {
     tenPhong: string;
     maNhaTro: number;
@@ -140,7 +140,7 @@ export async function notifyOverdueContractsMonthly(runDate = new Date()): Promi
     where: {
       trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
       ngayChamDut: null,
-      ngayKetThuc: { lt: todayDate },
+      ngayKetThuc: { not: null, lt: todayDate },
       phong: {
         nhaTro: { ngayLapPhieu: day },
       },
@@ -150,7 +150,7 @@ export async function notifyOverdueContractsMonthly(runDate = new Date()): Promi
 
   return dispatchContractReminders(contracts, (hd) => {
     const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
-    const endIso = hd.ngayKetThuc.toISOString().slice(0, 10);
+    const endIso = hd.ngayKetThuc ? hd.ngayKetThuc.toISOString().slice(0, 10) : today;
     return {
       tieuDe: `Hợp đồng ${phongLower} đã quá hạn (${formatKyThangVi(kyThang)})`,
       noiDung: `Hợp đồng ${phongLower} (${hd.phong.nhaTro.tenNhaTro}) đã quá ngày kết thúc ${formatDateVi(endIso)} nhưng chưa gia hạn hoặc ghi ngày chấm dứt.`,

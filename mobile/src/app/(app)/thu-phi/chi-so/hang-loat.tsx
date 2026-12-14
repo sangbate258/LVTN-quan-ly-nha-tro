@@ -3,7 +3,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
 
-import { Button, FormError, Screen, theme } from '@/components/auth-ui';
+import { Button, FormError, Screen, TextField, theme } from '@/components/auth-ui';
 import {
   Card,
   Chip,
@@ -169,6 +169,7 @@ export default function BatchChiSoScreen() {
   const [drafts, setDrafts] = useState<Record<number, MeterDraft>>({});
   const [filterMode, setFilterMode] = useState<'UNCLOSED' | 'ALL'>('UNCLOSED');
   const [dayFilter, setDayFilter] = useState<string>('ALL');
+  const [lyDo, setLyDo] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [localError, setLocalError] = useState('');
@@ -278,6 +279,12 @@ export default function BatchChiSoScreen() {
     }
   }
 
+  const hasEditedApproved = editableItems.some(
+    (item) =>
+      item.banGhi?.trangThai === TrangThaiDuyet.DA_DUYET &&
+      evalByPhong.get(item.maPhong)?.changed,
+  );
+
   function updateField(maPhong: number, field: 'dien' | 'nuoc', value: string) {
     if (localError) setLocalError('');
     if (serverError) setServerError('');
@@ -315,6 +322,7 @@ export default function BatchChiSoScreen() {
       try {
         await upsertChiSoBatch(request, selectedHouse.maNhaTro, {
           kyThang,
+          ...(hasEditedApproved && lyDo.trim() ? { lyDo: lyDo.trim() } : {}),
           danhSach: readyPayload,
         });
         router.back();
@@ -495,6 +503,21 @@ export default function BatchChiSoScreen() {
               </Card>
             );
           })}
+
+          {hasEditedApproved ? (
+            <TextField
+              label="Lý do chỉnh sửa chỉ số đã chốt (tùy chọn)"
+              placeholder="Ví dụ: Kiểm tra lại công tơ phát hiện ghi nhầm"
+              autoCapitalize="sentences"
+              maxLength={255}
+              value={lyDo}
+              editable={!busy}
+              onChangeText={(val) => {
+                setLyDo(val);
+                if (localError) setLocalError('');
+              }}
+            />
+          ) : null}
 
           <FormError message={localError || serverError} />
           <Button

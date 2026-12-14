@@ -1,5 +1,5 @@
 // SCR-56
-import { TrangThaiPhieuBaoPhi } from '@lvtn/shared';
+import { TrangThaiPhieuBaoPhi, VaiTro } from '@lvtn/shared';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -21,7 +21,7 @@ import {
   copyText,
 } from '@/components/property-ui';
 import { ReportTransferModal } from '@/components/report-transfer-modal';
-import { ApiError, errorMessage } from '@/lib/api';
+import { ApiError, errorMessage, isApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   classifyInvoicePollChange,
@@ -36,7 +36,8 @@ export default function VietQrPaymentScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ maPhieu: string }>();
   const maPhieu = Number(params.maPhieu);
-  const { request } = useAuth();
+  const { request, session } = useAuth();
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
 
   const [qr, setQr] = useState<VietQrDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,7 +70,7 @@ export default function VietQrPaymentScreen() {
     setLoadErrorObj(err);
     const shouldClear =
       isAccessUnavailableError(err) ||
-      (err instanceof ApiError &&
+      (isApiError(err) &&
         (err.code === 'CHUA_CO_TAI_KHOAN_NGAN_HANG' || err.status === 409));
     if (shouldClear) {
       setQr(null);
@@ -265,7 +266,11 @@ export default function VietQrPaymentScreen() {
             </Text>
             {paidResult.soTienDu > 0 ? (
               <InfoBanner
-                message={`Bạn đã chuyển dư ${formatVnd(paidResult.soTienDu)} — Chủ trọ sẽ hoàn lại phần dư ngoài ứng dụng.`}
+                message={
+                  isLandlord
+                    ? `Khách thuê đã chuyển dư ${formatVnd(paidResult.soTienDu)} — vui lòng hoàn lại phần dư ngoài ứng dụng.`
+                    : `Bạn đã chuyển dư ${formatVnd(paidResult.soTienDu)} — Chủ trọ sẽ hoàn lại phần dư ngoài ứng dụng.`
+                }
               />
             ) : null}
           </View>
@@ -297,17 +302,25 @@ export default function VietQrPaymentScreen() {
       );
     }
 
+    const isMissingBankAccount =
+      isApiError(loadErrorObj) && loadErrorObj.code === 'CHUA_CO_TAI_KHOAN_NGAN_HANG';
     const isBusinessBlocked =
-      loadErrorObj instanceof ApiError &&
-      (loadErrorObj.code === 'CHUA_CO_TAI_KHOAN_NGAN_HANG' || loadErrorObj.status === 409);
+      isMissingBankAccount || (isApiError(loadErrorObj) && loadErrorObj.status === 409);
 
     return (
       <Screen title="Thanh toán VietQR" hideTitle>
         {isBusinessBlocked ? (
           <View style={styles.stack}>
             <InfoBanner tone="warning" message={errorMessage(loadErrorObj)} />
+            {isLandlord && isMissingBankAccount ? (
+              <Button
+                title="Thiết lập tài khoản nhận tiền"
+                onPress={() => router.push('/tai-khoan-ngan-hang')}
+              />
+            ) : null}
             <Button
               title="Quay lại phiếu báo phí"
+              secondary={isLandlord && isMissingBankAccount}
               onPress={() =>
                 router.canGoBack() ? router.back() : router.replace(`/thu-phi/phieu/${maPhieu}`)
               }
@@ -468,10 +481,18 @@ export default function VietQrPaymentScreen() {
         </View>
       </Card>
 
-      <InfoBanner message="Bạn có thể chuyển một phần, toàn bộ hoặc nhiều lần bằng cùng mã tham chiếu này. Xem mã không làm giảm công nợ cho đến khi khoản chuyển được xác nhận." />
+      <InfoBanner
+        message={
+          isLandlord
+            ? 'Lưu hoặc chia sẻ mã VietQR này cho Khách thuê quét chuyển khoản đúng số tiền và mã tham chiếu. Xem mã không làm giảm công nợ cho đến khi khoản chuyển được xác nhận.'
+            : 'Bạn có thể chuyển một phần, toàn bộ hoặc nhiều lần bằng cùng mã tham chiếu này. Xem mã không làm giảm công nợ cho đến khi khoản chuyển được xác nhận.'
+        }
+      />
 
       <View style={styles.stack}>
-        <Button title="Tôi đã chuyển khoản" onPress={() => setReportOpen(true)} />
+        {!isLandlord ? (
+          <Button title="Tôi đã chuyển khoản" onPress={() => setReportOpen(true)} />
+        ) : null}
         <Button
           title="Quay lại chi tiết phiếu"
           secondary

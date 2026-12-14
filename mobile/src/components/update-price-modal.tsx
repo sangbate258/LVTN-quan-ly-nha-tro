@@ -1,5 +1,5 @@
 // SCR-19
-import { CachTinhDichVu, LoaiDichVu } from '@lvtn/shared';
+import { CachTinhDichVu, LoaiDichVu, collapseSpaces, normalizeServiceCompareKey } from '@lvtn/shared';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -35,11 +35,13 @@ function allowedMethodsForLoai(loai: LoaiDichVu): CachTinhDichVu[] {
 export function UpdatePriceModal({
   service,
   activeRooms = [],
+  existingServices = [],
   onCancel,
   onSaved,
 }: {
   service: DichVuDto | null;
   activeRooms?: ActiveRoomOptionDto[];
+  existingServices?: DichVuDto[];
   onCancel: () => void;
   onSaved: (updated: DichVuDto) => void;
 }) {
@@ -49,6 +51,7 @@ export function UpdatePriceModal({
       key={service.maDichVu}
       service={service}
       activeRooms={activeRooms}
+      existingServices={existingServices}
       onCancel={onCancel}
       onSaved={onSaved}
     />
@@ -58,11 +61,13 @@ export function UpdatePriceModal({
 function UpdatePricePrompt({
   service,
   activeRooms,
+  existingServices,
   onCancel,
   onSaved,
 }: {
   service: DichVuDto;
   activeRooms: ActiveRoomOptionDto[];
+  existingServices: DichVuDto[];
   onCancel: () => void;
   onSaved: (updated: DichVuDto) => void;
 }) {
@@ -74,6 +79,7 @@ function UpdatePricePrompt({
   const [cachTinh, setCachTinh] = useState<CachTinhDichVu>(service.cachTinh);
   const [donViTinh, setDonViTinh] = useState(formatUnitDisplay(service.donViTinh));
   const [priceText, setPriceText] = useState(String(service.donGia));
+  const [lyDo, setLyDo] = useState('');
   const [selectedHopDongIds, setSelectedHopDongIds] = useState<number[]>(
     () => (service.danhSachPhongDangApDung ?? []).map((r) => r.maHopDong),
   );
@@ -87,10 +93,24 @@ function UpdatePricePrompt({
     }
   }
 
+  const parsedPrice = parseNonNegativeInt(priceText);
+  const priceOrMethodChanged =
+    cachTinh !== service.cachTinh || (parsedPrice !== null && parsedPrice !== service.donGia);
+
   function handleSave() {
-    const cleanName = tenDichVu.trim();
+    const cleanName = collapseSpaces(tenDichVu);
     if (!cleanName) {
       setError('Tên dịch vụ không được để trống.');
+      return;
+    }
+
+    const dupService = existingServices.find(
+      (s) =>
+        s.maDichVu !== service.maDichVu &&
+        normalizeServiceCompareKey(s.tenDichVu) === normalizeServiceCompareKey(cleanName),
+    );
+    if (dupService) {
+      setError(`Dịch vụ "${cleanName}" bị trùng với "${dupService.tenDichVu}" đã tồn tại.`);
       return;
     }
 
@@ -106,6 +126,12 @@ function UpdatePricePrompt({
       return;
     }
 
+    const trimmedLyDo = lyDo.trim();
+    if (priceOrMethodChanged && !trimmedLyDo) {
+      setError('Vui lòng nhập lý do khi thay đổi đơn giá hoặc cách tính dịch vụ.');
+      return;
+    }
+
     void run(async () => {
       const updated = await updateDichVu(request, service.maDichVu, {
         tenDichVu: cleanName,
@@ -113,15 +139,13 @@ function UpdatePricePrompt({
         donViTinh: formatUnitDisplay(cleanUnit),
         donGia: parsed,
         apDungMaHopDong: selectedHopDongIds,
+        ...(priceOrMethodChanged ? { lyDo: trimmedLyDo } : {}),
       });
       onSaved(updated);
     });
   }
 
-  const parsedPrice = parseNonNegativeInt(priceText);
   const draftCount = service.soPhieuNhapLienQuan ?? 0;
-  const priceOrMethodChanged =
-    cachTinh !== service.cachTinh || (parsedPrice !== null && parsedPrice !== service.donGia);
 
   return (
     <DialogModal maxWidth={460} onRequestClose={() => { if (!busy) onCancel(); }}>
@@ -173,8 +197,25 @@ function UpdatePricePrompt({
         value={priceText}
         onChangeText={setPriceText}
         editable={!busy}
-        onSubmitEditing={handleSave}
+        onSubmitEditing={priceOrMethodChanged ? undefined : handleSave}
       />
+
+      {priceOrMethodChanged ? (
+        <TextField
+          label="Lý do điều chỉnh giá *"
+          value={lyDo}
+          onChangeText={(val) => {
+            setLyDo(val);
+            if (error) setError('');
+          }}
+          placeholder="Ví dụ: Điều chỉnh theo biểu giá điện mới"
+          helper="Hệ thống tự động gửi thông báo kèm lý do tới các phòng đang áp dụng."
+          autoCapitalize="sentences"
+          maxLength={255}
+          editable={!busy}
+          onSubmitEditing={handleSave}
+        />
+      ) : null}
 
       <ServiceRoomPicker
         rooms={activeRooms}

@@ -1,7 +1,25 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
+import { Keyboard, KeyboardAvoidingView } from 'react-native';
 
-import { Screen, TextField } from '@/components/auth-ui';
+import { DialogModal, Screen, TextField } from '@/components/auth-ui';
+
+function findAncestorKeyboardAvoidingViewProps(
+  fiber: ReturnType<typeof render> extends Promise<infer R>
+    ? R extends { container: { unstable_fiber: infer F } }
+      ? F
+      : never
+    : never,
+): { behavior?: string; keyboardVerticalOffset?: number } | null {
+  let cursor = fiber;
+  while (cursor) {
+    if (cursor.type === KeyboardAvoidingView) {
+      return cursor.memoizedProps as { behavior?: string; keyboardVerticalOffset?: number };
+    }
+    cursor = cursor.return;
+  }
+  return null;
+}
 
 function MoneyFieldHarness({ initial = '' }: { initial?: string }) {
   const [val, setVal] = useState(initial);
@@ -78,5 +96,84 @@ describe('Screen floatingStatus auto-dismiss', () => {
     });
     expect(onDismissUnmount).not.toHaveBeenCalled();
     await unmount();
+  });
+});
+
+describe('Screen & DialogModal keyboard handling', () => {
+  test('Screen bật keyboardDismissMode="on-drag", KeyboardAvoidingView padding + offset và dọn listener khi unmount', async () => {
+    const removeMock = jest.fn();
+    const addListenerSpy = jest
+      .spyOn(Keyboard, 'addListener')
+      .mockReturnValue({ remove: removeMock } as unknown as ReturnType<typeof Keyboard.addListener>);
+
+    try {
+      const view = await render(
+        <Screen title="Màn hình chuẩn">
+          <TextField label="Ô cuối" value="" onChangeText={jest.fn()} />
+        </Screen>,
+      );
+
+      const scrollViews = view.container.queryAll(
+        (node) => node.props.keyboardDismissMode === 'on-drag',
+      );
+      expect(scrollViews).toHaveLength(1);
+      expect(scrollViews[0]!.props.keyboardShouldPersistTaps).toBe('handled');
+
+      const kavProps = findAncestorKeyboardAvoidingViewProps(scrollViews[0]!.unstable_fiber);
+      expect(kavProps?.behavior).toBe('padding');
+      expect(kavProps?.keyboardVerticalOffset).toBeGreaterThan(0);
+
+      expect(addListenerSpy).toHaveBeenCalledWith('keyboardDidShow', expect.any(Function));
+
+      await view.unmount();
+      // KeyboardAvoidingView cũng đăng ký listener và gỡ cùng lúc, nên listener keyboardDidShow được dọn sạch
+      const didShowCalls = addListenerSpy.mock.calls.filter((c) => c[0] === 'keyboardDidShow');
+      expect(didShowCalls).toHaveLength(1);
+      expect(removeMock).toHaveBeenCalled();
+
+      const safeTopView = await render(
+        <Screen title="Không header" safeTop>
+          <TextField label="Ô safeTop" value="" onChangeText={jest.fn()} />
+        </Screen>,
+      );
+      const safeScrollViews = safeTopView.container.queryAll(
+        (node) => node.props.keyboardDismissMode === 'on-drag',
+      );
+      const safeKavProps = findAncestorKeyboardAvoidingViewProps(safeScrollViews[0]!.unstable_fiber);
+      expect(safeKavProps?.keyboardVerticalOffset).toBe(0);
+      await safeTopView.unmount();
+    } finally {
+      addListenerSpy.mockRestore();
+    }
+  });
+
+  test('DialogModal bật keyboardDismissMode="on-drag" và KeyboardAvoidingView padding', async () => {
+    const removeMock = jest.fn();
+    const addListenerSpy = jest
+      .spyOn(Keyboard, 'addListener')
+      .mockReturnValue({ remove: removeMock } as unknown as ReturnType<typeof Keyboard.addListener>);
+
+    try {
+      const view = await render(
+        <DialogModal visible onRequestClose={jest.fn()}>
+          <TextField label="Ô trong modal" value="" onChangeText={jest.fn()} />
+        </DialogModal>,
+      );
+
+      const scrollViews = view.container.queryAll(
+        (node) => node.props.keyboardDismissMode === 'on-drag',
+      );
+      expect(scrollViews).toHaveLength(1);
+      expect(scrollViews[0]!.props.keyboardShouldPersistTaps).toBe('handled');
+
+      const kavProps = findAncestorKeyboardAvoidingViewProps(scrollViews[0]!.unstable_fiber);
+      expect(kavProps?.behavior).toBe('padding');
+
+      expect(addListenerSpy).toHaveBeenCalledWith('keyboardDidShow', expect.any(Function));
+      await view.unmount();
+      expect(removeMock).toHaveBeenCalled();
+    } finally {
+      addListenerSpy.mockRestore();
+    }
   });
 });

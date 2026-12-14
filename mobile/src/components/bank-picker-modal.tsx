@@ -4,6 +4,16 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, DialogModal, TextField, theme } from '@/components/auth-ui';
 
+function bankMatchRank(bank: VietQrBank, q: string): number {
+  const code = bank.code.toLowerCase();
+  const short = bank.shortName.toLowerCase();
+  if (code === q || short === q || bank.bin === q) return 0;
+  if (code.startsWith(q) || short.startsWith(q) || bank.bin.startsWith(q)) return 1;
+  if (code.includes(q) || short.includes(q) || bank.bin.includes(q)) return 2;
+  if (bank.name.toLowerCase().includes(q)) return 3;
+  return -1;
+}
+
 export function BankPickerModal({
   visible,
   selectedBin,
@@ -20,13 +30,10 @@ export function BankPickerModal({
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     if (!q) return VIETQR_BANKS;
-    return VIETQR_BANKS.filter(
-      (bank) =>
-        bank.shortName.toLowerCase().includes(q) ||
-        bank.code.toLowerCase().includes(q) ||
-        bank.name.toLowerCase().includes(q) ||
-        bank.bin.includes(q),
-    );
+    return VIETQR_BANKS.map((bank) => ({ bank, rank: bankMatchRank(bank, q) }))
+      .filter((entry) => entry.rank >= 0)
+      .sort((a, b) => a.rank - b.rank)
+      .map((entry) => entry.bank);
   }, [keyword]);
 
   function closeWithReset() {
@@ -58,6 +65,7 @@ export function BankPickerModal({
         style={styles.list}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         ListEmptyComponent={<Text style={styles.empty}>Không tìm thấy ngân hàng phù hợp.</Text>}
         renderItem={({ item: bank }) => {
           const selected = bank.bin === selectedBin;

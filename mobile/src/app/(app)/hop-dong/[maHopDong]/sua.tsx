@@ -5,6 +5,7 @@ import {
   TrangThaiDichVu,
   TrangThaiHopDong,
   VaiTro,
+  findDuplicateContractMember,
 } from '@lvtn/shared';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -200,7 +201,9 @@ function SuaHopDongForm({
     );
   }, [contract.dichVu, houseServices]);
 
-  const [ngayKetThucVi, setNgayKetThucVi] = useState(() => formatDateVi(contract.ngayKetThuc));
+  const [ngayKetThucVi, setNgayKetThucVi] = useState(() =>
+    contract.ngayKetThuc ? formatDateVi(contract.ngayKetThuc) : '',
+  );
   const [giaThueText, setGiaThueText] = useState(() => String(contract.giaThue));
   const [dieuKhoanKhac, setDieuKhoanKhac] = useState(() => contract.dieuKhoanKhac ?? '');
 
@@ -398,14 +401,17 @@ function SuaHopDongForm({
   }
 
   function buildValidatedPayload(): UpdateHopDongPayload | null {
-    const ngayKetThuc = parseDateViToIso(ngayKetThucVi);
-    if (!ngayKetThuc) {
-      setFormError('Ngày kết thúc hợp đồng không hợp lệ (nhập DD/MM/YYYY).');
-      return null;
-    }
-    if (ngayKetThuc <= contract.ngayBatDau) {
-      setFormError('Ngày kết thúc phải sau ngày bắt đầu hợp đồng.');
-      return null;
+    let ngayKetThuc: string | null = null;
+    if (ngayKetThucVi.trim()) {
+      ngayKetThuc = parseDateViToIso(ngayKetThucVi);
+      if (!ngayKetThuc) {
+        setFormError('Ngày kết thúc hợp đồng không hợp lệ (nhập DD/MM/YYYY hoặc chọn Không thời hạn).');
+        return null;
+      }
+      if (ngayKetThuc <= contract.ngayBatDau) {
+        setFormError('Ngày kết thúc phải sau ngày bắt đầu hợp đồng.');
+        return null;
+      }
     }
 
     const giaThue = parseNonNegativeInt(giaThueText);
@@ -474,6 +480,11 @@ function SuaHopDongForm({
       return null;
     }
 
+    const remainingCheckList: {
+      hoTen: string;
+      soDienThoai: string | null;
+      soGiayTo: string | null;
+    }[] = [];
     const thanhVienCapNhat: NonNullable<UpdateHopDongPayload['thanhVienCapNhat']> = [];
     for (const m of remainingExisting) {
       const normalized = normalizeContractMemberDraft(m, {
@@ -483,6 +494,11 @@ function SuaHopDongForm({
         setFormError(normalized.error);
         return null;
       }
+      remainingCheckList.push({
+        hoTen: normalized.value.hoTen,
+        soDienThoai: m.hasLinkedAccount ? (m.soDienThoai.trim() || null) : normalized.value.soDienThoai,
+        soGiayTo: normalized.value.soGiayTo,
+      });
       const { soDienThoai, ...rest } = normalized.value;
       thanhVienCapNhat.push({
         maThanhVien: m.maThanhVien,
@@ -504,6 +520,21 @@ function SuaHopDongForm({
       thanhVienThem.push(normalized.value);
     }
 
+    const duplicateMember = findDuplicateContractMember([
+      ...remainingCheckList,
+      ...thanhVienThem,
+    ]);
+    if (duplicateMember) {
+      setFormError(duplicateMember.message);
+      return null;
+    }
+
+    const trimmedLyDo = lyDo.trim();
+    if (!trimmedLyDo) {
+      setFormError('Vui lòng nhập lý do cập nhật hợp đồng.');
+      return null;
+    }
+
     return {
       ngayKetThuc,
       giaThue,
@@ -514,7 +545,7 @@ function SuaHopDongForm({
       ...(thanhVienRoi.length > 0 ? { thanhVienRoi } : {}),
       ...(thanhVienThem.length > 0 ? { thanhVienThem } : {}),
       hinhAnhChungTu,
-      lyDo: lyDo.trim() || null,
+      lyDo: trimmedLyDo,
     };
   }
 
@@ -555,21 +586,31 @@ function SuaHopDongForm({
           value={ngayKetThucVi}
           onChangeText={setNgayKetThucVi}
           editable={!busy}
+          clearable
           minDate={addDaysIso(contract.ngayBatDau, 1)}
+          helperText={
+            ngayKetThucVi.trim()
+              ? undefined
+              : 'Đang chọn hợp đồng Không thời hạn (không tự nhắc hết hạn).'
+          }
           quickOptions={[
             {
               label: '+6 tháng',
               onSelect: () => {
-                const base = parseDateViToIso(ngayKetThucVi) ?? contract.ngayKetThuc;
+                const base = parseDateViToIso(ngayKetThucVi) ?? contract.ngayKetThuc ?? todayIso;
                 setNgayKetThucVi(formatDateVi(addMonthsIso(base, 6)));
               },
             },
             {
               label: '+12 tháng',
               onSelect: () => {
-                const base = parseDateViToIso(ngayKetThucVi) ?? contract.ngayKetThuc;
+                const base = parseDateViToIso(ngayKetThucVi) ?? contract.ngayKetThuc ?? todayIso;
                 setNgayKetThucVi(formatDateVi(addMonthsIso(base, 12)));
               },
+            },
+            {
+              label: 'Không thời hạn',
+              onSelect: () => setNgayKetThucVi(''),
             },
           ]}
         />
@@ -699,7 +740,7 @@ function SuaHopDongForm({
           disabled={busy}
         />
         <TextField
-          label="Lý do chỉnh sửa / gia hạn (tùy chọn)"
+          label="Lý do cập nhật hợp đồng *"
           autoCapitalize="sentences"
           maxLength={255}
           placeholder="Ví dụ: Gia hạn hợp đồng 6 tháng và đổi người đứng tên"

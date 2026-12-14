@@ -94,7 +94,7 @@ describe('Dịch vụ SMS và xử lý OTP (MAOTP)', () => {
     assert.equal(rows[1]?.daSuDung, false);
   });
 
-  it('nhập sai OTP 5 lần làm vô hiệu mã, lần 6 nhập mã đúng vẫn bị từ chối (TC 4)', async () => {
+  it('nhập sai OTP nhiều lần không khóa mã; nhập đúng vẫn xác minh thành công (theo cập nhật mới)', async () => {
     let realCode = '';
     setSmsSenderForTest({
       async sendOtp(_phone, maOtp) {
@@ -105,22 +105,20 @@ describe('Dịch vụ SMS và xử lý OTP (MAOTP)', () => {
     await issueOtp('0911111113', MucDichOtp.DANG_KY);
     const wrongCode = realCode === '000000' ? '999999' : '000000';
 
-    for (let i = 1; i <= 4; i += 1) {
+    for (let i = 1; i <= 6; i += 1) {
       await assert.rejects(
         () => verifyAndConsumeOtpInTx('0911111113', MucDichOtp.DANG_KY, wrongCode, async () => 'NO'),
         (err: unknown) => err instanceof AppError && err.code === 'OTP_KHONG_DUNG',
       );
     }
 
-    await assert.rejects(
-      () => verifyAndConsumeOtpInTx('0911111113', MucDichOtp.DANG_KY, wrongCode, async () => 'NO'),
-      (err: unknown) => err instanceof AppError && err.code === 'OTP_VO_HIEU',
+    const result = await verifyAndConsumeOtpInTx(
+      '0911111113',
+      MucDichOtp.DANG_KY,
+      realCode,
+      async () => 'OK',
     );
-
-    await assert.rejects(
-      () => verifyAndConsumeOtpInTx('0911111113', MucDichOtp.DANG_KY, realCode, async () => 'NO'),
-      (err: unknown) => err instanceof AppError && err.code === 'OTP_VO_HIEU',
-    );
+    assert.equal(result, 'OK');
   });
 
   it('chống dùng lại cùng 1 mã OTP khi 2 yêu cầu gửi đồng thời và không ghi OTP ở production', async () => {

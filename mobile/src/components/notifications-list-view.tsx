@@ -26,6 +26,7 @@ import {
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateTimeVi } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   LOAI_THONG_BAO_LABEL,
@@ -46,12 +47,17 @@ function buildTargetRoute(
   tieuDe: string,
 ):
   | `/thu-phi/phieu/${number}`
+  | '/thu-phi?tab=phieu-phi'
   | '/thu-phi?tab=doi-soat'
   | `/su-co/${number}`
   | `/hop-dong/${number}`
   | null {
-  if (loai === LoaiThongBao.THANH_TOAN && tieuDe.toLowerCase().includes('đối chiếu')) {
+  const lowerTitle = tieuDe.toLowerCase();
+  if (loai === LoaiThongBao.THANH_TOAN && lowerTitle.includes('đối chiếu')) {
     return '/thu-phi?tab=doi-soat';
+  }
+  if (loai === LoaiThongBao.PHIEU_BAO_PHI && lowerTitle.includes('phiếu báo phí nháp')) {
+    return '/thu-phi?tab=phieu-phi';
   }
   if (maDoiTuong === null) return null;
   if (
@@ -91,6 +97,7 @@ export function NotificationsListView({
     loading: houseLoading = false,
     error: houseError = '',
     refreshHouses,
+    selectHouse,
   } = useNhaTro();
 
   const [tab, setTab] = useState<'HOP_THU' | 'DA_GUI'>(initialTab);
@@ -129,10 +136,10 @@ export function NotificationsListView({
   const visibleSentItems = isSentStale ? [] : sentItems;
 
   const reloadInbox = useCallback(
-    async (showLoading = true) => {
+    async (showLoading = true, silentError = false) => {
       const reqId = ++inboxReqIdRef.current;
       const targetScope = inboxScope;
-      setLoadError('');
+      if (!silentError) setLoadError('');
       if (showLoading) setLoading(true);
       try {
         const inboxRes = await listThongBao(request, {
@@ -143,10 +150,11 @@ export function NotificationsListView({
         setItems(inboxRes.danhSach);
         setSoChuaDoc(inboxRes.soChuaDoc);
         emitUnreadCount(inboxRes.soChuaDoc);
+        setLoadError('');
         setSettledInboxScope(targetScope);
       } catch (err) {
         if (reqId !== inboxReqIdRef.current) return;
-        setLoadError(errorMessage(err));
+        if (!silentError) setLoadError(errorMessage(err));
         setSettledInboxScope(targetScope);
       } finally {
         if (showLoading && reqId === inboxReqIdRef.current) setLoading(false);
@@ -156,20 +164,21 @@ export function NotificationsListView({
   );
 
   const reloadSent = useCallback(
-    async (showLoading = true) => {
+    async (showLoading = true, silentError = false) => {
       if (!isLandlord || houseLoading || selectedHouseId === null) return;
       const reqId = ++sentReqIdRef.current;
       const targetHouseId = selectedHouseId;
-      setSentError('');
+      if (!silentError) setSentError('');
       if (showLoading) setSentLoading(true);
       try {
         const sentRes = await listThongBaoDaGui(request, selectedHouseId);
         if (reqId !== sentReqIdRef.current) return;
         setSentItems(sentRes.danhSach);
+        setSentError('');
         setSettledSentHouseId(targetHouseId);
       } catch (err) {
         if (reqId !== sentReqIdRef.current) return;
-        setSentError(errorMessage(err));
+        if (!silentError) setSentError(errorMessage(err));
         setSettledSentHouseId(targetHouseId);
       } finally {
         if (showLoading && reqId === sentReqIdRef.current) setSentLoading(false);
@@ -186,6 +195,11 @@ export function NotificationsListView({
         : Promise.all([refreshHouses?.(), reloadSent(false)]);
     void Promise.resolve(task).finally(() => setRefreshing(false));
   }, [refreshHouses, reloadInbox, reloadSent, tab]);
+
+  useLiveRefresh(
+    () => (tab === 'HOP_THU' ? reloadInbox(false, true) : reloadSent(false, true)),
+    !busy && detailModal === null,
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -268,6 +282,13 @@ export function NotificationsListView({
         detail.doiTuongVaiTro === null || detail.doiTuongVaiTro === session?.vaiTro;
 
       if (detail.coQuyenDieuHuong && roleMatches && targetRoute) {
+        if (
+          targetRoute === '/thu-phi?tab=phieu-phi' &&
+          detail.maNhaTro !== selectedHouseId &&
+          selectHouse
+        ) {
+          await selectHouse(detail.maNhaTro);
+        }
         router.push(targetRoute);
         return;
       }
@@ -286,7 +307,13 @@ export function NotificationsListView({
     setBusy(true);
     try {
       await markAllThongBaoRead(request);
-      await reloadInbox();
+      setItems((prev) => prev.map((x) => ({ ...x, daDoc: true })));
+      setSoChuaDoc(0);
+      emitUnreadCount(0);
+      if (unreadOnly) {
+        setSettledInboxScope('false');
+        setUnreadOnly(false);
+      }
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
@@ -501,7 +528,7 @@ export function NotificationsListView({
               <Text style={styles.metaText}>
                 {LOAI_THONG_BAO_LABEL[item.loaiThongBao]} · {item.tenNhaTro}
               </Text>
-              <Text numberOfLines={2} style={styles.previewText}>
+              <Text style={[styles.previewText, !item.daDoc && styles.previewTextUnread]}>
                 {item.noiDung}
               </Text>
               <Text style={styles.timeText}>{formatDateTimeVi(item.thoiDiemGui)}</Text>
@@ -591,12 +618,13 @@ const styles = StyleSheet.create({
   itemTitle: {
     flex: 1,
     fontSize: font.body,
-    fontWeight: '600',
-    color: color.text,
+    fontWeight: '400',
+    color: color.secondaryText,
   },
-  itemTitleUnread: { fontWeight: '700' },
+  itemTitleUnread: { fontWeight: '700', color: color.text },
   metaText: { fontSize: 14, color: color.muted },
-  previewText: { fontSize: 15, color: color.text, lineHeight: 22 },
+  previewText: { fontSize: 15, color: color.muted, lineHeight: 22 },
+  previewTextUnread: { color: color.text, fontWeight: '500' },
   timeText: { fontSize: 13, color: color.muted },
   modalTitle: { fontSize: 20, fontWeight: '700', color: color.text },
 });

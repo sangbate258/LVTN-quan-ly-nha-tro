@@ -131,14 +131,6 @@ export async function verifyAndConsumeOtpInTx<T>(
     throw new AppError(400, 'OTP_KHONG_TON_TAI', 'Chưa có mã OTP hợp lệ, vui lòng yêu cầu gửi mã mới.');
   }
 
-  if (latest.soLanNhapSai >= AUTH_LIMITS.OTP_MAX_ATTEMPTS) {
-    throw new AppError(
-      400,
-      'OTP_VO_HIEU',
-      'Mã OTP đã bị vô hiệu do nhập sai quá 5 lần. Vui lòng yêu cầu gửi mã mới.',
-    );
-  }
-
   if (latest.daSuDung) {
     throw new AppError(400, 'OTP_DA_SU_DUNG', 'Mã OTP đã được sử dụng hoặc hết hiệu lực, vui lòng yêu cầu mã mới.');
   }
@@ -153,49 +145,10 @@ export async function verifyAndConsumeOtpInTx<T>(
 
   const isMatch = await verifyPassword(maOtp, latest.maBam);
   if (!isMatch) {
-    const attemptsAfter = await prisma.$transaction(async (tx) => {
-      const updated = await tx.maOtp.updateMany({
-        where: {
-          maOTP: latest.maOTP,
-          daSuDung: false,
-          soLanNhapSai: { lt: AUTH_LIMITS.OTP_MAX_ATTEMPTS },
-        },
-        data: { soLanNhapSai: { increment: 1 } },
-      });
-
-      if (updated.count === 0) {
-        return AUTH_LIMITS.OTP_MAX_ATTEMPTS;
-      }
-
-      const current = await tx.maOtp.findUnique({
-        where: { maOTP: latest.maOTP },
-        select: { soLanNhapSai: true },
-      });
-      const count = current?.soLanNhapSai ?? AUTH_LIMITS.OTP_MAX_ATTEMPTS;
-
-      if (count >= AUTH_LIMITS.OTP_MAX_ATTEMPTS) {
-        await tx.maOtp.updateMany({
-          where: { maOTP: latest.maOTP, daSuDung: false },
-          data: { daSuDung: true },
-        });
-      }
-      return count;
-    });
-
-    if (attemptsAfter >= AUTH_LIMITS.OTP_MAX_ATTEMPTS) {
-      throw new AppError(
-        400,
-        'OTP_VO_HIEU',
-        'Mã OTP đã bị vô hiệu do nhập sai 5 lần. Vui lòng yêu cầu gửi mã mới.',
-      );
-    }
-
-    const soLanConLai = AUTH_LIMITS.OTP_MAX_ATTEMPTS - attemptsAfter;
     throw new AppError(
       400,
       'OTP_KHONG_DUNG',
-      `Mã OTP không chính xác. Bạn còn ${soLanConLai} lần thử.`,
-      { soLanConLai },
+      'Mã OTP không chính xác. Vui lòng thử lại.',
     );
   }
 
@@ -204,7 +157,6 @@ export async function verifyAndConsumeOtpInTx<T>(
       where: {
         maOTP: latest.maOTP,
         daSuDung: false,
-        soLanNhapSai: { lt: AUTH_LIMITS.OTP_MAX_ATTEMPTS },
         thoiDiemHetHan: { gt: new Date() },
       },
       data: { daSuDung: true },

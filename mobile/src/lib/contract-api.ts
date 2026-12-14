@@ -97,7 +97,7 @@ export interface HopDongDetailDto {
     soDienThoai: string;
   };
   ngayBatDau: string;
-  ngayKetThuc: string;
+  ngayKetThuc: string | null;
   giaThue: number;
   tienCoc: number;
   ngayNhanCoc: string | null;
@@ -138,7 +138,7 @@ export interface HopDongSummaryDto {
   tenChuTro?: string;
   soDienThoaiChuTro?: string;
   ngayBatDau: string;
-  ngayKetThuc: string;
+  ngayKetThuc: string | null;
   ngayChamDut: string | null;
   ngayDuKienTra: string | null;
   giaThue: number;
@@ -310,7 +310,7 @@ export interface CreateMemberPayload {
 
 export interface CreateHopDongPayload {
   ngayBatDau: string;
-  ngayKetThuc: string;
+  ngayKetThuc: string | null;
   giaThue: number;
   tienCoc: number;
   ngayNhanCoc?: string | null;
@@ -340,7 +340,7 @@ export interface UpdateMemberPayload {
 }
 
 export interface UpdateHopDongPayload {
-  ngayKetThuc?: string;
+  ngayKetThuc?: string | null;
   giaThue?: number;
   dieuKhoanKhac?: string | null;
   dichVu?: { maDichVu: number; soSuat?: number }[];
@@ -354,7 +354,7 @@ export interface UpdateHopDongPayload {
   thanhVienRoi?: number[];
   thanhVienThem?: CreateMemberPayload[];
   hinhAnhChungTu?: string[];
-  lyDo?: string | null;
+  lyDo: string;
   xacNhanVuotSoNguoi?: boolean;
 }
 
@@ -435,7 +435,7 @@ export interface ThanhLyChuanBiDto {
   tenChuTro?: string;
   soDienThoaiChuTro?: string;
   ngayBatDau: string;
-  ngayKetThuc: string;
+  ngayKetThuc: string | null;
   ngayDuKienTra: string | null;
   ngayChamDut: string | null;
   giaThue: number;

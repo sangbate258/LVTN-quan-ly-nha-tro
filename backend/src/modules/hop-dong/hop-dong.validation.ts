@@ -171,7 +171,7 @@ export const listHopDongQuerySchema = z.object({
 
 export const createHopDongSchema = z.object({
   ngayBatDau: isoDateOnlySchema('Ngày bắt đầu hợp đồng'),
-  ngayKetThuc: isoDateOnlySchema('Ngày kết thúc hợp đồng'),
+  ngayKetThuc: optionalIsoDateOnlySchema('Ngày kết thúc hợp đồng'),
   giaThue: moneyVndSchema('Giá thuê'),
   tienCoc: moneyVndSchema('Tiền cọc'),
   ngayNhanCoc: optionalIsoDateOnlySchema('Ngày nhận cọc'),
@@ -216,7 +216,7 @@ const updateMemberListSchema = z
 
 export const updateHopDongSchema = z
   .object({
-    ngayKetThuc: isoDateOnlySchema('Ngày kết thúc hợp đồng').optional(),
+    ngayKetThuc: optionalIsoDateOnlySchema('Ngày kết thúc hợp đồng'),
     giaThue: moneyVndSchema('Giá thuê').optional(),
     dieuKhoanKhac: optionalTrimmedText(5000, 'Điều khoản khác'),
     ghiChuBanGiaoNhan: optionalTrimmedText(5000, 'Ghi chú bàn giao nhận phòng'),
@@ -230,7 +230,11 @@ export const updateHopDongSchema = z
     thanhVienThem: z.array(createMemberSchema).optional(),
     hinhAnhChungTu: imageListSchema('Ảnh chứng từ hợp đồng').optional(),
     hinhAnhBanGiaoNhan: imageListSchema('Ảnh bàn giao nhận phòng').optional(),
-    lyDo: optionalTrimmedText(HOP_DONG_CONFIG.LY_DO_MAX_LENGTH, 'Lý do thay đổi'),
+    lyDo: trimmedRequired(
+      HOP_DONG_CONFIG.LY_DO_MAX_LENGTH,
+      'Vui lòng nhập lý do cập nhật hợp đồng.',
+      `Lý do cập nhật hợp đồng tối đa ${HOP_DONG_CONFIG.LY_DO_MAX_LENGTH} ký tự.`,
+    ),
     xacNhanVuotSoNguoi: z.boolean().default(false),
   })
   .strict()

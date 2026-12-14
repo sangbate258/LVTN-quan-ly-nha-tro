@@ -189,8 +189,15 @@ export async function upgradeLandlord(input: { soDienThoai: string; matKhauHienT
     where: { soDienThoai: input.soDienThoai },
   });
 
-  if (!tk || !(await verifyPassword(input.matKhauHienTai, tk.matKhau))) {
-    throw new AppError(401, 'THONG_TIN_DANG_NHAP_KHONG_DUNG', 'Số điện thoại hoặc mật khẩu không đúng.');
+  if (!tk) {
+    throw new AppError(
+      401,
+      'TAI_KHOAN_CHUA_DANG_KY',
+      'Số điện thoại này chưa được đăng ký tài khoản.',
+    );
+  }
+  if (!(await verifyPassword(input.matKhauHienTai, tk.matKhau))) {
+    throw new AppError(401, 'THONG_TIN_DANG_NHAP_KHONG_DUNG', 'Mật khẩu hiện tại không đúng.');
   }
 
   if (tk.laChuTro) {
@@ -413,8 +420,15 @@ export async function login(input: { soDienThoai: string; matKhau: string; vaiTr
     where: { soDienThoai: input.soDienThoai },
   });
 
-  if (!tk || !(await verifyPassword(input.matKhau, tk.matKhau))) {
-    throw new AppError(401, 'THONG_TIN_DANG_NHAP_KHONG_DUNG', 'Số điện thoại hoặc mật khẩu không đúng.');
+  if (!tk) {
+    throw new AppError(
+      401,
+      'TAI_KHOAN_CHUA_DANG_KY',
+      'Số điện thoại này chưa được đăng ký tài khoản.',
+    );
+  }
+  if (!(await verifyPassword(input.matKhau, tk.matKhau))) {
+    throw new AppError(401, 'THONG_TIN_DANG_NHAP_KHONG_DUNG', 'Mật khẩu không đúng.');
   }
 
   if (!tk.daXacMinhSoDienThoai) {

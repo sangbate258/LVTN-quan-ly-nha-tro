@@ -28,6 +28,7 @@ export function PhieuPhiTabView({
   onOpenCreate,
   onOpenInvoice,
   onPressPublishBatch,
+  onOpenMissingMeterPeriod,
   publishingBatch = false,
 }: {
   kyThang: string;
@@ -38,6 +39,7 @@ export function PhieuPhiTabView({
   onOpenCreate: () => void;
   onOpenInvoice: (maPhieu: number) => void;
   onPressPublishBatch?: () => void;
+  onOpenMissingMeterPeriod?: () => void;
   publishingBatch?: boolean;
 }) {
   const draftCount = items.filter((p) => p.trangThai === TrangThaiPhieuBaoPhi.NHAP).length;
@@ -82,6 +84,15 @@ export function PhieuPhiTabView({
           variant="soft"
           disabled={publishingBatch}
           onPress={onPressPublishBatch}
+        />
+      ) : null}
+
+      {onOpenMissingMeterPeriod && missingMeterCount >= 1 ? (
+        <Button
+          title={`Chốt chỉ số cho kỳ phiếu này (${missingMeterCount} phiếu thiếu)`}
+          secondary
+          disabled={publishingBatch}
+          onPress={onOpenMissingMeterPeriod}
         />
       ) : null}
 

@@ -1,6 +1,6 @@
 import { CachTinhDichVu, LoaiDichVu, TrangThaiDichVu } from '@lvtn/shared';
 import { z } from 'zod';
-import { emptyToUndefined } from '../../lib/validation.js';
+import { emptyToUndefined, optionalTrimmedText } from '../../lib/validation.js';
 
 const donGiaField = z
   .number({ error: 'Đơn giá phải là số nguyên.' })
@@ -84,6 +84,7 @@ export const updateDichVuSchema = z
       .optional(),
     donGia: donGiaField.optional(),
     apDungMaHopDong: z.array(z.number().int().positive()).max(500).optional(),
+    lyDo: optionalTrimmedText(255, 'Lý do điều chỉnh giá'),
   })
   .strict()
   .refine((d) => Object.values(d).some((v) => v !== undefined), {

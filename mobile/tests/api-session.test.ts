@@ -1,16 +1,22 @@
 import { VaiTro } from '@lvtn/shared';
+import { File, UploadType } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 
 import {
   ApiError,
   authRequest,
   createSessionClient,
+  errorMessage,
+  isApiError,
   isOtpSessionError,
   resendOtp,
+  setNativeMultipartUploader,
   type OtpRequired,
   type Session,
 } from '@/lib/api';
 import { readRefreshToken } from '@/lib/auth-storage';
+import { installNativeImageUploader } from '@/lib/native-upload';
 
 function makeSession(tag: string): Session {
   return {
@@ -39,6 +45,8 @@ describe('api session client, OTP recovery & SecureStore safety', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     process.env.EXPO_PUBLIC_API_URL = originalApiUrl;
+    setNativeMultipartUploader(null);
+    jest.restoreAllMocks();
   });
 
   test('resendOtp phục hồi phiên OTP hết hạn và giữ nguyên giới hạn 429', async () => {
@@ -200,5 +208,110 @@ describe('api session client, OTP recovery & SecureStore safety', () => {
     (SecureStore.getItemAsync as jest.Mock).mockResolvedValueOnce('{broken-json');
     (SecureStore.deleteItemAsync as jest.Mock).mockRejectedValueOnce(new Error('Delete failed'));
     await expect(readRefreshToken()).resolves.toBeNull();
+  });
+
+  test('uploadImage trên native dùng File.upload (expo-file-system), tự làm mới 401 và giữ nguyên lỗi máy chủ/tệp', async () => {
+    expect(Platform.OS).not.toBe('web');
+    installNativeImageUploader();
+
+    const client = createSessionClient(async () => undefined);
+    await client.setSession(makeSession('img'));
+
+    const uploadCalls: { uri: string; url: string; options: unknown }[] = [];
+    const responses: { status: number; body: string }[] = [
+      { status: 201, body: JSON.stringify({ duongDan: '/uploads/chi-so/meter-1.jpg' }) },
+      { status: 401, body: JSON.stringify({ error: { code: 'TOKEN_EXPIRED', message: 'Hết hạn' } }) },
+      { status: 201, body: JSON.stringify({ duongDan: '/uploads/chi-so/meter-2.jpg' }) },
+      {
+        status: 400,
+        body: JSON.stringify({
+          error: { code: 'TEP_QUA_LON', message: 'Kích thước hình ảnh vượt quá giới hạn 5 MB.' },
+        }),
+      },
+    ];
+
+    const uploadSpy = jest
+      .spyOn(File.prototype, 'upload')
+      .mockImplementation(async function (this: File, url: string, options?: unknown) {
+        uploadCalls.push({ uri: this.uri, url, options });
+        const next = responses.shift();
+        if (!next) {
+          throw new Error('File does not exist');
+        }
+        return { ...next, headers: {} };
+      });
+
+    globalThis.fetch = jest.fn(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/api/uploads') {
+        throw new Error('Unsupported FormDataPart implementation');
+      }
+      if (path === '/api/auth/refresh') {
+        return Response.json(makeSession('refreshed'));
+      }
+      return Response.json({});
+    }) as typeof fetch;
+
+    const asset = {
+      uri: 'file:///data/user/0/host.exp.exponent/cache/ExperienceData/%2540anonymous%252Fmobile/ImagePicker/meter.jpeg',
+      fileName: null,
+      mimeType: 'image/jpg',
+    };
+
+    await expect(client.uploadImage(asset, 'chi-so')).resolves.toEqual({
+      duongDan: '/uploads/chi-so/meter-1.jpg',
+    });
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(uploadCalls[0]).toEqual({
+      uri: asset.uri,
+      url: 'http://otp.test/api/uploads?loai=chi-so',
+      options: expect.objectContaining({
+        httpMethod: 'POST',
+        uploadType: UploadType.MULTIPART,
+        fieldName: 'file',
+        mimeType: 'image/jpeg',
+        sessionType: 'foreground',
+        headers: { Accept: 'application/json', Authorization: 'Bearer access-img' },
+        signal: expect.any(AbortSignal),
+      }),
+    });
+
+    await expect(client.uploadImage(asset, 'chi-so')).resolves.toEqual({
+      duongDan: '/uploads/chi-so/meter-2.jpg',
+    });
+    expect(uploadCalls[2]).toMatchObject({
+      options: {
+        headers: { Accept: 'application/json', Authorization: 'Bearer access-refreshed' },
+      },
+    });
+
+    await expect(client.uploadImage(asset, 'chi-so')).rejects.toMatchObject({
+      status: 400,
+      code: 'TEP_QUA_LON',
+      message: 'Kích thước hình ảnh vượt quá giới hạn 5 MB.',
+    });
+
+    await expect(client.uploadImage(asset, 'chi-so')).rejects.toMatchObject({
+      status: 0,
+      code: 'LOCAL_FILE_ERROR',
+    });
+
+    await expect(
+      client.uploadImage(
+        { uri: 'file:///cache/anim.gif', fileName: 'anim.gif', mimeType: 'image/gif' },
+        'chi-so',
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: 'TEP_KHONG_HOP_LE',
+    });
+
+    const duckTypedApiError = Object.assign(new Error('Lỗi thử nghiệm'), {
+      name: 'ApiError',
+      status: 400,
+      code: 'TEST_ERR',
+    });
+    expect(isApiError(duckTypedApiError)).toBe(true);
+    expect(errorMessage(duckTypedApiError)).toBe('Lỗi thử nghiệm');
   });
 });

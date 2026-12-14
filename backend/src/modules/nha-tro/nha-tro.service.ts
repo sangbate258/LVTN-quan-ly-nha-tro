@@ -1,4 +1,10 @@
-import { taoDanhSachPhongTheoDayTang, TrangThaiHopDong, TrangThaiPhong } from '@lvtn/shared';
+import {
+  TrangThaiHopDong,
+  TrangThaiPhong,
+  collapseSpaces,
+  normalizeCompareText,
+  taoDanhSachPhongTheoDayTang,
+} from '@lvtn/shared';
 import { Prisma, type NhaTro } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import { prisma, registerPostCommitHook, type DbClient } from '../../lib/prisma.js';
@@ -181,11 +187,13 @@ export async function createNhaTro(
     khoiTaoPhong?: KhoiTaoPhongInput;
   },
 ): Promise<NhaTroDto> {
-  const duplicate = await prisma.nhaTro.findFirst({
-    where: { maTaiKhoan, tenNhaTro: input.tenNhaTro },
-    select: { maNhaTro: true },
+  const cleanName = collapseSpaces(input.tenNhaTro);
+  const targetKey = normalizeCompareText(cleanName);
+  const existingHouses = await prisma.nhaTro.findMany({
+    where: { maTaiKhoan },
+    select: { tenNhaTro: true },
   });
-  if (duplicate) {
+  if (existingHouses.some((h) => normalizeCompareText(h.tenNhaTro) === targetKey)) {
     throwDuplicateNameError();
   }
 
@@ -202,7 +210,7 @@ export async function createNhaTro(
       const nhaTro = await tx.nhaTro.create({
         data: {
           maTaiKhoan,
-          tenNhaTro: input.tenNhaTro,
+          tenNhaTro: cleanName,
           diaChi: input.diaChi,
           ngayLapPhieu: input.ngayLapPhieu,
           soNgayHanThanhToan: input.soNgayHanThanhToan,
@@ -256,16 +264,19 @@ export async function updateNhaTro(
 ): Promise<NhaTroDto> {
   const current = await assertNhaTroOwnership(maNhaTro, maTaiKhoan);
 
-  if (input.tenNhaTro !== undefined && input.tenNhaTro !== current.tenNhaTro) {
-    const duplicate = await prisma.nhaTro.findFirst({
+  const cleanNextName =
+    input.tenNhaTro !== undefined ? collapseSpaces(input.tenNhaTro) : undefined;
+
+  if (cleanNextName !== undefined && cleanNextName !== current.tenNhaTro) {
+    const targetKey = normalizeCompareText(cleanNextName);
+    const otherHouses = await prisma.nhaTro.findMany({
       where: {
         maTaiKhoan,
-        tenNhaTro: input.tenNhaTro,
         maNhaTro: { not: maNhaTro },
       },
-      select: { maNhaTro: true },
+      select: { tenNhaTro: true },
     });
-    if (duplicate) {
+    if (otherHouses.some((h) => normalizeCompareText(h.tenNhaTro) === targetKey)) {
       throwDuplicateNameError();
     }
   }
@@ -273,7 +284,10 @@ export async function updateNhaTro(
   try {
     const updated = await prisma.nhaTro.update({
       where: { maNhaTro },
-      data: input,
+      data: {
+        ...input,
+        ...(cleanNextName !== undefined ? { tenNhaTro: cleanNextName } : {}),
+      },
       include: NHA_TRO_COUNT_INCLUDE,
     });
     const blockingMap = await loadBlockingCountsByHouseIds([maNhaTro]);

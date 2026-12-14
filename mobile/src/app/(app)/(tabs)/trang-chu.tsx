@@ -57,6 +57,7 @@ import {
   type YeuCauThanhVienDto,
 } from '@/lib/contract-api';
 import { callPhoneNumber } from '@/lib/contact-actions';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   formatTenPhongDisplay,
@@ -150,6 +151,17 @@ function TenantHomeScreen() {
       .catch((err) => setLoadError(errorMessage(err)))
       .finally(() => setRefreshing(false));
   }, [fetchData]);
+
+  useLiveRefresh(
+    () =>
+      fetchData()
+        .then((res) => {
+          setState(res);
+          setLoadError('');
+        })
+        .catch(() => undefined),
+    !loading && !refreshing,
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -266,7 +278,7 @@ function TenantHomeScreen() {
             <View style={styles.tenantDivider} />
             <KeyValueRow
               label="Thời hạn hợp đồng"
-              value={`${formatDateVi(selectedContract.ngayBatDau)} → ${formatDateVi(selectedContract.ngayKetThuc)}`}
+              value={`${formatDateVi(selectedContract.ngayBatDau)} → ${selectedContract.ngayKetThuc ? formatDateVi(selectedContract.ngayKetThuc) : 'Không thời hạn'}`}
             />
             <KeyValueRow label="Giá thuê" value={`${formatVnd(selectedContract.giaThue)} / tháng`} />
             <KeyValueRow label="Tiền cọc" value={formatVnd(selectedContract.tienCoc)} />
@@ -581,6 +593,21 @@ function LandlordHomeScreen() {
         if (reqId === summaryReqRef.current) setRefreshing(false);
       });
   }, [fetchSummary, refreshHouses, selectedHouseId]);
+
+  useLiveRefresh(
+    () => {
+      if (selectedHouseId === null) return;
+      const reqId = ++summaryReqRef.current;
+      return fetchSummary(selectedHouseId)
+        .then((res) => {
+          if (reqId !== summaryReqRef.current) return;
+          setSummary(res);
+          setSummaryError('');
+        })
+        .catch(() => undefined);
+    },
+    selectedHouseId !== null && !loadingSummary && !refreshing && !pendingMemberPickerOpen,
+  );
 
   if (houseLoading && houses.length === 0) {
     return (

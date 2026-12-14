@@ -1,4 +1,9 @@
-import { KHU_DAY_TANG_SEPARATOR, TrangThaiPhong } from '@lvtn/shared';
+import {
+  KHU_DAY_TANG_SEPARATOR,
+  TrangThaiPhong,
+  collapseSpaces,
+  normalizeCompareText,
+} from '@lvtn/shared';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors.js';
 import { emptyToUndefined, optionalTrimmedText, positiveId } from '../../lib/validation.js';
@@ -71,20 +76,53 @@ export const listPhongQuerySchema = z.object({
     }),
 });
 
-export const createPhongSchema = z.object({
-  tenPhong: tenPhongField,
-  khuDay: khuDayField,
-  dienTich: dienTichField,
-  soNguoiToiDa: soNguoiToiDaField,
-  giaThueNiemYet: giaThueNiemYetField,
-  ghiChu: ghiChuField,
-  soLuong: z
-    .number({ error: 'Số lượng phòng tạo phải là số nguyên.' })
-    .int('Số lượng phòng tạo phải là số nguyên.')
-    .min(1, 'Số lượng phòng tạo phải từ 1 trở lên.')
-    .max(200, 'Chỉ được tạo tối đa 200 phòng mỗi lần.')
-    .default(1),
-});
+export const createPhongSchema = z
+  .object({
+    tenPhong: tenPhongField,
+    khuDay: khuDayField,
+    danhSachKhuDay: z
+      .array(khuDayField, { error: 'Danh sách khu hoặc tầng không hợp lệ.' })
+      .min(1, 'Danh sách khu hoặc tầng phải có ít nhất 1 mục.')
+      .max(50, 'Chỉ có thể tạo tối đa 50 tầng mỗi lần.')
+      .optional(),
+    laDayMoi: z.boolean().optional(),
+    laTangMoi: z.boolean().optional(),
+    dienTich: dienTichField,
+    soNguoiToiDa: soNguoiToiDaField,
+    giaThueNiemYet: giaThueNiemYetField,
+    ghiChu: ghiChuField,
+    soLuong: z
+      .number({ error: 'Số lượng phòng tạo phải là số nguyên.' })
+      .int('Số lượng phòng tạo phải là số nguyên.')
+      .min(1, 'Số lượng phòng tạo phải từ 1 trở lên.')
+      .max(200, 'Chỉ được tạo tối đa 200 phòng mỗi lần.')
+      .default(1),
+  })
+  .superRefine((data, ctx) => {
+    if (data.danhSachKhuDay) {
+      if (data.danhSachKhuDay.length * data.soLuong > 200) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['soLuong'],
+          message: 'Tổng số phòng tạo cùng lúc tối đa 200 phòng.',
+        });
+      }
+      const seen = new Set<string>();
+      for (let i = 0; i < data.danhSachKhuDay.length; i += 1) {
+        const key = normalizeCompareText(data.danhSachKhuDay[i]!);
+        if (seen.has(key)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['danhSachKhuDay', i],
+            message: 'Các tầng cần tạo không được trùng tên.',
+          });
+        }
+        seen.add(key);
+      }
+    }
+  });
+
+export type CreatePhongInput = z.infer<typeof createPhongSchema>;
 
 const updatePhongBodySchema = z
   .object({
@@ -152,6 +190,63 @@ export const renameDaySchema = z
 
 export type RenameDayInput = z.infer<typeof renameDaySchema>;
 
+export const renameTangSchema = z
+  .object({
+    tenDay: z
+      .string({ error: 'Vui lòng chọn dãy.' })
+      .trim()
+      .min(1, 'Tên dãy không được để trống.')
+      .max(50, 'Tên dãy tối đa 50 ký tự.'),
+    tenTangCu: z
+      .string({ error: 'Vui lòng chọn tầng cần đổi tên.' })
+      .trim()
+      .min(1, 'Tên tầng hiện tại không được để trống.')
+      .max(40, 'Tên tầng tối đa 40 ký tự.'),
+    tenTangMoi: z
+      .string({ error: 'Vui lòng nhập tên tầng mới.' })
+      .trim()
+      .min(1, 'Tên tầng mới không được để trống.')
+      .max(40, 'Tên tầng tối đa 40 ký tự.')
+      .refine((val) => !val.includes(KHU_DAY_TANG_SEPARATOR), {
+        message: `Tên tầng không được chứa chuỗi "${KHU_DAY_TANG_SEPARATOR}".`,
+      }),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    const cleanNew = collapseSpaces(data.tenTangMoi);
+    if (collapseSpaces(data.tenTangCu) === cleanNew) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tenTangMoi'],
+        message: 'Tên tầng mới phải khác tên tầng hiện tại.',
+      });
+    }
+    const combinedLen = data.tenDay.length + KHU_DAY_TANG_SEPARATOR.length + cleanNew.length;
+    if (combinedLen > 50) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tenTangMoi'],
+        message: 'Tên dãy và tầng ghép lại vượt quá 50 ký tự, vui lòng rút ngắn.',
+      });
+    }
+  });
+
+export type RenameTangInput = z.infer<typeof renameTangSchema>;
+
+export const deleteZoneSchema = z
+  .object({
+    tenDay: z
+      .string({ error: 'Vui lòng chọn dãy cần xóa.' })
+      .trim()
+      .min(1, 'Tên dãy không được để trống.')
+      .max(50, 'Tên dãy tối đa 50 ký tự.'),
+    tenTang: optionalTrimmedText(40, 'Tên tầng'),
+    chiKhongTang: z.boolean().optional(),
+  })
+  .strict();
+
+export type DeleteZoneInput = z.infer<typeof deleteZoneSchema>;
+
 export const adjustRentBatchSchema = z
   .object({
     maPhongList: z
@@ -186,6 +281,13 @@ export const adjustRentBatchSchema = z
         code: 'custom',
         path: ['giaTri'],
         message: 'Số tiền tăng/giảm phải khác 0.',
+      });
+    }
+    if (data.apDungHopDongDangThue && !data.lyDo) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['lyDo'],
+        message: 'Vui lòng nhập lý do điều chỉnh giá thuê.',
       });
     }
   });

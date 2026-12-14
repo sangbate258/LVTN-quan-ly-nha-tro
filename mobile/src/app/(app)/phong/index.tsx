@@ -31,6 +31,7 @@ import {
 } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   KHU_DAY_TANG_SEPARATOR,
@@ -273,7 +274,11 @@ export default function RoomsScreen() {
   });
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
   const [deletingBatch, setDeletingBatch] = useState(false);
-  const [renameDayOpen, setRenameDayOpen] = useState(false);
+  const [zoneModalContext, setZoneModalContext] = useState<{
+    day: string;
+    tab: 'day' | 'floor';
+    floor: string | null;
+  } | null>(null);
   const reqIdRef = useRef(0);
 
   const isSameSelectionHouse = selectionState.houseId === selectedHouseId;
@@ -335,6 +340,36 @@ export default function RoomsScreen() {
         active = false;
       };
     }, [fetchRooms, khuDayFilter, selectedHouseId]),
+  );
+
+  useLiveRefresh(
+    () => {
+      if (selectedHouseId === null) return;
+      const reqId = ++reqIdRef.current;
+      return fetchRooms()
+        .then(({ houseId, res }) => {
+          if (reqId !== reqIdRef.current) return;
+          setDataState({ houseId, res });
+          setSettledHouseId(houseId);
+          setError('');
+          if (
+            res &&
+            khuDayFilter &&
+            !res.khuDayList.some((k) => matchesKhuDayFilter(k, khuDayFilter))
+          ) {
+            setFilterState((prev) => ({ ...prev, houseId, khuDay: undefined }));
+          }
+        })
+        .catch(() => undefined);
+    },
+    selectedHouseId !== null &&
+      !loading &&
+      !refreshing &&
+      !searchFocused &&
+      !selectionMode &&
+      !confirmBatchOpen &&
+      !deletingBatch &&
+      zoneModalContext === null,
   );
 
   function retry() {
@@ -452,6 +487,7 @@ export default function RoomsScreen() {
     if (bucket) bucket.push(r.tenPhong);
     else sampleRoomsByDay[day] = [r.tenPhong];
   }
+  const activeParsedFilter = khuDayFilter ? parseKhuDay(khuDayFilter) : null;
   const visibleStatusChips = (
     [
       TrangThaiPhong.TRONG,
@@ -836,7 +872,18 @@ export default function RoomsScreen() {
               {hierarchy.days.length >= 1 ? (
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setRenameDayOpen(true)}
+                  onPress={() => {
+                    const targetDay = hierarchy.selectedDay ?? hierarchy.days[0]!;
+                    const targetFloor =
+                      activeParsedFilter && activeParsedFilter.day === targetDay
+                        ? activeParsedFilter.tang
+                        : null;
+                    setZoneModalContext({
+                      day: targetDay,
+                      tab: targetFloor ? 'floor' : 'day',
+                      floor: targetFloor,
+                    });
+                  }}
                   style={({ pressed }) => [styles.renameDayBtn, pressed && styles.renameDayBtnPressed]}
                 >
                   <SymbolView
@@ -846,8 +893,8 @@ export default function RoomsScreen() {
                   />
                   <Text style={styles.renameDayBtnText}>
                     {hierarchy.selectedDay
-                      ? `Đổi tên "${hierarchy.selectedDay}"`
-                      : 'Đổi tên dãy'}
+                      ? `Quản lý "${hierarchy.selectedDay}"`
+                      : 'Quản lý dãy / tầng'}
                   </Text>
                 </Pressable>
               ) : null}
@@ -959,6 +1006,7 @@ export default function RoomsScreen() {
         style={styles.list}
         contentContainerStyle={[styles.listContent, { maxWidth: contentMaxWidth }]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         ListHeaderComponent={listHeader}
         ListHeaderComponentStyle={styles.listHeader}
         ListEmptyComponent={listEmpty ?? undefined}
@@ -973,20 +1021,20 @@ export default function RoomsScreen() {
         }
         renderItem={({ item }) => {
           if (item.type === 'group') {
+            const parsedGroup = parseKhuDay(item.zoneKey);
             return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: !item.collapsed }}
-                disabled={selectionMode}
-                onPress={() => toggleZoneCollapse(item.zoneKey)}
-                style={({ pressed }) => [
-                  styles.groupHeader,
-                  !item.isFirst && styles.groupHeaderSpaced,
-                  pressed && !selectionMode && styles.groupHeaderPressed,
-                ]}
-              >
-                <Text style={styles.groupTitle}>{item.title}</Text>
-                <View style={styles.groupRight}>
+              <View style={[styles.groupHeader, !item.isFirst && styles.groupHeaderSpaced]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: !item.collapsed }}
+                  disabled={selectionMode}
+                  onPress={() => toggleZoneCollapse(item.zoneKey)}
+                  style={({ pressed }) => [
+                    styles.groupToggleBtn,
+                    pressed && !selectionMode && styles.groupHeaderPressed,
+                  ]}
+                >
+                  <Text style={styles.groupTitle}>{item.title}</Text>
                   <Text style={styles.groupCount}>{item.count} phòng</Text>
                   {!selectionMode ? (
                     <SymbolView
@@ -1007,8 +1055,32 @@ export default function RoomsScreen() {
                       tintColor={color.subtle}
                     />
                   ) : null}
-                </View>
-              </Pressable>
+                </Pressable>
+                {!selectionMode ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quản lý ${item.title}`}
+                    hitSlop={6}
+                    onPress={() => {
+                      setZoneModalContext({
+                        day: parsedGroup.day,
+                        tab: parsedGroup.tang ? 'floor' : 'day',
+                        floor: parsedGroup.tang,
+                      });
+                    }}
+                    style={({ pressed }) => [
+                      styles.groupManageBtn,
+                      pressed && styles.groupHeaderPressed,
+                    ]}
+                  >
+                    <SymbolView
+                      name={{ ios: 'pencil', android: 'edit', web: 'edit' }}
+                      size={15}
+                      tintColor={color.primary}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
             );
           }
 
@@ -1110,15 +1182,18 @@ export default function RoomsScreen() {
         }}
       />
 
-      {renameDayOpen && hierarchy.days.length > 0 ? (
+      {zoneModalContext !== null && hierarchy.days.length > 0 ? (
         <RenameDayModal
           maNhaTro={activeHouseId}
           days={hierarchy.days}
-          initialDay={hierarchy.selectedDay ?? hierarchy.days[0]!}
+          initialDay={zoneModalContext.day}
+          initialTab={zoneModalContext.tab}
+          initialFloor={zoneModalContext.floor}
+          rooms={visibleRooms}
           sampleRoomsByDay={sampleRoomsByDay}
-          onCancel={() => setRenameDayOpen(false)}
+          onCancel={() => setZoneModalContext(null)}
           onSaved={(res) => {
-            setRenameDayOpen(false);
+            setZoneModalContext(null);
             setCollapsedZonesState((prev) => {
               if (prev.houseId !== activeHouseId) return prev;
               return {
@@ -1146,6 +1221,63 @@ export default function RoomsScreen() {
                 ? `Đã cập nhật "${res.tenDayMoi}" và đổi tên ${res.soPhongDoiTen} phòng.`
                 : `Đã đổi tên dãy thành "${res.tenDayMoi}" (${res.soPhongCapNhat} phòng).`,
             );
+            void refreshHouses?.();
+            if (nextKhuDayFilter !== khuDayFilter) {
+              setFilterState((prev) => ({
+                ...prev,
+                houseId: activeHouseId,
+                khuDay: nextKhuDayFilter,
+              }));
+            } else {
+              retry();
+            }
+          }}
+          onFloorRenamed={(res) => {
+            setZoneModalContext(null);
+            const oldZone = `${res.tenDay}${KHU_DAY_TANG_SEPARATOR}${res.tenTangCu}`;
+            const newZone = `${res.tenDay}${KHU_DAY_TANG_SEPARATOR}${res.tenTangMoi}`;
+            setCollapsedZonesState((prev) => {
+              if (prev.houseId !== activeHouseId) return prev;
+              return {
+                houseId: activeHouseId,
+                zones: prev.zones.map((z) => (z === oldZone ? newZone : z)),
+              };
+            });
+            const nextKhuDayFilter = khuDayFilter === oldZone ? newZone : khuDayFilter;
+            setStatusMessage(
+              `Đã đổi tên "${res.tenTangCu}" thành "${res.tenTangMoi}" (${res.soPhongCapNhat} phòng).`,
+            );
+            void refreshHouses?.();
+            if (nextKhuDayFilter !== khuDayFilter) {
+              setFilterState((prev) => ({
+                ...prev,
+                houseId: activeHouseId,
+                khuDay: nextKhuDayFilter,
+              }));
+            } else {
+              retry();
+            }
+          }}
+          onDeleted={(res) => {
+            setZoneModalContext(null);
+            const targetLabel =
+              res.scope === 'floor' && res.floor
+                ? `${res.day} · ${res.floor}`
+                : res.day;
+            setStatusMessage(`Đã xóa ${targetLabel} (${res.deletedCount} phòng).`);
+            let nextKhuDayFilter = khuDayFilter;
+            if (khuDayFilter) {
+              const parsed = parseKhuDay(khuDayFilter);
+              if (res.scope === 'day' && parsed.day === res.day) {
+                nextKhuDayFilter = undefined;
+              } else if (
+                res.scope === 'floor' &&
+                parsed.day === res.day &&
+                parsed.tang === res.floor
+              ) {
+                nextKhuDayFilter = res.day;
+              }
+            }
             void refreshHouses?.();
             if (nextKhuDayFilter !== khuDayFilter) {
               setFilterState((prev) => ({
@@ -1252,7 +1384,15 @@ const styles = StyleSheet.create({
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+  },
+  groupToggleBtn: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     paddingHorizontal: space.xs,
     paddingVertical: space.small,
     borderRadius: radius.sm,
@@ -1269,16 +1409,18 @@ const styles = StyleSheet.create({
     color: color.text,
     flex: 1,
   },
-  groupRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
   groupCount: {
     fontSize: 13,
     fontWeight: '600',
     color: color.subtle,
     fontVariant: ['tabular-nums'],
+  },
+  groupManageBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   roomCard: {
     padding: 14,

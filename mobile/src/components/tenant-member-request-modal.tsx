@@ -1,6 +1,6 @@
-import { HOP_DONG_CONFIG, LoaiYeuCauThanhVien } from '@lvtn/shared';
+import { HOP_DONG_CONFIG, LoaiYeuCauThanhVien, findDuplicateContractMember } from '@lvtn/shared';
 import { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import {
   Body,
@@ -28,6 +28,7 @@ export function TenantMemberRequestModal({
   maHopDong,
   mode,
   targetMember,
+  existingMembers = [],
   onClose,
   onSubmitted,
 }: {
@@ -35,6 +36,7 @@ export function TenantMemberRequestModal({
   maHopDong: number;
   mode: 'THEM' | 'SUA';
   targetMember: ThanhVienHopDongDto | null;
+  existingMembers?: ThanhVienHopDongDto[];
   onClose: () => void;
   onSubmitted: (yeuCau: YeuCauThanhVienDto) => void;
 }) {
@@ -45,6 +47,7 @@ export function TenantMemberRequestModal({
       maHopDong={maHopDong}
       mode={mode}
       targetMember={targetMember}
+      existingMembers={existingMembers}
       onClose={onClose}
       onSubmitted={onSubmitted}
     />
@@ -55,12 +58,14 @@ function TenantMemberRequestContent({
   maHopDong,
   mode,
   targetMember,
+  existingMembers,
   onClose,
   onSubmitted,
 }: {
   maHopDong: number;
   mode: 'THEM' | 'SUA';
   targetMember: ThanhVienHopDongDto | null;
+  existingMembers: ThanhVienHopDongDto[];
   onClose: () => void;
   onSubmitted: (yeuCau: YeuCauThanhVienDto) => void;
 }) {
@@ -103,6 +108,29 @@ function TenantMemberRequestContent({
       }
     }
 
+    const effectivePhone = hasLinkedAccount
+      ? (targetMember?.soDienThoai ?? null)
+      : (soDienThoai.trim() || null);
+    const otherActiveMembers = existingMembers.filter(
+      (tv) => tv.ngayRoi === null && (!isEdit || tv.maThanhVien !== targetMember.maThanhVien),
+    );
+    const duplicateMember = findDuplicateContractMember([
+      ...otherActiveMembers.map((tv) => ({
+        hoTen: tv.hoTen,
+        soDienThoai: tv.soDienThoai,
+        soGiayTo: tv.soGiayTo,
+      })),
+      {
+        hoTen: trimmedName,
+        soDienThoai: effectivePhone,
+        soGiayTo: soGiayTo.trim() || (isEdit ? targetMember.soGiayTo : null),
+      },
+    ]);
+    if (duplicateMember) {
+      setError(duplicateMember.message);
+      return;
+    }
+
     savingRef.current = true;
     setSaving(true);
     try {
@@ -110,9 +138,7 @@ function TenantMemberRequestContent({
         loaiYeuCau: isEdit ? LoaiYeuCauThanhVien.SUA : LoaiYeuCauThanhVien.THEM,
         ...(isEdit ? { maThanhVienMucTieu: targetMember.maThanhVien } : {}),
         hoTen: trimmedName,
-        soDienThoai: hasLinkedAccount
-          ? targetMember?.soDienThoai ?? null
-          : soDienThoai.trim() || null,
+        soDienThoai: effectivePhone,
         ngaySinh,
         soGiayTo: soGiayTo.trim() || null,
         queQuan: queQuan.trim() || null,
@@ -129,18 +155,11 @@ function TenantMemberRequestContent({
   return (
     <DialogModal
       maxWidth={460}
-      scrollable={false}
-      fixedLayout
       onRequestClose={() => {
         if (!saving) onClose();
       }}
     >
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
+      <View style={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>
           {isEdit ? 'Đề xuất sửa thông tin thành viên' : 'Đề xuất thêm thành viên ở cùng'}
         </Text>
@@ -214,16 +233,13 @@ function TenantMemberRequestContent({
           />
           <Button title="Hủy" variant="secondary" disabled={saving} onPress={onClose} />
         </View>
-      </ScrollView>
+      </View>
     </DialogModal>
   );
 }
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  scroll: {
-    maxHeight: 560,
-  },
   content: {
     gap: space.medium,
   },

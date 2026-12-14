@@ -1,6 +1,6 @@
 // SCR-41
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   Button,
@@ -154,8 +154,6 @@ function ReconcileTxContent({
   return (
     <DialogModal
       maxWidth={500}
-      scrollable={false}
-      fixedLayout
       dialogStyle={styles.dialogGap}
       onRequestClose={() => {
         if (!saving) onClose();
@@ -165,11 +163,7 @@ function ReconcileTxContent({
         Đối chiếu giao dịch ngân hàng
       </Text>
 
-              <ScrollView
-                style={styles.scroll}
-                contentContainerStyle={styles.scrollContent}
-                keyboardShouldPersistTaps="handled"
-              >
+              <View style={styles.scrollContent}>
                 <Card>
                   <KeyValueRow label="Số tiền nhận" value={formatVnd(tx.soTien)} />
                   <KeyValueRow label="Thời điểm NH" value={formatDateTimeVi(tx.thoiDiemGiaoDich)} />
@@ -297,7 +291,7 @@ function ReconcileTxContent({
                     </View>
                   )
                 ) : null}
-              </ScrollView>
+              </View>
 
               <FormError message={submitError} />
 
@@ -330,7 +324,6 @@ const { color, space } = theme;
 const styles = StyleSheet.create({
   dialogGap: { gap: space.small },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
-  scroll: { flexGrow: 0, maxHeight: 430 },
   scrollContent: { gap: space.small, paddingVertical: 4 },
   memoLabel: { fontSize: 13, color: color.muted, marginTop: 4 },
   memoText: { fontSize: 14, color: color.text, fontWeight: '600' },

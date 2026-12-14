@@ -1,4 +1,5 @@
 import {
+  LoaiDoiTuongNhatKy,
   LoaiKhoan,
   LoaiPhieu,
   TrangThaiHopDong,
@@ -8,13 +9,17 @@ import {
 } from '@lvtn/shared';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
+import { AuditLogModal } from '@/components/audit-log-modal';
 import HopDongDetailScreen from '@/app/(app)/hop-dong/[maHopDong]/index';
+import SuaHopDongScreen from '@/app/(app)/hop-dong/[maHopDong]/sua';
 import InvoiceDetailScreen from '@/app/(app)/thu-phi/phieu/[maPhieu]';
 import type { PhieuDetailDto } from '@/lib/billing-api';
 import type { HopDongDetailDto } from '@/lib/contract-api';
 
 const mockRequest = jest.fn();
 const mockGetHopDongDetail = jest.fn();
+const mockUpdateHopDong = jest.fn();
+const mockListDichVu = jest.fn();
 const mockGetPhieuDetail = jest.fn();
 const mockListChiSoByHopDong = jest.fn();
 const mockSendDebtReminder = jest.fn();
@@ -59,6 +64,15 @@ jest.mock('@/lib/contract-api', () => {
   return {
     ...actual,
     getHopDongDetail: (...args: unknown[]) => mockGetHopDongDetail(...args),
+    updateHopDong: (...args: unknown[]) => mockUpdateHopDong(...args),
+  };
+});
+
+jest.mock('@/lib/property-api', () => {
+  const actual = jest.requireActual('@/lib/property-api');
+  return {
+    ...actual,
+    listDichVu: (...args: unknown[]) => mockListDichVu(...args),
   };
 });
 
@@ -345,5 +359,70 @@ describe('SCR-27 room label & SCR-34 first-month metered service banner', () => 
     });
     expect(screen.getByText('PBP000016')).toBeTruthy();
     expect(screen.getByText('0 đ · Đã đủ')).toBeTruthy();
+  });
+
+  test('SCR-28 bắt buộc nhập lý do cập nhật hợp đồng và chặn trùng thành viên ở giao diện', async () => {
+    mockRole = VaiTro.CHU_TRO;
+    mockParams = { maHopDong: '12' };
+    mockGetHopDongDetail.mockResolvedValue(buildContractDetail('CHU_TRO'));
+    mockListDichVu.mockResolvedValue({ danhSach: [] });
+    mockUpdateHopDong.mockResolvedValue({ hopDong: buildContractDetail('CHU_TRO'), ketQuaTaiKhoan: [] });
+
+    await render(<SuaHopDongScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Lý do cập nhật hợp đồng *')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('Lưu cập nhật hợp đồng'));
+    expect(screen.getByText('Vui lòng nhập lý do cập nhật hợp đồng.')).toBeTruthy();
+    expect(mockUpdateHopDong).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(
+      screen.getByLabelText('Lý do cập nhật hợp đồng *'),
+      'Cập nhật thông tin',
+    );
+    await fireEvent.press(screen.getByText('+ Thêm thành viên mới'));
+    const nameInputs = screen.getAllByLabelText('Họ và tên *');
+    await fireEvent.changeText(nameInputs[nameInputs.length - 1]!, '  nguyễn   minh tuấn ');
+    await fireEvent.changeText(screen.getByLabelText('Số điện thoại (tùy chọn)'), '0911 111 111');
+    await fireEvent.press(screen.getByText('Lưu cập nhật hợp đồng'));
+
+    expect(screen.getByText(/Số điện thoại "0911111111" bị trùng/i)).toBeTruthy();
+    expect(mockUpdateHopDong).not.toHaveBeenCalled();
+  });
+
+  test('SCR-62 AuditLogModal hiển thị chuyển đổi giữa ngày kết thúc và Không thời hạn', async () => {
+    await render(
+      <AuditLogModal
+        visible
+        onClose={jest.fn()}
+        logs={[
+          {
+            maNhatKy: 1,
+            maTaiKhoan: 1,
+            tenNguoiThucHien: 'Nguyễn Văn Sang',
+            loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
+            lyDo: 'Chuyển sang không thời hạn',
+            duLieuTruoc: { ngayKetThuc: '2027-12-05' },
+            duLieuSau: { ngayKetThuc: null },
+            ngayTao: '2026-12-13T08:00:00.000Z',
+          },
+          {
+            maNhatKy: 2,
+            maTaiKhoan: 1,
+            tenNguoiThucHien: 'Nguyễn Văn Sang',
+            loaiDoiTuong: LoaiDoiTuongNhatKy.HOP_DONG,
+            lyDo: 'Chốt lại ngày kết thúc',
+            duLieuTruoc: { ngayKetThuc: null },
+            duLieuSau: { ngayKetThuc: '2028-12-05' },
+            ngayTao: '2026-12-13T09:00:00.000Z',
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('• Ngày kết thúc: 05/12/2027 -> Không thời hạn')).toBeTruthy();
+    expect(screen.getByText('• Ngày kết thúc: Không thời hạn -> 05/12/2028')).toBeTruthy();
   });
 });

@@ -1,3 +1,4 @@
+import { collapseSpaces, normalizeCompareText } from '@lvtn/shared';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -24,6 +25,7 @@ export interface NhaTroFormValues {
 
 export function NhaTroForm({
   initialValues,
+  existingHouseNames = [],
   submitLabel,
   cancelLabel = 'Hủy',
   busy = false,
@@ -33,6 +35,7 @@ export function NhaTroForm({
   onCancel,
 }: {
   initialValues?: Partial<NhaTroFormValues>;
+  existingHouseNames?: string[];
   submitLabel: string;
   cancelLabel?: string;
   busy?: boolean;
@@ -112,13 +115,21 @@ export function NhaTroForm({
       : undefined;
 
   function handleSave() {
-    const trimmedName = tenNhaTro.trim();
+    const trimmedName = collapseSpaces(tenNhaTro);
     const trimmedAddress = diaChi.trim();
     const ngayLap = parseStrictNonNegativeInt(ngayLapPhieuText);
     const hanThanhToan = parseStrictNonNegativeInt(hanThanhToanText);
 
     if (!trimmedName) {
       setLocalError('Vui lòng nhập tên nhà trọ.');
+      return;
+    }
+    const targetHouseKey = normalizeCompareText(trimmedName);
+    const dupHouse = existingHouseNames.find(
+      (name) => normalizeCompareText(name) === targetHouseKey,
+    );
+    if (dupHouse) {
+      setLocalError(`Bạn đã có nhà trọ mang tên "${dupHouse}".`);
       return;
     }
     if (!trimmedAddress) {

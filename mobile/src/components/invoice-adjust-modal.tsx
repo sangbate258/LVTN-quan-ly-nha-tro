@@ -3,7 +3,6 @@ import { BILLING_CONFIG, LoaiKhoan, LoaiPhieu, TrangThaiPhieuBaoPhi } from '@lvt
 import { useRef, useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -52,16 +51,23 @@ interface NewAdjustmentRow {
 
 function InvoiceAdjustContent({
   invoice,
+  initialPreset = null,
   onClose,
   onSaved,
 }: {
   invoice: PhieuDetailDto;
+  initialPreset?: 'FORFEIT_DEPOSIT' | null;
   onClose: () => void;
   onSaved: (updated: PhieuDetailDto) => void;
 }) {
   const { request } = useAuth();
   const isDraft = invoice.trangThai === TrangThaiPhieuBaoPhi.NHAP;
   const isLiquidation = invoice.loaiPhieu === LoaiPhieu.THANH_LY;
+  const depositForfeitAmount = isLiquidation
+    ? Math.abs(
+        invoice.chiTietPhieu.find((ct) => ct.loaiKhoan === LoaiKhoan.KHAU_TRU_COC)?.soTien ?? 0,
+      )
+    : 0;
 
   const [ghiChu, setGhiChu] = useState(invoice.ghiChu ?? '');
   const [overallReason, setOverallReason] = useState('');
@@ -79,8 +85,21 @@ function InvoiceAdjustContent({
       deleted: false,
     })),
   );
-  const [newAdjustments, setNewAdjustments] = useState<NewAdjustmentRow[]>([]);
-  const [nextTempId, setNextTempId] = useState(1);
+  const [newAdjustments, setNewAdjustments] = useState<NewAdjustmentRow[]>(() =>
+    initialPreset === 'FORFEIT_DEPOSIT' && depositForfeitAmount > 0
+      ? [
+          {
+            tempId: 1,
+            noiDung: 'Phạt mất cọc hợp đồng',
+            amountText: String(depositForfeitAmount),
+            lyDoDieuChinh: 'Khách vi phạm thỏa thuận hợp đồng, không hoàn trả tiền cọc',
+          },
+        ]
+      : [],
+  );
+  const [nextTempId, setNextTempId] = useState(() =>
+    initialPreset === 'FORFEIT_DEPOSIT' && depositForfeitAmount > 0 ? 2 : 1,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const savingRef = useRef(false);
@@ -104,13 +123,13 @@ function InvoiceAdjustContent({
     );
   }
 
-  function addAdjustmentRow(presetNoiDung = '', presetReason = '') {
+  function addAdjustmentRow(presetNoiDung = '', presetReason = '', presetAmount = '') {
     setNewAdjustments((prev) => [
       ...prev,
       {
         tempId: nextTempId,
         noiDung: presetNoiDung,
-        amountText: '',
+        amountText: presetAmount,
         lyDoDieuChinh: presetReason,
       },
     ]);
@@ -268,6 +287,10 @@ function InvoiceAdjustContent({
         setError(`Dòng điều chỉnh "${l.noiDung}" bắt buộc phải có lý do.`);
         return;
       }
+      if (parsed !== l.soTienMacDinh && !nextReason) {
+        setError(`Vui lòng nhập lý do khi thay đổi số tiền của "${l.noiDung}".`);
+        return;
+      }
       if (parsed !== l.soTienMacDinh || nextReason !== (orig?.lyDoDieuChinh ?? null)) {
         capNhatDong.push({
           maChiTiet: l.maChiTiet,
@@ -341,8 +364,6 @@ function InvoiceAdjustContent({
   return (
     <DialogModal
       maxWidth={500}
-      scrollable={false}
-      fixedLayout
       dialogStyle={styles.dialogGap}
       onRequestClose={() => {
         if (!saving) onClose();
@@ -362,11 +383,7 @@ function InvoiceAdjustContent({
               />
             ) : null}
 
-            <ScrollView
-              style={styles.scroll}
-              contentContainerStyle={styles.scrollContent}
-              keyboardShouldPersistTaps="handled"
-            >
+            <View style={styles.scrollContent}>
               <TextField
                 label="Ghi chú phiếu"
                 value={ghiChu}
@@ -426,7 +443,13 @@ function InvoiceAdjustContent({
                         />
                         {showLineReason ? (
                           <TextField
-                            label={isAdj ? 'Lý do điều chỉnh (bắt buộc)' : 'Lý do thay đổi (nếu có)'}
+                            label={
+                              isAdj
+                                ? 'Lý do điều chỉnh (bắt buộc)'
+                                : isDraft
+                                  ? 'Lý do thay đổi (tùy chọn)'
+                                  : 'Lý do thay đổi (bắt buộc)'
+                            }
                             editable={!saving}
                             value={line.reasonText}
                             onChangeText={(text) => updateLineField(line.maChiTiet, { reasonText: text })}
@@ -456,6 +479,24 @@ function InvoiceAdjustContent({
                 <View style={styles.presetWrap}>
                   {isLiquidation ? (
                     <>
+                      {depositForfeitAmount > 0 ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={saving}
+                          onPress={() =>
+                            addAdjustmentRow(
+                              'Phạt mất cọc hợp đồng',
+                              'Khách vi phạm thỏa thuận hợp đồng, không hoàn trả tiền cọc',
+                              String(depositForfeitAmount),
+                            )
+                          }
+                          style={styles.presetChip}
+                        >
+                          <Text style={styles.presetChipText}>
+                            {`+ Phạt mất cọc (${formatVnd(depositForfeitAmount)})`}
+                          </Text>
+                        </Pressable>
+                      ) : null}
                       <Pressable
                         accessibilityRole="button"
                         disabled={saving}
@@ -558,7 +599,7 @@ function InvoiceAdjustContent({
                 <Text style={styles.totalLabel}>Tổng dự kiến sau lưu:</Text>
                 <Text style={styles.totalValue}>{formatVnd(previewTotal)}</Text>
               </View>
-            </ScrollView>
+            </View>
 
             {!isDraft ? (
               <TextField
@@ -589,19 +630,22 @@ function InvoiceAdjustContent({
 export function InvoiceAdjustModal({
   visible,
   invoice,
+  initialPreset = null,
   onClose,
   onSaved,
 }: {
   visible: boolean;
   invoice: PhieuDetailDto | null;
+  initialPreset?: 'FORFEIT_DEPOSIT' | null;
   onClose: () => void;
   onSaved: (updated: PhieuDetailDto) => void;
 }) {
   if (!visible || !invoice) return null;
   return (
     <InvoiceAdjustContent
-      key={`${invoice.maPhieu}-${invoice.trangThai}-${invoice.chiTietPhieu.length}`}
+      key={`${invoice.maPhieu}-${invoice.trangThai}-${invoice.chiTietPhieu.length}-${initialPreset ?? 'none'}`}
       invoice={invoice}
+      initialPreset={initialPreset}
       onClose={onClose}
       onSaved={onSaved}
     />
@@ -612,7 +656,6 @@ const { color, space } = theme;
 const styles = StyleSheet.create({
   dialogGap: { gap: space.small },
   title: { fontSize: 22, fontWeight: '700', color: color.text },
-  scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { gap: space.small, paddingVertical: 4 },
   sectionLabel: { fontSize: 15, fontWeight: '700', color: color.text, marginTop: 4 },
   lineTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },

@@ -1,5 +1,11 @@
 // SCR-18
-import { CachTinhDichVu, LoaiDichVu, TrangThaiDichVu } from '@lvtn/shared';
+import {
+  CachTinhDichVu,
+  LoaiDichVu,
+  TrangThaiDichVu,
+  collapseSpaces,
+  normalizeServiceCompareKey,
+} from '@lvtn/shared';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -340,20 +346,75 @@ export default function AddDichVuScreen() {
     }
   }
 
+  function selectDraftItem(item: PendingServiceItem) {
+    clearErrors();
+    if (item.draftKind === 'dien') {
+      setActiveLoai(LoaiDichVu.DIEN);
+      return;
+    }
+    if (item.draftKind === 'nuoc') {
+      setActiveLoai(LoaiDichVu.NUOC);
+      return;
+    }
+    if (item.draftKind === 'khac-current') {
+      setActiveLoai(LoaiDichVu.KHAC);
+      return;
+    }
+    if (item.draftKind === 'khac-list' && item.khacId !== undefined) {
+      if ((trimmedKhacName && parsedKhac === null) || (!trimmedKhacName && parsedKhac !== null)) {
+        setActiveLoai(LoaiDichVu.KHAC);
+        setLocalError(
+          trimmedKhacName
+            ? `Vui lòng nhập đơn giá cho dịch vụ "${trimmedKhacName}" hoặc xóa tên nếu không tạo.`
+            : 'Vui lòng nhập tên cho dịch vụ khác đang nhập giá.',
+        );
+        return;
+      }
+
+      if (trimmedKhacName && parsedKhac !== null) {
+        const dupError = findDuplicateNameError(trimmedKhacName);
+        if (dupError) {
+          setActiveLoai(LoaiDichVu.KHAC);
+          setLocalError(dupError);
+          return;
+        }
+        const queuedId = nextKhacId;
+        setKhacList((prev) => [
+          ...prev.filter((row) => row.id !== item.khacId),
+          {
+            id: queuedId,
+            tenDichVu: trimmedKhacName,
+            cachTinh: khacMethod,
+            donGia: parsedKhac,
+          },
+        ]);
+        setNextKhacId((id) => id + 1);
+      } else {
+        setKhacList((prev) => prev.filter((row) => row.id !== item.khacId));
+      }
+
+      setKhacMethod(item.cachTinh);
+      setKhacName(item.tenDichVu ?? item.displayName);
+      setKhacPriceText(String(item.donGia));
+      setActiveLoai(LoaiDichVu.KHAC);
+    }
+  }
+
   function findDuplicateNameError(name: string): string | null {
-    const lower = name.trim().toLowerCase();
-    const matchedExisting = allExisting.find((x) => x.tenDichVu.trim().toLowerCase() === lower);
+    const cleanName = collapseSpaces(name);
+    const key = normalizeServiceCompareKey(cleanName);
+    const matchedExisting = allExisting.find((x) => normalizeServiceCompareKey(x.tenDichVu) === key);
     if (matchedExisting) {
       if (matchedExisting.trangThai === TrangThaiDichVu.NGUNG) {
         return `Dịch vụ "${matchedExisting.tenDichVu}" đang ở mục Ngừng sử dụng; bạn hãy bấm "Dùng lại" hoặc "Xóa" bản cũ đó trước.`;
       }
-      return `Dịch vụ "${name.trim()}" đã tồn tại trong nhà trọ.`;
+      return `Dịch vụ "${cleanName}" bị trùng với "${matchedExisting.tenDichVu}" đã tồn tại trong nhà trọ.`;
     }
     const dupDraft =
-      khacList.some((x) => x.tenDichVu.trim().toLowerCase() === lower) ||
-      (parsedDien !== null && lower === 'điện') ||
-      (parsedNuoc !== null && lower === 'nước');
-    return dupDraft ? `Dịch vụ "${name.trim()}" bị trùng trong danh sách chờ lưu.` : null;
+      khacList.some((x) => normalizeServiceCompareKey(x.tenDichVu) === key) ||
+      (parsedDien !== null && key === 'điện') ||
+      (parsedNuoc !== null && key === 'nước');
+    return dupDraft ? `Dịch vụ "${cleanName}" bị trùng trong danh sách chờ lưu.` : null;
   }
 
   function handleQueueKhac() {
@@ -688,26 +749,45 @@ export default function AddDichVuScreen() {
           {pendingItems.length > 0 ? (
             <Card tone="muted">
               <SectionHeader title={`Dịch vụ sẽ lưu (${pendingItems.length})`} />
-              {pendingItems.map((item) => (
-                <View key={item.key} style={styles.summaryRow}>
-                  <View style={styles.summaryInfo}>
-                    <Text style={styles.summaryTitle}>{item.displayName}</Text>
-                    <Text style={styles.summaryMeta}>
-                      {formatVnd(item.donGia)} / {item.donViTinh} · {CACH_TINH_LABEL[item.cachTinh]}
-                    </Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Bỏ ${item.displayName}`}
-                    hitSlop={6}
-                    disabled={busy}
-                    onPress={() => removeDraftItem(item)}
-                    style={({ pressed }) => [styles.removeBtn, pressed && styles.removeBtnPressed]}
+              {pendingItems.map((item) => {
+                const isEditing =
+                  (item.draftKind === 'dien' && effectiveActiveLoai === LoaiDichVu.DIEN) ||
+                  (item.draftKind === 'nuoc' && effectiveActiveLoai === LoaiDichVu.NUOC) ||
+                  (item.draftKind === 'khac-current' && effectiveActiveLoai === LoaiDichVu.KHAC);
+                return (
+                  <View
+                    key={item.key}
+                    style={[styles.summaryRow, isEditing && styles.summaryRowActive]}
                   >
-                    <Text style={styles.removeBtnText}>Bỏ</Text>
-                  </Pressable>
-                </View>
-              ))}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Chọn sửa ${item.displayName}`}
+                      accessibilityState={{ selected: isEditing }}
+                      disabled={busy}
+                      onPress={() => selectDraftItem(item)}
+                      style={({ pressed }) => [
+                        styles.summaryInfo,
+                        pressed && styles.summaryInfoPressed,
+                      ]}
+                    >
+                      <Text style={styles.summaryTitle}>{item.displayName}</Text>
+                      <Text style={styles.summaryMeta}>
+                        {formatVnd(item.donGia)} / {item.donViTinh} · {CACH_TINH_LABEL[item.cachTinh]}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Bỏ ${item.displayName}`}
+                      hitSlop={6}
+                      disabled={busy}
+                      onPress={() => removeDraftItem(item)}
+                      style={({ pressed }) => [styles.removeBtn, pressed && styles.removeBtnPressed]}
+                    >
+                      <Text style={styles.removeBtnText}>Bỏ</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
             </Card>
           ) : null}
 
@@ -776,9 +856,19 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: color.divider,
   },
+  summaryRowActive: {
+    backgroundColor: color.primarySoft,
+    borderRadius: radius.sm,
+    paddingHorizontal: space.small,
+  },
   summaryInfo: {
     flex: 1,
     gap: 2,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  summaryInfoPressed: {
+    opacity: 0.75,
   },
   summaryTitle: {
     fontSize: 14,

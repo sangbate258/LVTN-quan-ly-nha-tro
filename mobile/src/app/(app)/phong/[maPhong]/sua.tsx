@@ -1,5 +1,5 @@
 // SCR-23
-import { TrangThaiPhong } from '@lvtn/shared';
+import { TrangThaiPhong, collapseSpaces, normalizeCompareText } from '@lvtn/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -28,6 +28,7 @@ export default function EditPhongScreen() {
 
   const [room, setRoom] = useState<PhongDetailDto | null>(null);
   const [existingKhuDays, setExistingKhuDays] = useState<string[]>([]);
+  const [existingRoomNames, setExistingRoomNames] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -36,7 +37,13 @@ export default function EditPhongScreen() {
   const fetchDetail = useCallback(async () => {
     const detail = await getPhongDetail(request, maPhong);
     const roomsRes = await listPhong(request, detail.maNhaTro).catch(() => null);
-    return { detail, khuDayList: roomsRes?.khuDayList ?? [] };
+    return {
+      detail,
+      khuDayList: roomsRes?.khuDayList ?? [],
+      roomNames: (roomsRes?.danhSach ?? [])
+        .filter((r) => r.maPhong !== detail.maPhong)
+        .map((r) => r.tenPhong),
+    };
   }, [request, maPhong]);
 
   useEffect(() => {
@@ -47,6 +54,7 @@ export default function EditPhongScreen() {
         if (!active) return;
         setRoom(res.detail);
         setExistingKhuDays(res.khuDayList);
+        setExistingRoomNames(res.roomNames);
         setLoadError('');
       })
       .catch((err) => {
@@ -68,6 +76,7 @@ export default function EditPhongScreen() {
       .then((res) => {
         setRoom(res.detail);
         setExistingKhuDays(res.khuDayList);
+        setExistingRoomNames(res.roomNames);
       })
       .catch((err) => setLoadError(errorMessage(err)))
       .finally(() => setLoading(false));
@@ -106,6 +115,7 @@ export default function EditPhongScreen() {
         key={room.maPhong}
         room={room}
         existingKhuDays={existingKhuDays}
+        existingRoomNames={existingRoomNames}
         onCancel={() => router.back()}
         onSaved={() => router.back()}
       />
@@ -116,11 +126,13 @@ export default function EditPhongScreen() {
 function EditPhongForm({
   room,
   existingKhuDays,
+  existingRoomNames,
   onCancel,
   onSaved,
 }: {
   room: PhongDetailDto;
   existingKhuDays: string[];
+  existingRoomNames: string[];
   onCancel: () => void;
   onSaved: () => void;
 }) {
@@ -138,13 +150,21 @@ function EditPhongForm({
   const [localError, setLocalError] = useState('');
 
   function handleSave() {
-    const trimmedName = tenPhong.trim();
+    const trimmedName = collapseSpaces(tenPhong);
     if (!trimmedName) {
       setLocalError('Tên phòng không được để trống.');
       return;
     }
 
-    const trimmedKhuDay = khuDay.trim();
+    const dupRoom = existingRoomNames.find(
+      (n) => normalizeCompareText(n) === normalizeCompareText(trimmedName),
+    );
+    if (dupRoom) {
+      setLocalError(`Tên phòng "${dupRoom}" đã tồn tại trong nhà trọ.`);
+      return;
+    }
+
+    const trimmedKhuDay = collapseSpaces(khuDay);
     if (!trimmedKhuDay) {
       setLocalError('Vui lòng nhập khu hoặc dãy.');
       return;

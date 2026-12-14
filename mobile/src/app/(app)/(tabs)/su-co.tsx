@@ -16,6 +16,7 @@ import {
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateTimeVi, listHopDongKhachThue } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   BEN_CHIU_LABEL,
@@ -200,6 +201,22 @@ function LandlordSuCoTabScreen() {
     }, [fetchItems, houseLoading, scopeKey, selectedHouseId]),
   );
 
+  useLiveRefresh(
+    () => {
+      const reqId = ++reqIdRef.current;
+      const targetKey = scopeKey;
+      return fetchItems()
+        .then((list) => {
+          if (reqId !== reqIdRef.current) return;
+          setItems(list);
+          setLoadError('');
+          setSettledKey(targetKey);
+        })
+        .catch(() => undefined);
+    },
+    !houseLoading && selectedHouseId !== null && !loading && !refreshing,
+  );
+
   return (
     <Screen title="Sự cố nhà trọ" inTab refreshing={refreshing} onRefresh={handleRefresh}>
       {selectedHouse ? (
@@ -370,6 +387,23 @@ function TenantSuCoTabScreen() {
         active = false;
       };
     }, [fetchItems, statusFilter]),
+  );
+
+  useLiveRefresh(
+    () => {
+      const reqId = ++reqIdRef.current;
+      const targetKey = statusFilter;
+      return fetchItems()
+        .then((res) => {
+          if (reqId !== reqIdRef.current) return;
+          setItems(res.list);
+          setHasActiveContract(res.hasActive);
+          setLoadError('');
+          setSettledKey(targetKey);
+        })
+        .catch(() => undefined);
+    },
+    !loading && !refreshing,
   );
 
   return (

@@ -1,6 +1,14 @@
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import {
+  useEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -12,12 +20,14 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type ScrollViewInstance,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
+  type ViewInstance,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { formatVndByUnit, formatVndInput } from '@/lib/property-api';
 import { theme } from '@/lib/theme';
@@ -28,6 +38,57 @@ const webNoOutline: TextStyle | undefined =
   Platform.OS === 'web'
     ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
     : undefined;
+
+function useScrollFocusedInputIntoView(
+  scrollRef: RefObject<ScrollViewInstance | null>,
+  contentRef: RefObject<ViewInstance | null>,
+  scrollYRef: RefObject<number>,
+  enabled: boolean,
+) {
+  useEffect(() => {
+    if (!enabled || Platform.OS === 'web') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const sub = Keyboard.addListener('keyboardDidShow', (event) => {
+      const keyboardTopY = event.endCoordinates.screenY;
+      if (!Number.isFinite(keyboardTopY) || keyboardTopY <= 0) return;
+      if (timer) clearTimeout(timer);
+      // Chờ Android SOFT_INPUT_ADJUST_RESIZE / KeyboardAvoidingView cập nhật kích thước rồi mới cuộn ô đang nhập lên trên bàn phím.
+      timer = setTimeout(() => {
+        const scrollView = scrollRef.current;
+        const contentNode = contentRef.current;
+        const focused = TextInput.State.currentlyFocusedInput();
+        if (
+          !scrollView ||
+          !contentNode ||
+          !focused ||
+          typeof focused.measureLayout !== 'function' ||
+          typeof focused.measureInWindow !== 'function'
+        ) {
+          return;
+        }
+        focused.measureLayout(
+          contentNode,
+          () => {
+            focused.measureInWindow((_x, y, _w, h) => {
+              const overlap = y + h - (keyboardTopY - 24);
+              if (overlap > 0) {
+                scrollView.scrollTo({
+                  y: Math.max(0, scrollYRef.current + overlap),
+                  animated: true,
+                });
+              }
+            });
+          },
+          () => undefined,
+        );
+      }, 90);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      sub.remove();
+    };
+  }, [contentRef, enabled, scrollRef, scrollYRef]);
+}
 
 export function Screen({
   title,
@@ -56,8 +117,20 @@ export function Screen({
   onDismissStatus?: () => void;
 }>) {
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const contentMaxWidth = width >= 768 ? 680 : 460;
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
+  const contentRef = useRef<ViewInstance | null>(null);
+  const scrollYRef = useRef(0);
   const onDismissRef = useRef(onDismissStatus);
+
+  useScrollFocusedInputIntoView(scrollRef, contentRef, scrollYRef, scrollable);
+
+  const keyboardBehavior = Platform.OS === 'web' ? undefined : 'padding';
+  const keyboardVerticalOffset =
+    Platform.OS === 'web' || safeTop
+      ? 0
+      : insets.top + (Platform.OS === 'ios' ? 44 : 56);
   useEffect(() => {
     onDismissRef.current = onDismissStatus;
   }, [onDismissStatus]);
@@ -91,12 +164,19 @@ export function Screen({
     <SafeAreaView style={styles.safe} edges={edges}>
       <KeyboardAvoidingView
         style={styles.fill}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={keyboardBehavior}
+        keyboardVerticalOffset={keyboardVerticalOffset}
       >
         {scrollable ? (
           <ScrollView
+            ref={scrollRef}
             contentContainerStyle={[styles.scroll, centered && styles.scrollCentered]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            scrollEventThrottle={16}
+            onScroll={(e) => {
+              scrollYRef.current = e.nativeEvent.contentOffset.y;
+            }}
             refreshControl={
               onRefresh ? (
                 <RefreshControl
@@ -108,7 +188,7 @@ export function Screen({
               ) : undefined
             }
           >
-            <View style={[styles.content, { maxWidth: contentMaxWidth }]}>
+            <View ref={contentRef} style={[styles.content, { maxWidth: contentMaxWidth }]}>
               {headerBlock}
               {children}
             </View>
@@ -463,8 +543,19 @@ export function DialogModal({
   wrapHost?: (inner: ReactNode) => ReactNode;
   dialogStyle?: StyleProp<ViewStyle>;
 }>) {
+  const dialogScrollRef = useRef<ScrollViewInstance | null>(null);
+  const dialogCardRef = useRef<ViewInstance | null>(null);
+  const dialogScrollYRef = useRef(0);
+  useScrollFocusedInputIntoView(
+    dialogScrollRef,
+    dialogCardRef,
+    dialogScrollYRef,
+    visible && scrollable && avoidKeyboard,
+  );
+
   const card = (
     <View
+      ref={dialogCardRef}
       accessibilityViewIsModal
       style={[
         styles.dialogCard,
@@ -478,23 +569,30 @@ export function DialogModal({
   );
 
   const innerBody = scrollable ? (
-    <ScrollView contentContainerStyle={styles.dialogCenter} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      ref={dialogScrollRef}
+      contentContainerStyle={styles.dialogCenter}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      scrollEventThrottle={16}
+      onScroll={(e) => {
+        dialogScrollYRef.current = e.nativeEvent.contentOffset.y;
+      }}
+    >
       {card}
     </ScrollView>
   ) : (
     <View style={styles.dialogFixedCenter}>{card}</View>
   );
 
-  const keyboardWrapped = avoidKeyboard ? (
-    <KeyboardAvoidingView
-      style={styles.fill}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      {innerBody}
-    </KeyboardAvoidingView>
-  ) : (
-    innerBody
-  );
+  const keyboardWrapped =
+    avoidKeyboard && Platform.OS === 'ios' ? (
+      <KeyboardAvoidingView style={styles.fill} behavior="padding">
+        {innerBody}
+      </KeyboardAvoidingView>
+    ) : (
+      innerBody
+    );
 
   return (
     <Modal

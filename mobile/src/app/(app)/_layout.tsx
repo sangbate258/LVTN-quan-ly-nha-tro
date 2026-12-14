@@ -3,6 +3,7 @@ import { Stack } from 'expo-router/stack';
 
 import { theme } from '@/components/auth-ui';
 import { useAuth } from '@/lib/auth';
+import { useLiveSyncEngine } from '@/lib/live-sync';
 import { NhaTroProvider } from '@/lib/nha-tro-context';
 
 export const unstable_settings = { initialRouteName: '(tabs)' };
@@ -10,6 +11,7 @@ export const unstable_settings = { initialRouteName: '(tabs)' };
 export default function SignedInLayout() {
   const { session } = useAuth();
   const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
+  useLiveSyncEngine();
 
   return (
     <NhaTroProvider>

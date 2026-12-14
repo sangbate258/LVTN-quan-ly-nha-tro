@@ -1,8 +1,11 @@
 import { createContext, type Dispatch, type PropsWithChildren, type SetStateAction, useCallback, useContext, useEffect, useState } from 'react';
 
-import { ApiError, createSessionClient, errorMessage, type LoginResult, type OtpRequired, type Session } from './api';
+import { createSessionClient, errorMessage, isApiError, type LoginResult, type OtpRequired, type Session } from './api';
 import { persistSession, readRefreshToken } from './auth-storage';
+import { installNativeImageUploader } from './native-upload';
 import { registerDevicePushToken } from './push-notifications';
+
+installNativeImageUploader();
 
 export type OtpChallenge = OtpRequired & {
   soDienThoai: string;
@@ -58,15 +61,31 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }));
 
   const checkStoredSession = useCallback(async () => {
-    try {
+    const tryRefresh = async () => {
       const refreshToken = await readRefreshToken();
       if (refreshToken) await client.refresh(refreshToken);
-    } catch (error) {
-      if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) {
-        return errorMessage(error);
+    };
+
+    try {
+      await tryRefresh();
+      return '';
+    } catch (firstError) {
+      const isTransient =
+        !isApiError(firstError) || firstError.status === 0 || firstError.status >= 500;
+      if (!isTransient) {
+        return firstError.status === 401 || firstError.status === 403 ? '' : errorMessage(firstError);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      try {
+        await tryRefresh();
+        return '';
+      } catch (retryError) {
+        if (isApiError(retryError) && (retryError.status === 401 || retryError.status === 403)) {
+          return '';
+        }
+        return errorMessage(retryError);
       }
     }
-    return '';
   }, [client]);
 
   useEffect(() => {

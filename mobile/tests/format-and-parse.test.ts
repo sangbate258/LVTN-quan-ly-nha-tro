@@ -1,4 +1,15 @@
-import { CachTinhDichVu, extractMaPhieuFromContent, formatMaThamChieu, LoaiDichVu } from '@lvtn/shared';
+import {
+  CachTinhDichVu,
+  collapseSpaces,
+  extractMaPhieuFromContent,
+  findDuplicateContractMember,
+  formatMaThamChieu,
+  LoaiDichVu,
+  normalizeCompareText,
+  normalizeIdentityCode,
+  normalizeServiceCompareKey,
+  taoDanhSachPhongTheoDayTang,
+} from '@lvtn/shared';
 
 import {
   defaultServiceUnit,
@@ -7,8 +18,10 @@ import {
   formatVnd,
   formatVndByUnit,
   formatVndInput,
+  normalizeCardHolderPreview,
   parseNonNegativeInt,
   parseStrictNonNegativeInt,
+  sanitizeCardHolderInput,
   taoTenPhong,
 } from '@/lib/property-api';
 
@@ -99,5 +112,73 @@ describe('formatUnitDisplay & tiền tệ / parser số nguyên', () => {
     expect(extractMaPhieuFromContent('pbp42')).toBe(42);
     expect(extractMaPhieuFromContent('XPBP000042')).toBeNull();
     expect(extractMaPhieuFromContent('PBP000000')).toBeNull();
+  });
+
+  test('taoDanhSachPhongTheoDayTang đánh số tăng nối tiếp qua từng tầng trong cùng dãy', () => {
+    expect(taoDanhSachPhongTheoDayTang(2, 0, 2)).toEqual([
+      { khuDay: 'Dãy A', tenPhong: 'A1' },
+      { khuDay: 'Dãy A', tenPhong: 'A2' },
+      { khuDay: 'Dãy B', tenPhong: 'B1' },
+      { khuDay: 'Dãy B', tenPhong: 'B2' },
+    ]);
+
+    expect(taoDanhSachPhongTheoDayTang(2, 1, 2)).toEqual([
+      { khuDay: 'Dãy A - Tầng trệt', tenPhong: 'A01' },
+      { khuDay: 'Dãy A - Tầng trệt', tenPhong: 'A02' },
+      { khuDay: 'Dãy A - Tầng 1', tenPhong: 'A03' },
+      { khuDay: 'Dãy A - Tầng 1', tenPhong: 'A04' },
+      { khuDay: 'Dãy B - Tầng trệt', tenPhong: 'B01' },
+      { khuDay: 'Dãy B - Tầng trệt', tenPhong: 'B02' },
+      { khuDay: 'Dãy B - Tầng 1', tenPhong: 'B03' },
+      { khuDay: 'Dãy B - Tầng 1', tenPhong: 'B04' },
+    ]);
+
+    expect(taoDanhSachPhongTheoDayTang(1, 2, 2).map((item) => item.tenPhong)).toEqual([
+      'A01',
+      'A02',
+      'A03',
+      'A04',
+      'A05',
+      'A06',
+    ]);
+  });
+
+  test('sanitizeCardHolderInput bỏ dấu tức thì khi gõ và giữ dấu cách đang nhập giữa các từ', () => {
+    expect(sanitizeCardHolderInput('Nguyễn Văn An')).toBe('NGUYEN VAN AN');
+    expect(sanitizeCardHolderInput('đỗ thị ')).toBe('DO THI ');
+    expect(sanitizeCardHolderInput('  Trần 123!@#  Lê ')).toBe('TRAN LE ');
+    expect(normalizeCardHolderPreview('đỗ thị ')).toBe('DO THI');
+  });
+
+  test('normalizeServiceCompareKey & findDuplicateContractMember phát hiện trùng thông minh', () => {
+    expect(collapseSpaces('  Dãy   A  ')).toBe('Dãy A');
+    expect(normalizeCompareText('  Wifi   5G ')).toBe('wifi 5g');
+    expect(normalizeServiceCompareKey('Wifi + Rác')).toBe('rác + wifi');
+    expect(normalizeServiceCompareKey('  rác ,  WIFI ')).toBe('rác + wifi');
+    expect(normalizeServiceCompareKey('Wifi và Rác')).toBe('rác + wifi');
+    expect(normalizeServiceCompareKey('Wifi')).toBe('wifi');
+    expect(normalizeIdentityCode(' 079-200 001.234 ')).toBe('079200001234');
+
+    // Cho phép hai thành viên ở ghép trùng họ tên khi không trùng SĐT / CCCD
+    expect(
+      findDuplicateContractMember([
+        { hoTen: 'Nguyễn  Văn C', soDienThoai: null, soGiayTo: null },
+        { hoTen: 'nguyễn văn c', soDienThoai: null, soGiayTo: null },
+      ]),
+    ).toBeNull();
+
+    expect(
+      findDuplicateContractMember([
+        { hoTen: 'Nguyễn Văn A', soDienThoai: '+84 901 234 567' },
+        { hoTen: 'Trần Văn B', soDienThoai: '0901.234.567' },
+      ])?.code,
+    ).toBe('TRUNG_SO_DIEN_THOAI_THANH_VIEN');
+
+    expect(
+      findDuplicateContractMember([
+        { hoTen: 'Nguyễn Văn A', soGiayTo: '079 090 000111' },
+        { hoTen: 'Trần Văn B', soGiayTo: '079-090-000111' },
+      ])?.code,
+    ).toBe('TRUNG_SO_GIAY_TO_THANH_VIEN');
   });
 });

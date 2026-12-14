@@ -9,11 +9,13 @@ import {
   TrangThaiDichVu,
   TrangThaiHopDong,
   TrangThaiPhieuBaoPhi,
+  collapseSpaces,
   formatTenPhongDisplay,
+  normalizeServiceCompareKey,
 } from '@lvtn/shared';
 import { Prisma, type DichVu } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
-import { toVnd } from '../../lib/money.js';
+import { formatVndPlain, toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
 import { compareNatural } from '../../lib/validation.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
@@ -276,14 +278,15 @@ async function assertUniqueDichVuNameInTx(
   targetName: string,
   excludeMaDichVu?: number,
 ): Promise<void> {
-  const dup = await tx.dichVu.findFirst({
+  const existing = await tx.dichVu.findMany({
     where: {
       maNhaTro,
-      tenDichVu: targetName,
       ...(excludeMaDichVu !== undefined ? { maDichVu: { not: excludeMaDichVu } } : {}),
     },
     select: { maDichVu: true, tenDichVu: true, trangThai: true },
   });
+  const targetKey = normalizeServiceCompareKey(targetName);
+  const dup = existing.find((row) => normalizeServiceCompareKey(row.tenDichVu) === targetKey);
   if (!dup) return;
 
   if (dup.trangThai === TrangThaiDichVu.NGUNG) {
@@ -297,7 +300,7 @@ async function assertUniqueDichVuNameInTx(
   throw new AppError(
     409,
     'TEN_DICH_VU_DA_TON_TAI',
-    `Dịch vụ "${targetName}" đã tồn tại trong nhà trọ.`,
+    `Dịch vụ "${collapseSpaces(targetName)}" bị trùng với dịch vụ "${dup.tenDichVu}" đã tồn tại trong nhà trọ.`,
   );
 }
 
@@ -671,9 +674,9 @@ export async function createDichVu(
   },
 ): Promise<DichVuDto> {
   await assertNhaTroOwnership(maNhaTro, maTaiKhoan);
-  const tenDichVu =
-    input.tenDichVu?.trim() ||
-    (input.loaiDichVu === LoaiDichVu.DIEN ? 'Điện' : 'Nước');
+  const tenDichVu = collapseSpaces(
+    input.tenDichVu?.trim() || (input.loaiDichVu === LoaiDichVu.DIEN ? 'Điện' : 'Nước'),
+  );
   const donViTinh = normalizeUnitForDb(input.loaiDichVu, input.cachTinh, input.donViTinh);
 
   try {
@@ -741,6 +744,18 @@ export async function updateDichVu(
 
       const loaiDichVu = current.loaiDichVu as LoaiDichVu;
       const nextCachTinh = (input.cachTinh ?? current.cachTinh) as CachTinhDichVu;
+      const oldGia = toVnd(current.donGia);
+      const priceOrMethodChanged =
+        (input.donGia !== undefined && input.donGia !== oldGia) ||
+        (input.cachTinh !== undefined && input.cachTinh !== current.cachTinh);
+
+      if (priceOrMethodChanged && !input.lyDo?.trim()) {
+        throw new AppError(
+          400,
+          'THIEU_LY_DO_DIEU_CHINH',
+          'Vui lòng nhập lý do khi thay đổi đơn giá hoặc cách tính dịch vụ.',
+        );
+      }
 
       if (loaiDichVu === LoaiDichVu.DIEN && nextCachTinh !== CachTinhDichVu.THEO_CHI_SO) {
         throw new AppError(
@@ -757,7 +772,8 @@ export async function updateDichVu(
         );
       }
 
-      const nextTen = input.tenDichVu !== undefined ? input.tenDichVu : current.tenDichVu;
+      const nextTen =
+        input.tenDichVu !== undefined ? collapseSpaces(input.tenDichVu) : current.tenDichVu;
 
       if (nextTen !== current.tenDichVu) {
         await assertUniqueDichVuNameInTx(tx, current.maNhaTro, nextTen, maDichVu);
@@ -817,6 +833,35 @@ export async function updateDichVu(
           updated,
           currentMeta.danhSachPhongDangApDung.map((r) => r.maHopDong),
         );
+      }
+
+      if (priceOrMethodChanged) {
+        const affectedContracts = await tx.hopDong.findMany({
+          where: {
+            trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+            dichVuHopDong: { some: { maDichVu } },
+            phieuBaoPhi: { none: { loaiPhieu: LoaiPhieu.THANH_LY } },
+          },
+          include: {
+            phong: { select: { tenPhong: true } },
+            thanhVien: { where: { ngayRoi: null }, select: { maTaiKhoan: true } },
+          },
+        });
+        for (const hd of affectedContracts) {
+          const recipientIds = hd.thanhVien
+            .map((tv) => tv.maTaiKhoan)
+            .filter((id): id is number => id !== null);
+          if (recipientIds.length === 0) continue;
+          const phongLower = formatTenPhongDisplay(hd.phong.tenPhong, false);
+          await createNotificationInTx(tx, {
+            maNhaTro: current.maNhaTro,
+            loaiThongBao: LoaiThongBao.HOP_DONG,
+            tieuDe: `Điều chỉnh giá dịch vụ "${updated.tenDichVu}"`,
+            noiDung: `Chủ trọ đã điều chỉnh dịch vụ "${updated.tenDichVu}" (${formatVndPlain(oldGia)}/${current.donViTinh} → ${formatVndPlain(toVnd(updated.donGia))}/${updated.donViTinh}), áp dụng cho ${phongLower} từ các phiếu báo phí lập sau. Lý do: ${input.lyDo}.`,
+            maDoiTuong: hd.maHopDong,
+            recipientAccountIds: recipientIds,
+          });
+        }
       }
 
       const meta = await getSingleDichVuMeta(maDichVu, tx);

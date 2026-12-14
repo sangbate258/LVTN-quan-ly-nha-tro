@@ -39,3 +39,11 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Project Guardrails (Expo Web & Android Expo Go)
+
+- **No nested buttons on Web:** Never nest `<Pressable>` or `<Button>` inside another `<Pressable>` or `<Card onPress={...}>` (causes `<button> cannot be a descendant of <button>` hydration errors). Wrap sibling actions in a `<View>`.
+- **Android Modal keyboard:** Inside `Modal` (`DialogModal`), enable `<KeyboardAvoidingView>` on iOS only (`Platform.OS === 'ios'`) to avoid double-resizing against Android `SOFT_INPUT_ADJUST_RESIZE`. Use a single outer `ScrollView` with `keyboardDismissMode="on-drag"` and `keyboardShouldPersistTaps="handled"`.
+- **Native image uploads:** Keep native multipart uploads routed through `expo-file-system` `File.upload` (`src/lib/native-upload.ts`, Web keeps `fetch` + `FormData`). Reject unsupported `mimeType` values (e.g. `image/gif`) in `resolveImageMeta` (`src/lib/api.ts`) instead of coercing them to `image/jpeg`.
+- **Fast Refresh error checks:** Use `isApiError(err)` from `@/lib/api` instead of `err instanceof ApiError`.
+- **Theme & lint hygiene:** Keep zero hardcoded hex colors outside `theme.ts`, do not use `Card` `tone="accent"` with dark body text (its background is `color.primary`), and pass `npx eslint src tests --max-warnings 0`.

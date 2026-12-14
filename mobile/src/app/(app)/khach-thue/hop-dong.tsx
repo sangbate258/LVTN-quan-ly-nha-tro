@@ -22,6 +22,7 @@ import {
   listHopDongKhachThue,
   type HopDongSummaryDto,
 } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 
 export default function KhachThueHopDongListScreen() {
@@ -62,6 +63,17 @@ export default function KhachThueHopDongListScreen() {
     }, [request]),
   );
 
+  useLiveRefresh(
+    () =>
+      listHopDongKhachThue(request)
+        .then((res) => {
+          setContracts(res.danhSach);
+          setLoadError('');
+        })
+        .catch(() => undefined),
+    !loading,
+  );
+
   const activeContracts = contracts.filter((c) => c.trangThai === TrangThaiHopDong.DANG_HIEU_LUC);
   const historyContracts = contracts.filter((c) => c.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC);
 
@@ -80,7 +92,7 @@ export default function KhachThueHopDongListScreen() {
         </View>
         <KeyValueRow
           label="Thời hạn"
-          value={`${formatDateVi(hd.ngayBatDau)} → ${formatDateVi(hd.ngayKetThuc)}`}
+          value={`${formatDateVi(hd.ngayBatDau)} → ${hd.ngayKetThuc ? formatDateVi(hd.ngayKetThuc) : 'Không thời hạn'}`}
         />
         <KeyValueRow label="Giá thuê" value={`${formatVnd(hd.giaThue)} / tháng`} />
         <KeyValueRow label="Tiền cọc" value={formatVnd(hd.tienCoc)} />

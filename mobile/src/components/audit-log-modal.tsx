@@ -118,10 +118,14 @@ function summarizeChanges(
 
   const lines: string[] = [];
 
-  const oldEnd = readString(before, 'ngayKetThuc');
-  const newEnd = readString(after, 'ngayKetThuc');
-  if (oldEnd && newEnd && oldEnd !== newEnd) {
-    lines.push(`Ngày kết thúc: ${formatDateVi(oldEnd)} -> ${formatDateVi(newEnd)}`);
+  if ('ngayKetThuc' in before || 'ngayKetThuc' in after) {
+    const oldEnd = readString(before, 'ngayKetThuc');
+    const newEnd = readString(after, 'ngayKetThuc');
+    if (oldEnd !== newEnd) {
+      const oldEndLabel = oldEnd ? formatDateVi(oldEnd) : 'Không thời hạn';
+      const newEndLabel = newEnd ? formatDateVi(newEnd) : 'Không thời hạn';
+      lines.push(`Ngày kết thúc: ${oldEndLabel} -> ${newEndLabel}`);
+    }
   }
 
   const oldRent = readNumber(before, 'giaThue');

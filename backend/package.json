@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "prisma generate && tsc",
-    "typecheck": "prisma generate && tsc --noEmit",
-    "test": "tsx --test --test-concurrency=1 tests/*.test.ts"
+    "typecheck": "prisma generate && tsc -p tsconfig.typecheck.json --noEmit",
+    "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
+    "qa": "tsx scripts/qa.ts"
   },
   "dependencies": {
     "@lvtn/shared": "*",

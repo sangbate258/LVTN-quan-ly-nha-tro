@@ -30,6 +30,7 @@ import { RevenueTrendChart } from '@/components/thong-ke/revenue-trend-chart';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateVi, todayIsoLocal } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   getDongTien,
@@ -62,7 +63,6 @@ function LandlordThongKeScreen() {
   const { request } = useAuth();
   const {
     houses = [],
-    selectedHouse,
     selectedHouseId,
     loading: houseLoading = false,
     error: houseError = '',
@@ -71,7 +71,7 @@ function LandlordThongKeScreen() {
   } = useNhaTro();
 
   const [activeTab, setActiveTab] = useState<StatsTab>('tong-quan');
-  const [scope, setScope] = useState<'SELECTED' | 'ALL'>('ALL');
+  const [filterHouseId, setFilterHouseId] = useState<number | null>(null);
   const [period, setPeriod] = useState<PeriodState>(() => createDefaultPeriodState());
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('ALL');
 
@@ -90,7 +90,10 @@ function LandlordThongKeScreen() {
   const ledgerReqIdRef = useRef(0);
 
   const bounds = resolvePeriodBounds(period);
-  const effectiveHouseId = scope === 'SELECTED' && selectedHouseId !== null ? selectedHouseId : null;
+  const effectiveHouseId =
+    filterHouseId !== null && houses.some((h) => h.maNhaTro === filterHouseId)
+      ? filterHouseId
+      : null;
   const overviewScopeKey = `${effectiveHouseId ?? 'ALL'}:${bounds.tuNgay ?? ''}:${bounds.denNgay ?? ''}`;
   const ledgerScopeKey = `${overviewScopeKey}:${ledgerFilter}`;
 
@@ -115,13 +118,13 @@ function LandlordThongKeScreen() {
   const visibleLedgerError = isLedgerStale ? '' : ledgerError;
 
   const loadOverview = useCallback(
-    async (opts?: { showRefreshing?: boolean }) => {
+    async (opts?: { showRefreshing?: boolean; silent?: boolean }) => {
       if (houses.length === 0) return;
       const reqId = ++overviewReqIdRef.current;
       const targetKey = overviewScopeKey;
-      setLoadError('');
+      if (!opts?.silent) setLoadError('');
       if (opts?.showRefreshing) setRefreshing(true);
-      else setLoading(true);
+      else if (!opts?.silent) setLoading(true);
       try {
         const res = await getThongKe(request, {
           maNhaTro: effectiveHouseId,
@@ -130,13 +133,16 @@ function LandlordThongKeScreen() {
         });
         if (reqId !== overviewReqIdRef.current) return;
         setData(res);
+        setLoadError('');
         setSettledKey(targetKey);
       } catch (err) {
         if (reqId !== overviewReqIdRef.current) return;
-        setLoadError(errorMessage(err));
-        setSettledKey(targetKey);
+        if (!opts?.silent) {
+          setLoadError(errorMessage(err));
+          setSettledKey(targetKey);
+        }
       } finally {
-        if (reqId === overviewReqIdRef.current) {
+        if (!opts?.silent && reqId === overviewReqIdRef.current) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -146,13 +152,13 @@ function LandlordThongKeScreen() {
   );
 
   const loadLedger = useCallback(
-    async (opts?: { showRefreshing?: boolean }) => {
+    async (opts?: { showRefreshing?: boolean; silent?: boolean }) => {
       if (houses.length === 0) return;
       const reqId = ++ledgerReqIdRef.current;
       const targetKey = ledgerScopeKey;
-      setLedgerError('');
+      if (!opts?.silent) setLedgerError('');
       if (opts?.showRefreshing) setRefreshing(true);
-      else setLedgerLoading(true);
+      else if (!opts?.silent) setLedgerLoading(true);
       try {
         const res = await getDongTien(request, {
           maNhaTro: effectiveHouseId,
@@ -162,13 +168,16 @@ function LandlordThongKeScreen() {
         });
         if (reqId !== ledgerReqIdRef.current) return;
         setLedgerData(res);
+        setLedgerError('');
         setLedgerSettledKey(targetKey);
       } catch (err) {
         if (reqId !== ledgerReqIdRef.current) return;
-        setLedgerError(errorMessage(err));
-        setLedgerSettledKey(targetKey);
+        if (!opts?.silent) {
+          setLedgerError(errorMessage(err));
+          setLedgerSettledKey(targetKey);
+        }
       } finally {
-        if (reqId === ledgerReqIdRef.current) {
+        if (!opts?.silent && reqId === ledgerReqIdRef.current) {
           setLedgerLoading(false);
           setRefreshing(false);
         }
@@ -205,6 +214,11 @@ function LandlordThongKeScreen() {
     }
   }, [activeTab, houseLoading, houses.length, loadLedger, loadOverview]);
 
+  useLiveRefresh(
+    () => (activeTab === 'tong-quan' ? loadOverview({ silent: true }) : loadLedger({ silent: true })),
+    !houseLoading && houses.length > 0 && !loading && !ledgerLoading && !refreshing,
+  );
+
   async function handleOpenLedgerItem(item: DongTienItemDto) {
     if (item.nguon === 'THANH_TOAN' || item.nguon === 'THANH_LY_COC') {
       router.push(`/thu-phi/phieu/${item.maDoiTuong}`);
@@ -218,6 +232,13 @@ function LandlordThongKeScreen() {
       await selectHouse(item.maNhaTro);
     }
     router.push('/thu-chi');
+  }
+
+  async function navigateInScope(target: Parameters<typeof router.push>[0]) {
+    if (effectiveHouseId !== null && effectiveHouseId !== selectedHouseId && selectHouse) {
+      await selectHouse(effectiveHouseId);
+    }
+    router.push(target);
   }
 
   const periodLabel = formatPeriodLabel(period);
@@ -281,16 +302,17 @@ function LandlordThongKeScreen() {
               <View style={styles.chipRow}>
                 <Chip
                   label="Tất cả nhà trọ"
-                  selected={scope === 'ALL' || selectedHouse === null}
-                  onPress={() => setScope('ALL')}
+                  selected={effectiveHouseId === null}
+                  onPress={() => setFilterHouseId(null)}
                 />
-                {selectedHouse ? (
+                {houses.map((house) => (
                   <Chip
-                    label={selectedHouse.tenNhaTro}
-                    selected={scope === 'SELECTED'}
-                    onPress={() => setScope('SELECTED')}
+                    key={house.maNhaTro}
+                    label={house.tenNhaTro}
+                    selected={effectiveHouseId === house.maNhaTro}
+                    onPress={() => setFilterHouseId(house.maNhaTro)}
                   />
-                ) : null}
+                ))}
               </View>
             ) : null}
 
@@ -337,7 +359,7 @@ function LandlordThongKeScreen() {
                       accessibilityRole="button"
                       accessibilityLabel="Xem công nợ phải thu"
                       onPress={() =>
-                        router.push({ pathname: '/thu-phi', params: { tab: 'cong-no' } })
+                        void navigateInScope({ pathname: '/thu-phi', params: { tab: 'cong-no' } })
                       }
                       style={({ pressed }) => [styles.kpiTile, pressed && styles.tilePressed]}
                     >
@@ -375,7 +397,7 @@ function LandlordThongKeScreen() {
                           title="Sổ thu chi khác"
                           variant="soft"
                           compact
-                          onPress={() => router.push('/thu-chi')}
+                          onPress={() => void navigateInScope('/thu-chi')}
                         />
                       }
                     />
@@ -407,7 +429,7 @@ function LandlordThongKeScreen() {
                     <Pressable
                       accessibilityRole="button"
                       onPress={() =>
-                        router.push({ pathname: '/thu-phi', params: { tab: 'cong-no' } })
+                        void navigateInScope({ pathname: '/thu-phi', params: { tab: 'cong-no' } })
                       }
                       style={({ pressed }) => [styles.drillRow, pressed && styles.tilePressed]}
                     >
@@ -431,7 +453,7 @@ function LandlordThongKeScreen() {
 
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() => router.push('/su-co')}
+                      onPress={() => void navigateInScope('/su-co')}
                       style={({ pressed }) => [styles.drillRow, pressed && styles.tilePressed]}
                     >
                       <View style={styles.drillText}>
@@ -449,7 +471,7 @@ function LandlordThongKeScreen() {
 
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() => router.push('/phong')}
+                      onPress={() => void navigateInScope('/phong')}
                       style={({ pressed }) => [styles.drillRow, pressed && styles.tilePressed]}
                     >
                       <View style={styles.drillText}>

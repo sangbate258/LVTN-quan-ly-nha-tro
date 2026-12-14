@@ -394,6 +394,7 @@ export default function DichVuListScreen() {
       <UpdatePriceModal
         service={editingService}
         activeRooms={currentRooms}
+        existingServices={currentServices}
         onCancel={() => setEditingService(null)}
         onSaved={async (updated) => {
           setEditingService(null);

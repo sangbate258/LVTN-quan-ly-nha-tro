@@ -210,9 +210,106 @@ describe('InvoiceAdjustModal validation & submission (RNTL)', () => {
       <InvoiceAdjustModal visible invoice={invoice} onClose={jest.fn()} onSaved={jest.fn()} />,
     );
 
-    expect(screen.queryByText('Lý do thay đổi (nếu có)')).toBeNull();
+    expect(screen.queryByText('Lý do thay đổi (bắt buộc)')).toBeNull();
 
     await fireEvent.changeText(screen.getByDisplayValue('1.500.000'), '1200000');
-    expect(screen.getByText('Lý do thay đổi (nếu có)')).toBeTruthy();
+    expect(screen.getByText('Lý do thay đổi (bắt buộc)')).toBeTruthy();
+  });
+
+  test('nháp thanh lý dùng 1 ScrollView duy nhất, không bắt buộc lý do sửa dịch vụ và hỗ trợ nút điền nhanh Phạt mất cọc', async () => {
+    const draft: PhieuDetailDto = {
+      ...createIssuedInvoice(),
+      maPhieu: 99,
+      loaiPhieu: LoaiPhieu.THANH_LY,
+      trangThai: TrangThaiPhieuBaoPhi.NHAP,
+      tongTien: -1500,
+      soConThieu: 0,
+      chiTietPhieu: [
+        {
+          maChiTiet: 201,
+          maDichVu: 10,
+          maSuCo: null,
+          maChiSo: null,
+          chiSoCu: null,
+          chiSoMoi: null,
+          loaiKhoan: LoaiKhoan.DICH_VU,
+          cachTinh: null,
+          loaiDichVu: null,
+          donViTinh: 'phòng',
+          noiDung: 'Wifi',
+          soLuong: 1,
+          donGia: 500,
+          soTien: 500,
+          lyDoDieuChinh: null,
+          thieuChiSo: false,
+          hinhAnhCongTo: [],
+        },
+        {
+          maChiTiet: 202,
+          maDichVu: null,
+          maSuCo: null,
+          maChiSo: null,
+          chiSoCu: null,
+          chiSoMoi: null,
+          loaiKhoan: LoaiKhoan.KHAU_TRU_COC,
+          cachTinh: null,
+          loaiDichVu: null,
+          donViTinh: null,
+          noiDung: 'Khấu trừ tiền cọc',
+          soLuong: 1,
+          donGia: -2000,
+          soTien: -2000,
+          lyDoDieuChinh: null,
+          thieuChiSo: false,
+          hinhAnhCongTo: [],
+        },
+      ],
+    };
+    const updatedDraft: PhieuDetailDto = { ...draft, tongTien: 0, soConThieu: 0 };
+    mockUpdateDraftPhieu.mockResolvedValue(updatedDraft);
+    const onSaved = jest.fn();
+
+    const view = await render(
+      <InvoiceAdjustModal visible invoice={draft} onClose={jest.fn()} onSaved={onSaved} />,
+    );
+
+    const dragDismissScrolls = view.container.queryAll(
+      (node) => node.props.keyboardDismissMode === 'on-drag',
+    );
+    expect(dragDismissScrolls).toHaveLength(1);
+
+    await fireEvent.changeText(screen.getByDisplayValue('500'), '');
+    await fireEvent.press(screen.getByText('Lưu thay đổi'));
+    expect(screen.getByText('Số tiền của "Wifi" phải là số nguyên không âm.')).toBeTruthy();
+    expect(mockUpdateDraftPhieu).not.toHaveBeenCalled();
+
+    // Sửa về 0 đ trên phiếu nháp KHÔNG bắt buộc nhập lý do + bấm nút điền nhanh Phạt mất cọc
+    await fireEvent.changeText(screen.getByLabelText('Số tiền mới (đồng)'), '0');
+    expect(screen.getByLabelText('Lý do thay đổi (tùy chọn)')).toBeTruthy();
+    await fireEvent.press(screen.getByText('+ Phạt mất cọc (2.000 đ)'));
+    await fireEvent.press(screen.getByText('Lưu thay đổi'));
+
+    await waitFor(() => {
+      expect(mockUpdateDraftPhieu).toHaveBeenCalledWith(mockRequest, 99, {
+        ghiChu: null,
+        dichVuCapNhat: [
+          {
+            maChiTiet: 201,
+            soTien: 0,
+            lyDoDieuChinh: null,
+          },
+        ],
+        dieuChinhCapNhat: undefined,
+        dieuChinhThem: [
+          {
+            noiDung: 'Phạt mất cọc hợp đồng',
+            soTien: 2000,
+            lyDoDieuChinh: 'Khách vi phạm thỏa thuận hợp đồng, không hoàn trả tiền cọc',
+          },
+        ],
+        dieuChinhXoa: undefined,
+      });
+    });
+    expect(onSaved).toHaveBeenCalledWith(updatedDraft);
   });
 });

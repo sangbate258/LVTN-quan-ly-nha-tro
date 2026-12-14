@@ -1,5 +1,5 @@
 // SCR-21
-import { taoTenPhong } from '@lvtn/shared';
+import { collapseSpaces, normalizeCompareText, taoTenPhong } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -89,16 +89,16 @@ function suggestNextFloorName(existingFloors: string[]): string {
 function suggestNextRoomName(
   roomsInZone: PhongDto[],
   roomsInDay: PhongDto[],
-  floorLabel: string | null,
   allRooms: PhongDto[],
 ): string {
   const usedNames = new Set(allRooms.map((r) => r.tenPhong.trim().toLowerCase()));
+  const candidates = roomsInZone.length > 0 ? roomsInZone : roomsInDay;
 
   let bestPrefix = '';
   let bestDigits = '';
   let bestVal = -1n;
 
-  for (const r of roomsInZone) {
+  for (const r of candidates) {
     const match = r.tenPhong.trim().match(/^(.*?)([0-9]+)$/);
     if (!match?.[2]) continue;
     const val = BigInt(match[2]);
@@ -117,21 +117,6 @@ function suggestNextRoomName(
       candidateNum += 1n;
     }
     return `${bestPrefix}${String(bestVal + 1n).padStart(bestDigits.length, '0')}`;
-  }
-
-  // Tầng mới trong dãy đã có: suy luận tiền tố chữ của dãy (vd A -> A201)
-  if (floorLabel && roomsInDay.length > 0) {
-    const prefixes: string[] = [];
-    for (const r of roomsInDay) {
-      const m = r.tenPhong.trim().match(/^([A-Za-zÀ-ỹ]+[-_.]?)[0-9]+$/);
-      if (m?.[1]) prefixes.push(m[1]);
-    }
-    const prefix = pickMode(prefixes);
-    if (prefix) {
-      const floorNumMatch = floorLabel.match(/(\d+)/);
-      const base = floorNumMatch?.[1] ? `${prefix}${floorNumMatch[1]}01` : `${prefix}01`;
-      if (!usedNames.has(base.toLowerCase())) return base;
-    }
   }
 
   return '';
@@ -183,7 +168,7 @@ export default function AddPhongScreen() {
   const [dayChoice, setDayChoice] = useState<DayChoice>({ kind: 'unset' });
   const [customDay, setCustomDay] = useState('');
   const [floorChoice, setFloorChoice] = useState<FloorChoice>({ kind: 'unset' });
-  const [customFloor, setCustomFloor] = useState('');
+  const [newFloors, setNewFloors] = useState<string[]>([]);
 
   const [tenPhong, setTenPhong] = useState('');
   const [soLuongText, setSoLuongText] = useState('1');
@@ -213,7 +198,7 @@ export default function AddPhongScreen() {
       const t = touchedRef.current;
 
       if (!t.tenPhong) {
-        setTenPhong(suggestNextRoomName(roomsInZone, roomsInDay, floorVal, rooms));
+        setTenPhong(suggestNextRoomName(roomsInZone, roomsInDay, rooms));
       }
       if (!t.dienTich) {
         const poolAreas = pool
@@ -252,7 +237,7 @@ export default function AddPhongScreen() {
         setDayChoice({ kind: 'unset' });
         setCustomDay('');
         setFloorChoice({ kind: 'unset' });
-        setCustomFloor('');
+        setNewFloors([]);
         setTenPhong('');
         setSoLuongText('1');
         setDienTichText('');
@@ -340,11 +325,28 @@ export default function AddPhongScreen() {
 
   const parsedCount = soLuongText.trim() === '' ? 1 : parseStrictNonNegativeInt(soLuongText);
   const trimmedName = tenPhong.trim();
+  const floorCountForCreate =
+    floorChoice.kind === 'new' ? Math.max(1, newFloors.length) : 1;
+  const totalRoomCount = parsedCount !== null ? parsedCount * floorCountForCreate : null;
   const previewNames =
-    trimmedName && parsedCount !== null && parsedCount >= 1 && parsedCount <= 200
-      ? taoTenPhong(trimmedName, parsedCount)
+    trimmedName &&
+    totalRoomCount !== null &&
+    totalRoomCount >= 1 &&
+    totalRoomCount <= 200
+      ? taoTenPhong(collapseSpaces(trimmedName), totalRoomCount)
       : [];
   const tooLongName = previewNames.find((name) => name.length > 50);
+
+  const duplicateNewDay =
+    dayChoice.kind === 'new' && customDay.trim()
+      ? days.find((d) => normalizeCompareText(d) === normalizeCompareText(customDay)) ?? null
+      : null;
+
+  const duplicateRoomMatches = existingRooms
+    .filter((r) =>
+      previewNames.some((n) => normalizeCompareText(n) === normalizeCompareText(r.tenPhong)),
+    )
+    .map((r) => r.tenPhong);
 
   const areaChips = topDistinct(
     existingRooms.map((r) => r.dienTich).filter((v): v is number => v !== null),
@@ -371,7 +373,7 @@ export default function AddPhongScreen() {
     setDayChoice({ kind: 'existing', day });
     const floors = floorsByDay.get(day) ?? [];
     const hasUnfloored = unflooredDays.has(day);
-    setCustomFloor('');
+    setNewFloors([]);
     if (floors.length === 0) {
       setFloorChoice({ kind: 'none' });
       applySmartPrefill(day, null, existingRooms);
@@ -389,7 +391,7 @@ export default function AddPhongScreen() {
     if (localError) setLocalError('');
     setDayChoice({ kind: 'new' });
     setFloorChoice({ kind: 'none' });
-    setCustomFloor('');
+    setNewFloors([]);
     applySmartPrefill(customDay.trim(), null, existingRooms);
   }
 
@@ -397,7 +399,7 @@ export default function AddPhongScreen() {
     if (!selectedExistingDay) return;
     if (localError) setLocalError('');
     setFloorChoice({ kind: 'existing', floor });
-    setCustomFloor('');
+    setNewFloors([]);
     applySmartPrefill(selectedExistingDay, floor, existingRooms);
   }
 
@@ -405,7 +407,7 @@ export default function AddPhongScreen() {
     if (!selectedExistingDay) return;
     if (localError) setLocalError('');
     setFloorChoice({ kind: 'none' });
-    setCustomFloor('');
+    setNewFloors([]);
     applySmartPrefill(selectedExistingDay, null, existingRooms);
   }
 
@@ -413,21 +415,66 @@ export default function AddPhongScreen() {
     if (localError) setLocalError('');
     const suggestion = suggestNextFloorName(floorsForSelectedDay);
     setFloorChoice({ kind: 'new' });
-    setCustomFloor(suggestion);
+    setNewFloors([suggestion]);
     const activeDay =
       dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
     applySmartPrefill(activeDay, suggestion, existingRooms);
   }
 
-  function resolveKhuDayOrError(): string | null {
+  function addAnotherNewFloor() {
+    if (localError) setLocalError('');
+    if (newFloors.length >= 50) {
+      setLocalError('Chỉ có thể thêm tối đa 50 tầng mỗi lần.');
+      return;
+    }
+    const suggestion = suggestNextFloorName([
+      ...floorsForSelectedDay,
+      ...newFloors.map((f) => f.trim()).filter(Boolean),
+    ]);
+    setNewFloors((prev) => [...prev, suggestion]);
+  }
+
+  function updateNewFloor(index: number, val: string) {
+    if (localError) setLocalError('');
+    setNewFloors((prev) => prev.map((f, idx) => (idx === index ? val : f)));
+    if (index === 0) {
+      const activeDay =
+        dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
+      applySmartPrefill(activeDay, val.trim() || null, existingRooms);
+    }
+  }
+
+  function removeNewFloor(index: number) {
+    if (localError) setLocalError('');
+    if (newFloors.length <= 1) {
+      setFloorChoice({ kind: showExistingFloorRow ? 'unset' : 'none' });
+      setNewFloors([]);
+      const activeDay =
+        dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
+      applySmartPrefill(activeDay, null, existingRooms);
+      return;
+    }
+    setNewFloors((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function resolveZonesOrError(): string[] | null {
     let dayPart = '';
     if (dayChoice.kind === 'existing') {
       dayPart = dayChoice.day;
     } else if (dayChoice.kind === 'new' || isEmptyHouse) {
-      dayPart = customDay.trim();
+      dayPart = collapseSpaces(customDay);
       if (!dayPart) {
         setLocalError('Vui lòng nhập khu hoặc dãy.');
         return null;
+      }
+      if (!isEmptyHouse && days.length > 0) {
+        const dup = days.find((d) => normalizeCompareText(d) === normalizeCompareText(dayPart));
+        if (dup) {
+          setLocalError(
+            `Dãy "${dup}" đã tồn tại trong nhà trọ. Vui lòng chọn dãy đó ở phía trên hoặc đặt tên khác.`,
+          );
+          return null;
+        }
       }
     } else {
       setLocalError('Vui lòng chọn hoặc nhập khu / dãy.');
@@ -439,34 +486,61 @@ export default function AddPhongScreen() {
       return null;
     }
 
+    if (floorChoice.kind === 'new') {
+      const cleanedFloors = newFloors.map(collapseSpaces);
+      if (cleanedFloors.length === 0 || cleanedFloors.some((f) => !f)) {
+        setLocalError(
+          showExistingFloorRow || cleanedFloors.length > 1
+            ? 'Vui lòng nhập đầy đủ tên cho các tầng mới hoặc bấm Bỏ tầng trống.'
+            : 'Vui lòng nhập tên tầng hoặc chọn Bỏ tầng.',
+        );
+        return null;
+      }
+
+      const seenFloorKeys = new Set<string>();
+      const zones: string[] = [];
+      for (const floorPart of cleanedFloors) {
+        if (floorPart.includes(KHU_DAY_TANG_SEPARATOR)) {
+          setLocalError(`Tên tầng không được chứa chuỗi "${KHU_DAY_TANG_SEPARATOR}".`);
+          return null;
+        }
+        const key = normalizeCompareText(floorPart);
+        if (seenFloorKeys.has(key)) {
+          setLocalError(`Tên tầng "${floorPart}" đang bị trùng lặp trong danh sách thêm mới.`);
+          return null;
+        }
+        seenFloorKeys.add(key);
+
+        if (dayChoice.kind === 'existing') {
+          const existingMatch = floorsForSelectedDay.find(
+            (existing) => normalizeCompareText(existing) === key,
+          );
+          if (existingMatch) {
+            setLocalError(`Tầng "${existingMatch}" đã tồn tại trong "${dayPart}".`);
+            return null;
+          }
+        }
+
+        const combined = `${dayPart}${KHU_DAY_TANG_SEPARATOR}${floorPart}`;
+        if (combined.length > 50) {
+          setLocalError(`Khu hoặc dãy "${combined}" vượt quá 50 ký tự, vui lòng rút ngắn.`);
+          return null;
+        }
+        zones.push(combined);
+      }
+      return zones;
+    }
+
     let floorPart: string | null = null;
     if (showExistingFloorRow) {
       if (floorChoice.kind === 'existing') {
         floorPart = floorChoice.floor;
-      } else if (floorChoice.kind === 'new') {
-        floorPart = customFloor.trim();
-        if (!floorPart) {
-          setLocalError('Vui lòng nhập tên tầng mới.');
-          return null;
-        }
       } else if (floorChoice.kind === 'none' && hasUnflooredInSelectedDay) {
         floorPart = null;
       } else {
         setLocalError('Vui lòng chọn tầng cho dãy đã chọn.');
         return null;
       }
-    } else if (floorChoice.kind === 'new') {
-      const trimmedFloor = customFloor.trim();
-      if (!trimmedFloor) {
-        setLocalError('Vui lòng nhập tên tầng hoặc chọn Bỏ tầng.');
-        return null;
-      }
-      floorPart = trimmedFloor;
-    }
-
-    if (floorPart && floorPart.includes(KHU_DAY_TANG_SEPARATOR)) {
-      setLocalError(`Tên tầng không được chứa chuỗi "${KHU_DAY_TANG_SEPARATOR}".`);
-      return null;
     }
 
     const combined = floorPart
@@ -476,14 +550,14 @@ export default function AddPhongScreen() {
       setLocalError(`Khu hoặc dãy "${combined}" vượt quá 50 ký tự, vui lòng rút ngắn.`);
       return null;
     }
-    return combined;
+    return [combined];
   }
 
   function handleSave() {
     if (!selectedHouse) return;
 
-    const resolvedKhuDay = resolveKhuDayOrError();
-    if (!resolvedKhuDay) return;
+    const resolvedZones = resolveZonesOrError();
+    if (!resolvedZones || resolvedZones.length === 0) return;
 
     if (!trimmedName) {
       setLocalError('Vui lòng nhập tên phòng.');
@@ -494,8 +568,18 @@ export default function AddPhongScreen() {
       setLocalError('Số lượng phòng tạo phải là số nguyên từ 1 đến 200.');
       return;
     }
+    if (resolvedZones.length * soLuong > 200) {
+      setLocalError(
+        `Tổng số phòng tạo cùng lúc (${resolvedZones.length * soLuong}) vượt quá giới hạn 200 phòng.`,
+      );
+      return;
+    }
     if (tooLongName) {
       setLocalError(`Tên phòng "${tooLongName}" vượt quá 50 ký tự, vui lòng rút ngắn tên gốc.`);
+      return;
+    }
+    if (duplicateRoomMatches.length > 0) {
+      setLocalError(`Tên phòng đã tồn tại trong nhà trọ: ${duplicateRoomMatches.join(', ')}.`);
       return;
     }
 
@@ -523,8 +607,11 @@ export default function AddPhongScreen() {
     setLocalError('');
     void run(async () => {
       await createPhong(request, selectedHouse.maNhaTro, {
-        tenPhong: trimmedName,
-        khuDay: resolvedKhuDay,
+        tenPhong: collapseSpaces(trimmedName),
+        khuDay: resolvedZones[0]!,
+        ...(resolvedZones.length > 1 ? { danhSachKhuDay: resolvedZones } : {}),
+        ...(days.length > 0 && dayChoice.kind === 'new' ? { laDayMoi: true } : {}),
+        ...(floorChoice.kind === 'new' ? { laTangMoi: true } : {}),
         dienTich,
         soNguoiToiDa,
         giaThueNiemYet,
@@ -607,18 +694,26 @@ export default function AddPhongScreen() {
             />
           </ScrollView>
           {dayChoice.kind === 'new' ? (
-            <TextField
-              label="Tên dãy mới *"
-              autoCapitalize="words"
-              maxLength={50}
-              placeholder="Ví dụ: Dãy D, Khu Sau"
-              value={customDay}
-              onChangeText={(val) => {
-                setCustomDay(val);
-                if (localError) setLocalError('');
-              }}
-              editable={!busy}
-            />
+            <>
+              <TextField
+                label="Tên dãy mới *"
+                autoCapitalize="words"
+                maxLength={50}
+                placeholder="Ví dụ: Dãy D, Khu Sau"
+                value={customDay}
+                onChangeText={(val) => {
+                  setCustomDay(val);
+                  if (localError) setLocalError('');
+                }}
+                editable={!busy}
+              />
+              {duplicateNewDay ? (
+                <InfoBanner
+                  tone="warning"
+                  message={`Dãy "${duplicateNewDay}" đã tồn tại. Hãy bấm chọn chip "${duplicateNewDay}" ở trên hoặc đổi tên dãy khác.`}
+                />
+              ) : null}
+            </>
           ) : null}
         </View>
       )}
@@ -671,37 +766,51 @@ export default function AddPhongScreen() {
 
       {floorChoice.kind === 'new' ? (
         <View style={styles.newFloorWrap}>
-          <TextField
-            label={showExistingFloorRow ? 'Tên tầng mới *' : 'Tầng (tùy chọn)'}
-            autoCapitalize="words"
-            maxLength={40}
-            placeholder="Ví dụ: Tầng 2"
-            value={customFloor}
-            onChangeText={(val) => {
-              setCustomFloor(val);
-              if (localError) setLocalError('');
-              const activeDay =
-                dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
-              applySmartPrefill(activeDay, val.trim() || null, existingRooms);
-            }}
-            editable={!busy}
-          />
-          {!showExistingFloorRow ? (
-            <View style={styles.inlineFloorAction}>
+          {newFloors.map((floorVal, index) => (
+            <View key={`new-floor-${index}`} style={styles.newFloorItem}>
+              <TextField
+                label={
+                  newFloors.length > 1
+                    ? `Tên tầng ${index + 1} *`
+                    : showExistingFloorRow
+                      ? 'Tên tầng mới *'
+                      : 'Tầng (tùy chọn)'
+                }
+                autoCapitalize="words"
+                maxLength={40}
+                placeholder="Ví dụ: Tầng 2"
+                value={floorVal}
+                onChangeText={(val) => updateNewFloor(index, val)}
+                editable={!busy}
+              />
+              {newFloors.length > 1 ? (
+                <View style={styles.inlineFloorAction}>
+                  <Chip
+                    label={`Bỏ ${floorVal.trim() || `tầng ${index + 1}`}`}
+                    selected={false}
+                    disabled={busy}
+                    onPress={() => removeNewFloor(index)}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ))}
+          <View style={styles.chipRow}>
+            <Chip
+              label="+ Thêm tầng nữa"
+              selected={false}
+              disabled={busy}
+              onPress={addAnotherNewFloor}
+            />
+            {!showExistingFloorRow && newFloors.length === 1 ? (
               <Chip
                 label="Bỏ tầng"
                 selected={false}
                 disabled={busy}
-                onPress={() => {
-                  setFloorChoice({ kind: 'none' });
-                  setCustomFloor('');
-                  const activeDay =
-                    dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
-                  applySmartPrefill(activeDay, null, existingRooms);
-                }}
+                onPress={() => removeNewFloor(0)}
               />
-            </View>
-          ) : null}
+            ) : null}
+          </View>
         </View>
       ) : null}
 
@@ -719,7 +828,7 @@ export default function AddPhongScreen() {
         editable={!busy}
       />
       <TextField
-        label="Số lượng phòng cần tạo"
+        label={floorCountForCreate > 1 ? 'Số phòng mỗi tầng' : 'Số lượng phòng cần tạo'}
         keyboardType="number-pad"
         maxLength={3}
         placeholder="1"
@@ -733,7 +842,21 @@ export default function AddPhongScreen() {
           message={
             tooLongName
               ? `Tên phòng "${tooLongName}" vượt quá 50 ký tự, vui lòng rút ngắn tên gốc.`
-              : `Phòng sẽ được tạo từ ${previewNames[0]} đến ${previewNames[previewNames.length - 1]}`
+              : floorCountForCreate > 1 && parsedCount !== null
+                ? `Sẽ tạo ${previewNames.length} phòng cho ${floorCountForCreate} tầng: ${newFloors
+                    .map((fl, idx) => {
+                      const slice = previewNames.slice(
+                        idx * parsedCount,
+                        (idx + 1) * parsedCount,
+                      );
+                      const range =
+                        slice.length > 1
+                          ? `${slice[0]}–${slice[slice.length - 1]}`
+                          : (slice[0] ?? '');
+                      return `${fl.trim() || `Tầng ${idx + 1}`} (${range})`;
+                    })
+                    .join(', ')}`
+                : `Phòng sẽ được tạo từ ${previewNames[0]} đến ${previewNames[previewNames.length - 1]}`
           }
         />
       ) : null}
@@ -899,6 +1022,9 @@ const styles = StyleSheet.create({
   },
   newFloorWrap: {
     gap: theme.space.small,
+  },
+  newFloorItem: {
+    gap: theme.space.xs,
   },
   chipCaption: {
     fontSize: 13,

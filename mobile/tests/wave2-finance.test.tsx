@@ -322,6 +322,51 @@ describe('Đợt 2: Bộ lọc kỳ dùng chung, Thống kê nâng cao & Sổ Th
     expect(mockPush).toHaveBeenCalledWith('/su-co/77');
   });
 
+  test('ThongKeScreen hiển thị đủ tất cả nhà trọ trong Phạm vi & thời gian và đồng bộ nhà trọ khi điều hướng', async () => {
+    mockHouses = [
+      {
+        maNhaTro: 10,
+        tenNhaTro: 'Nhà trọ Bình An',
+        diaChi: '12 Nguyễn Văn Cừ',
+        ngayLapPhieu: 1,
+        soNgayHanThanhToan: 5,
+      },
+      {
+        maNhaTro: 20,
+        tenNhaTro: 'Khu Trọ Phụ QA',
+        diaChi: '45 Lý Thường Kiệt',
+        ngayLapPhieu: 10,
+        soNgayHanThanhToan: 5,
+      },
+    ];
+
+    await render(<ThongKeScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Tất cả nhà trọ')).toBeTruthy();
+      expect(screen.getByText('Nhà trọ Bình An')).toBeTruthy();
+      expect(screen.getByText('Khu Trọ Phụ QA')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('Khu Trọ Phụ QA'));
+    await waitFor(() => {
+      expect(mockGetThongKe).toHaveBeenCalledWith(mockRequest, {
+        maNhaTro: 20,
+        tuNgay: '2026-12-01',
+        denNgay: '2026-12-31',
+      });
+    });
+
+    await fireEvent.press(screen.getByLabelText('Xem công nợ phải thu'));
+    await waitFor(() => {
+      expect(mockSelectHouse).toHaveBeenCalledWith(20);
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: '/thu-phi',
+        params: { tab: 'cong-no' },
+      });
+    });
+  });
+
   test('ThuChiListScreen lọc kỳ, tìm kiếm tiếng Việt không dấu, gom theo ngày & AddThuChiModal điền gợi ý nhanh', async () => {
     await render(<ThuChiListScreen />);
 

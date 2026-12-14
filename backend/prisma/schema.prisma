@@ -163,10 +163,10 @@ model TaiKhoan {
 }
 
 model NhaTro {
-  maNhaTro           Int      @id @default(autoincrement())
+  maNhaTro           Int       @id @default(autoincrement())
   maTaiKhoan         Int
-  tenNhaTro          String   @db.VarChar(100)
-  diaChi             String   @db.VarChar(255)
+  tenNhaTro          String    @db.VarChar(100)
+  diaChi             String    @db.VarChar(255)
   ngayLapPhieu       Int      @db.TinyInt
   soNgayHanThanhToan Int
   ngayTao            DateTime @default(now()) @db.DateTime(0)
@@ -230,7 +230,7 @@ model HopDong {
   maHopDong         Int              @id @default(autoincrement())
   maPhong           Int
   ngayBatDau        DateTime         @db.Date
-  ngayKetThuc       DateTime         @db.Date
+  ngayKetThuc       DateTime?        @db.Date
   giaThue           Decimal          @db.Decimal(15, 0)
   tienCoc           Decimal          @db.Decimal(15, 0)
   ngayNhanCoc       DateTime?        @db.Date
@@ -313,12 +313,12 @@ model DichVuHopDong {
 }
 
 model ChiSoDienNuoc {
-  maChiSo       Int              @id @default(autoincrement())
-  maPhong       Int
-  maHopDong     Int?
-  loaiGhiNhan   LoaiGhiNhanChiSo
-  kyThang       String?          @db.Char(7)
-  ngayGhi       DateTime         @db.Date
+  maChiSo        Int              @id @default(autoincrement())
+  maPhong        Int
+  maHopDong      Int?
+  loaiGhiNhan    LoaiGhiNhanChiSo
+  kyThang        String?          @db.Char(7)
+  ngayGhi        DateTime         @db.Date
   chiSoDien     Int?
   chiSoNuoc     Int?
   hinhAnhDien   Json?
@@ -424,12 +424,12 @@ model GiaoDichNganHang {
 }
 
 model SuCo {
-  maSuCo        Int            @id @default(autoincrement())
-  maPhong       Int
-  maHopDong     Int?
-  maTaiKhoan    Int
-  moTa          String         @db.Text
-  trangThai     TrangThaiSuCo
+  maSuCo           Int            @id @default(autoincrement())
+  maPhong          Int
+  maHopDong        Int?
+  maTaiKhoan       Int
+  moTa             String         @db.Text
+  trangThai        TrangThaiSuCo
   nguyenNhan    String?        @db.Text
   ketQua        String?        @db.Text
   chiPhi        Decimal?       @db.Decimal(15, 0)

@@ -1217,7 +1217,7 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
       baseUrl,
       'PATCH',
       `/api/hop-dong/${maHopDong}`,
-      { chiSoBanDau: { chiSoDien: 105 } },
+      { chiSoBanDau: { chiSoDien: 105 }, lyDo: 'Thử sửa chỉ số điện đã khóa' },
       landlord.token,
     );
     assert.equal(editDienFail.status, 409);
@@ -1385,5 +1385,118 @@ describe('Nhóm C API tích hợp trên quan_ly_nha_tro_test', () => {
       (overBoundRes.data.error as Record<string, unknown>).code,
       'CHI_SO_LON_HON_KY_SAU',
     );
+  });
+
+  it('bắt buộc lý do khi cập nhật hợp đồng, hỗ trợ hợp đồng không thời hạn (ngayKetThuc = null), cho phép trùng họ tên và chặn trùng SĐT / CCCD', async () => {
+    const landlord = await createAccountWithToken('0955550001', 'Chủ Trọ HD Trùng', VaiTro.CHU_TRO);
+    const seed = await seedHouseWithRoomsAndServices(landlord.tk.maTaiKhoan);
+
+    const dupPhoneCreate = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${seed.phongTrong.maPhong}/hop-dong`,
+      {
+        ngayBatDau: '2026-10-01',
+        ngayKetThuc: null,
+        giaThue: 3_000_000,
+        tienCoc: 3_000_000,
+        dichVu: [{ maDichVu: seed.dvNuocCoDinh.maDichVu, soSuat: 1 }],
+        thanhVien: [
+          { hoTen: 'Nguyễn Văn An', soDienThoai: '0955550002', soGiayTo: '079200000111', laNguoiDungTen: true },
+          { hoTen: 'Trần Văn Nam', soDienThoai: '+84955550002', soGiayTo: '079200000222', laNguoiDungTen: false },
+        ],
+      },
+      landlord.token,
+    );
+    assert.equal(dupPhoneCreate.status, 400);
+    assert.equal((dupPhoneCreate.data.error as { code: string }).code, 'TRUNG_SO_DIEN_THOAI_THANH_VIEN');
+
+    const dupIdCreate = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${seed.phongTrong.maPhong}/hop-dong`,
+      {
+        ngayBatDau: '2026-10-01',
+        ngayKetThuc: '2027-09-30',
+        giaThue: 3_000_000,
+        tienCoc: 3_000_000,
+        dichVu: [{ maDichVu: seed.dvNuocCoDinh.maDichVu, soSuat: 1 }],
+        thanhVien: [
+          { hoTen: 'Nguyễn Văn An', soDienThoai: '0955550002', soGiayTo: '079200000111', laNguoiDungTen: true },
+          { hoTen: 'Trần Thị Bình', soDienThoai: '0955550003', soGiayTo: ' 079-200-000-111 ', laNguoiDungTen: false },
+        ],
+      },
+      landlord.token,
+    );
+    assert.equal(dupIdCreate.status, 400);
+    assert.equal((dupIdCreate.data.error as { code: string }).code, 'TRUNG_SO_GIAY_TO_THANH_VIEN');
+
+    const okCreate = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/phong/${seed.phongTrong.maPhong}/hop-dong`,
+      {
+        ngayBatDau: '2026-10-01',
+        ngayKetThuc: null,
+        giaThue: 3_000_000,
+        tienCoc: 3_000_000,
+        dichVu: [{ maDichVu: seed.dvNuocCoDinh.maDichVu, soSuat: 1 }],
+        thanhVien: [
+          { hoTen: 'Nguyễn Văn An', soDienThoai: '0955550002', soGiayTo: '079200000111', laNguoiDungTen: true },
+        ],
+      },
+      landlord.token,
+    );
+    assert.equal(okCreate.status, 201);
+    const hd = okCreate.data.hopDong as {
+      maHopDong: number;
+      ngayKetThuc: string | null;
+      thanhVien: Array<{ maThanhVien: number; maTaiKhoan: number }>;
+    };
+    assert.equal(hd.ngayKetThuc, null);
+    await prisma.taiKhoan.update({
+      where: { maTaiKhoan: hd.thanhVien[0]!.maTaiKhoan },
+      data: { daXacMinhSoDienThoai: true },
+    });
+    const tenantToken = signAccessToken(hd.thanhVien[0]!.maTaiKhoan, VaiTro.KHACH_THUE);
+
+    const missingReasonUpdate = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${hd.maHopDong}`,
+      { dieuKhoanKhac: 'Thiếu lý do' },
+      landlord.token,
+    );
+    assert.equal(missingReasonUpdate.status, 400);
+
+    // Hai thành viên ở ghép trùng họ tên (khác SĐT/không trùng CCCD) được phép lưu hợp lệ
+    const sameNameUpdate = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/hop-dong/${hd.maHopDong}`,
+      {
+        lyDo: 'Thêm bạn cùng phòng trùng tên',
+        xacNhanVuotSoNguoi: true,
+        thanhVienThem: [
+          { hoTen: 'NGUYỄN   VĂN AN', soDienThoai: '0955550004', laNguoiDungTen: false },
+        ],
+      },
+      landlord.token,
+    );
+    assert.equal(sameNameUpdate.status, 200);
+
+    const dupMemberRequest = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/hop-dong/${hd.maHopDong}/yeu-cau-thanh-vien`,
+      {
+        loaiYeuCau: 'THEM',
+        hoTen: 'Trần Văn C',
+        soGiayTo: '079 200 000 111',
+      },
+      tenantToken,
+    );
+    assert.equal(dupMemberRequest.status, 400);
+    assert.equal((dupMemberRequest.data.error as { code: string }).code, 'TRUNG_SO_GIAY_TO_THANH_VIEN');
   });
 });

@@ -1,5 +1,5 @@
 // SCR-30, SCR-31, SCR-33, SCR-38, SCR-40
-import { TrangThaiDoiChieu, VaiTro } from '@lvtn/shared';
+import { TrangThaiDoiChieu, TrangThaiPhieuBaoPhi, VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -54,6 +54,7 @@ import {
   type PendingTransferReportDto,
   type PhieuSummaryDto,
 } from '@/lib/billing-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import { formatTenPhongDisplay } from '@/lib/property-api';
 
@@ -64,6 +65,19 @@ function normalizeTab(raw?: string): ThuPhiTab {
     return raw;
   }
   return 'chi-so';
+}
+
+function countPendingChiSo(items: ChiSoListItemDto[]): number {
+  return items.filter((item) => !item.daChot).length;
+}
+
+function countPendingPhieuPhi(
+  items: PhieuSummaryDto[],
+  eligible: HopDongChuaCoPhieuDto[],
+): number {
+  return (
+    items.filter((item) => item.trangThai === TrangThaiPhieuBaoPhi.NHAP).length + eligible.length
+  );
 }
 
 export default function ThuPhiHubScreen() {
@@ -114,6 +128,12 @@ function LandlordBillingHub() {
   const [congNoHouseId, setCongNoHouseId] = useState<number | null>(null);
   const [pendingReports, setPendingReports] = useState<PendingTransferReportDto[]>([]);
   const [bankTxData, setBankTxData] = useState<BankTxListResponse | null>(null);
+  const [chiSoCount, setChiSoCount] = useState<number | null>(null);
+  const [chiSoCountScope, setChiSoCountScope] = useState('');
+  const [phieuPhiCount, setPhieuPhiCount] = useState<number | null>(null);
+  const [phieuPhiCountScope, setPhieuPhiCountScope] = useState('');
+  const [doiSoatCount, setDoiSoatCount] = useState<number | null>(null);
+  const [doiSoatHouseId, setDoiSoatHouseId] = useState<number | null>(null);
   const [settledKey, setSettledKey] = useState('');
   const reqIdRef = useRef(0);
   const creatingManualRef = useRef(false);
@@ -144,6 +164,9 @@ function LandlordBillingHub() {
   const currentKy = currentKyThangVN();
   const maxKy = activeTab === 'chi-so' ? currentKy : shiftKyThang(currentKy, 1);
   const effectiveKyThang = kyThang > maxKy ? maxKy : kyThang;
+  const chiSoKyThang = effectiveKyThang > currentKy ? currentKy : effectiveKyThang;
+  const chiSoBadgeScope = `${selectedHouseId ?? 'none'}:${chiSoKyThang}`;
+  const phieuPhiBadgeScope = `${selectedHouseId ?? 'none'}:${effectiveKyThang}`;
 
   const scopeKey = `${selectedHouseId ?? 'none'}:${activeTab}:${effectiveKyThang}:${doiChieuFilter}`;
   const isStale = selectedHouseId !== null && settledKey !== scopeKey;
@@ -154,7 +177,10 @@ function LandlordBillingHub() {
         ? false
         : loading || isStale;
   const visibleError = isStale ? '' : error;
+  const visibleChiSoCount = chiSoCountScope === chiSoBadgeScope ? chiSoCount : null;
+  const visiblePhieuPhiCount = phieuPhiCountScope === phieuPhiBadgeScope ? phieuPhiCount : null;
   const visibleCongNo = congNoHouseId === selectedHouseId ? congNoData : null;
+  const visibleDoiSoatCount = doiSoatHouseId === selectedHouseId ? doiSoatCount : null;
   const visibleChiSoItems = isStale ? [] : chiSoItems;
   const visiblePhieuItems = isStale ? [] : phieuItems;
   const visibleEligibleContracts = isStale ? [] : eligibleContracts;
@@ -163,17 +189,72 @@ function LandlordBillingHub() {
 
   const loadTabData = useCallback(async () => {
     if (selectedHouseId === null) return;
+    const fetchChiSoCount = () =>
+      listChiSo(request, selectedHouseId, chiSoKyThang)
+        .then((r) => countPendingChiSo(r.danhSach))
+        .catch(() => null);
+    const fetchPhieuPhiCount = () =>
+      listPhieuByNhaTro(request, selectedHouseId, { kyThang: effectiveKyThang })
+        .then((r) => countPendingPhieuPhi(r.danhSach, r.hopDongChuaCoPhieu))
+        .catch(() => null);
+    const fetchDoiSoatCount = () =>
+      Promise.all([
+        listPendingTransferReports(request, selectedHouseId),
+        listBankTransactions(request, TrangThaiDoiChieu.CAN_DOI_CHIEU),
+      ])
+        .then(
+          ([pendingSummary, bankSummary]) =>
+            pendingSummary.danhSach.length + bankSummary.demTrangThai.CAN_DOI_CHIEU,
+        )
+        .catch(() => null);
+
+    if (activeTab === 'doi-soat') {
+      const [pendingRes, bankRes, congNo, nextChiSoCount, nextPhieuPhiCount] = await Promise.all([
+        listPendingTransferReports(request, selectedHouseId),
+        listBankTransactions(request, doiChieuFilter),
+        listCongNo(request, selectedHouseId).catch(() => null),
+        fetchChiSoCount(),
+        fetchPhieuPhiCount(),
+      ]);
+      return {
+        houseId: selectedHouseId,
+        tab: 'doi-soat' as const,
+        pending: pendingRes.danhSach,
+        bank: bankRes,
+        congNo,
+        chiSoCount: nextChiSoCount,
+        chiSoBadgeScope,
+        phieuPhiCount: nextPhieuPhiCount,
+        phieuPhiBadgeScope,
+        doiSoatCount: pendingRes.danhSach.length + bankRes.demTrangThai.CAN_DOI_CHIEU,
+      };
+    }
+
     if (activeTab === 'chi-so') {
-      const [res, congNo] = await Promise.all([
+      const [res, congNo, nextPhieuPhiCount, nextDoiSoatCount] = await Promise.all([
         listChiSo(request, selectedHouseId, effectiveKyThang),
         listCongNo(request, selectedHouseId).catch(() => null),
+        fetchPhieuPhiCount(),
+        fetchDoiSoatCount(),
       ]);
-      return { houseId: selectedHouseId, tab: 'chi-so' as const, chiSo: res.danhSach, congNo };
+      return {
+        houseId: selectedHouseId,
+        tab: 'chi-so' as const,
+        chiSo: res.danhSach,
+        congNo,
+        chiSoCount: countPendingChiSo(res.danhSach),
+        chiSoBadgeScope,
+        phieuPhiCount: nextPhieuPhiCount,
+        phieuPhiBadgeScope,
+        doiSoatCount: nextDoiSoatCount,
+      };
     }
     if (activeTab === 'phieu-phi') {
-      const [res, congNo] = await Promise.all([
+      const [res, congNo, nextChiSoCount, nextDoiSoatCount] = await Promise.all([
         listPhieuByNhaTro(request, selectedHouseId, { kyThang: effectiveKyThang }),
         listCongNo(request, selectedHouseId).catch(() => null),
+        fetchChiSoCount(),
+        fetchDoiSoatCount(),
       ]);
       return {
         houseId: selectedHouseId,
@@ -181,30 +262,45 @@ function LandlordBillingHub() {
         phieu: res.danhSach,
         hopDongChuaCoPhieu: res.hopDongChuaCoPhieu,
         congNo,
+        chiSoCount: nextChiSoCount,
+        chiSoBadgeScope,
+        phieuPhiCount: countPendingPhieuPhi(res.danhSach, res.hopDongChuaCoPhieu),
+        phieuPhiBadgeScope,
+        doiSoatCount: nextDoiSoatCount,
       };
     }
-    if (activeTab === 'cong-no') {
-      const res = await listCongNo(request, selectedHouseId);
-      return { houseId: selectedHouseId, tab: 'cong-no' as const, congNo: res };
-    }
-    const [pendingRes, bankRes, congNo] = await Promise.all([
-      listPendingTransferReports(request, selectedHouseId),
-      listBankTransactions(request, doiChieuFilter),
-      listCongNo(request, selectedHouseId).catch(() => null),
+    const [res, nextChiSoCount, nextPhieuPhiCount, nextDoiSoatCount] = await Promise.all([
+      listCongNo(request, selectedHouseId),
+      fetchChiSoCount(),
+      fetchPhieuPhiCount(),
+      fetchDoiSoatCount(),
     ]);
     return {
       houseId: selectedHouseId,
-      tab: 'doi-soat' as const,
-      pending: pendingRes.danhSach,
-      bank: bankRes,
-      congNo,
+      tab: 'cong-no' as const,
+      congNo: res,
+      chiSoCount: nextChiSoCount,
+      chiSoBadgeScope,
+      phieuPhiCount: nextPhieuPhiCount,
+      phieuPhiBadgeScope,
+      doiSoatCount: nextDoiSoatCount,
     };
-  }, [activeTab, doiChieuFilter, effectiveKyThang, request, selectedHouseId]);
+  }, [
+    activeTab,
+    chiSoBadgeScope,
+    chiSoKyThang,
+    doiChieuFilter,
+    effectiveKyThang,
+    phieuPhiBadgeScope,
+    request,
+    selectedHouseId,
+  ]);
 
   const runTabLoad = useCallback(
     async (options?: {
       showLoading?: boolean;
       showRefreshing?: boolean;
+      silent?: boolean;
       notice?: string;
       resetReminded?: boolean;
       isActive?: () => boolean;
@@ -213,7 +309,7 @@ function LandlordBillingHub() {
       const targetKey = scopeKey;
       const reqId = ++reqIdRef.current;
       if (options?.notice) setStatusMessage(options.notice);
-      setError('');
+      if (!options?.silent) setError('');
       if (options?.showLoading) {
         setActionError('');
         setLoading(true);
@@ -231,6 +327,18 @@ function LandlordBillingHub() {
         if (res.congNo) {
           setCongNoData(res.congNo);
           setCongNoHouseId(res.houseId);
+        }
+        if (res.chiSoCount !== null) {
+          setChiSoCount(res.chiSoCount);
+          setChiSoCountScope(res.chiSoBadgeScope);
+        }
+        if (res.phieuPhiCount !== null) {
+          setPhieuPhiCount(res.phieuPhiCount);
+          setPhieuPhiCountScope(res.phieuPhiBadgeScope);
+        }
+        if (res.doiSoatCount !== null) {
+          setDoiSoatCount(res.doiSoatCount);
+          setDoiSoatHouseId(res.houseId);
         }
         if (res.tab === 'chi-so') {
           setChiSoItems(res.chiSo);
@@ -253,10 +361,16 @@ function LandlordBillingHub() {
         }
       } catch (err) {
         if ((options?.isActive && !options.isActive()) || reqId !== reqIdRef.current) return;
-        setError(errorMessage(err));
-        setSettledKey(targetKey);
+        if (!options?.silent) {
+          setError(errorMessage(err));
+          setSettledKey(targetKey);
+        }
       } finally {
-        if ((!options?.isActive || options.isActive()) && reqId === reqIdRef.current) {
+        if (
+          !options?.silent &&
+          (!options?.isActive || options.isActive()) &&
+          reqId === reqIdRef.current
+        ) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -282,6 +396,20 @@ function LandlordBillingHub() {
   const handleRefresh = useCallback(() => {
     void runTabLoad({ showRefreshing: true, resetReminded: true });
   }, [runTabLoad]);
+
+  useLiveRefresh(
+    () => runTabLoad({ silent: true }),
+    selectedHouseId !== null &&
+      !loading &&
+      !refreshing &&
+      !createModalOpen &&
+      !publishBatchOpen &&
+      cashTarget === null &&
+      remindTarget === null &&
+      !remindAllOpen &&
+      reviewTarget === null &&
+      reconcileTarget === null,
+  );
 
   function switchTab(nextTab: ThuPhiTab) {
     if (nextTab === activeTab) return;
@@ -504,13 +632,22 @@ function LandlordBillingHub() {
       >
         {(
           [
-            { key: 'chi-so', label: 'Chỉ số' },
-            { key: 'phieu-phi', label: 'Phiếu phí' },
+            {
+              key: 'chi-so',
+              label: `Chỉ số${visibleChiSoCount !== null ? ` (${visibleChiSoCount})` : ''}`,
+            },
+            {
+              key: 'phieu-phi',
+              label: `Phiếu phí${visiblePhieuPhiCount !== null ? ` (${visiblePhieuPhiCount})` : ''}`,
+            },
             {
               key: 'cong-no',
               label: `Công nợ${visibleCongNo ? ` (${visibleCongNo.soPhieuConNo})` : ''}`,
             },
-            { key: 'doi-soat', label: 'Đối soát' },
+            {
+              key: 'doi-soat',
+              label: `Đối soát${visibleDoiSoatCount !== null ? ` (${visibleDoiSoatCount})` : ''}`,
+            },
           ] as const
         ).map((item) => {
           const active = activeTab === item.key;
@@ -527,10 +664,7 @@ function LandlordBillingHub() {
                 pressed && !active && styles.segmentItemPressed,
               ]}
             >
-              <Text
-                numberOfLines={1}
-                style={[styles.segmentText, active && styles.segmentTextActive]}
-              >
+              <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
                 {item.label}
               </Text>
             </Pressable>
@@ -642,6 +776,13 @@ function LandlordBillingHub() {
           }}
           onOpenInvoice={(maPhieu) => router.push(`/thu-phi/phieu/${maPhieu}`)}
           onPressPublishBatch={() => setPublishBatchOpen(true)}
+          onOpenMissingMeterPeriod={() => {
+            setStatusMessage('');
+            setError('');
+            setActionError('');
+            setKyThang(shiftKyThang(effectiveKyThang, -1));
+            switchTab('chi-so');
+          }}
           publishingBatch={publishingBatch}
         />
       ) : null}
@@ -865,7 +1006,6 @@ const styles = StyleSheet.create({
   },
   segmentTextActive: {
     color: color.white,
-    fontWeight: '700',
   },
   monthBar: {
     flexDirection: 'row',

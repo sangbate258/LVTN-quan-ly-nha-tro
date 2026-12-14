@@ -25,6 +25,8 @@ Hai vai trò dùng chung một app: **Chủ trọ** và **Khách thuê**.
 - Mỗi task nhỏ, một mục tiêu, xong một phần chạy được rồi mới làm tiếp. Task giao cho Codex phải tự đủ ngữ cảnh: nêu mục đặc tả (số mục), file cần sửa, điều kiện hoàn thành và lệnh kiểm tra. Kết quả trả về gọn: file đã đổi, lệnh đã chạy, kết quả thật.
 - Giữ đơn giản: đoạn code không cần thiết là gánh nặng. Dùng lại cái đã có trong repo trước khi viết mới; xóa hẳn code chết, không comment lại. Chưa thấy cùng một mẫu lặp lại rõ ràng thì chép lặp còn hơn tạo abstraction sớm; abstraction sai thì gộp ngược về từng chỗ gọi rồi mới tách lại.
 - Claude (orchestrator) giữ luồng điều khiển: quyết định thứ tự việc, review từng kết quả bằng bằng chứng (test, typecheck, đọc diff), và dừng hỏi chủ dự án trước thao tác không đảo ngược được (sửa schema/migration, xóa file, push).
+- Phản biện trước khi làm lớn: khi có đề xuất đổi nghiệp vụ hoặc CSDL diện rộng (kể cả góp ý từ AI khác), phải phân tích rõ rủi ro thực tế (rác dữ liệu, lệch công thức kế toán/thống kê, khối lượng sửa báo cáo Word `LVTN.docx`) và đề xuất phương án gọn an toàn nhất trước khi sửa code hay schema.
+- Giao tiếp với chủ dự án (không chuyên code): giải thích bằng tiếng Việt bình dân, luôn nêu lý do đằng sau mỗi bước, tách rõ phần cần nhớ để trả lời hội đồng với phần không cần quan tâm; khi giải thích cấu trúc hoặc nghiệp vụ hiện tại phải kiểm tra bằng `codegraph` hoặc đọc code thật, không đoán.
 - Công cụ trong repo: `codegraph` (đã lập chỉ mục `.codegraph/`) để tìm symbol và luồng gọi trước khi grep; `rtk` rút gọn đầu ra lệnh shell. Codex không dùng plugin (bị chặn ở workspace), chỉ dùng skill. Codex chạy model `gpt-6.2-sol` với reasoning effort `high` (chủ dự án chỉ định).
 - Không tự commit, push, hay xóa file trừ khi task yêu cầu rõ.
 - Khi báo xong: nêu file đã đổi, lệnh kiểm tra đã chạy và kết quả thật (kể cả lỗi).
@@ -49,6 +51,8 @@ docs/             đặc tả (chỉ đọc)
 ## 4. Cơ sở dữ liệu
 
 - **Sửa `schema.prisma` phải có sự đồng ý của chủ dự án.** Mọi thay đổi đi qua migration (`prisma migrate dev`), không sửa database bằng tay, không dùng `db push`.
+- Không thêm cột, bảng hay giá trị enum "dự phòng cho đợt sau" vào `schema.prisma`; chỉ thêm khi tính năng dùng tới nó đã chốt chắc và triển khai ngay trong cùng task.
+- Mọi migration phải áp dụng đồng bộ lên **cả hai CSDL** (`quan_ly_nha_tro` và `quan_ly_nha_tro_test`; lưu ý file `.env` nằm ở thư mục gốc repo, không nằm trong `backend/`), sau đó xác nhận `npx prisma migrate dev` báo `Already in sync`.
 - Ràng buộc mà schema không thể hiện được nằm ở `backend/prisma/RANG_BUOC_SERVICE.md`; service phải kiểm tra.
 - Đặt tên **giữ đúng đặc tả** để bảng khớp với luận văn:
   - Model viết PascalCase từ tên bảng, map về tên bảng gốc: `model TaiKhoan { … @@map("TAIKHOAN") }`.
@@ -79,10 +83,12 @@ docs/             đặc tả (chỉ đọc)
 Chạy những lệnh liên quan tới phần đã sửa và báo kết quả:
 
 ```bash
-npm run typecheck --workspace backend     # prisma generate + tsc
-npm run typecheck --workspace mobile
+npm run typecheck --workspace backend     # prisma generate + tsc (gồm src, scripts, tests)
+npm run typecheck --workspace mobile      # luôn chạy lại sau khi tắt expo start trên Windows
 npm run typecheck --workspace @lvtn/shared
 npx prisma validate                        # chạy trong backend/, khi có sửa schema
+npm test --workspace backend               # chạy trên quan_ly_nha_tro_test; mọi SĐT test mới phải có trong TEST_PHONES
+npx jest --runInBand --testTimeout=15000   # chạy trong mobile/
 ```
 
 Lệnh nào lỗi thì ghi rõ lỗi, không được báo là đã xong.

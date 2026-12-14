@@ -243,6 +243,8 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
       maPhieuDaNhac: [11, 12],
       thoiDiemGui: '2026-12-06T09:00:00.000Z',
     });
+    mockListChiSo.mockResolvedValue({ kyThang: '2026-12', danhSach: [] });
+    mockListPhieuByNhaTro.mockResolvedValue({ danhSach: [], hopDongChuaCoPhieu: [] });
     mockListPendingTransferReports.mockResolvedValue({ danhSach: [] });
     mockListBankTransactions.mockResolvedValue({
       demTrangThai: { CAN_DOI_CHIEU: 0, DA_KHOP: 0, KHONG_GHI_NHAN: 0 },
@@ -352,7 +354,16 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
 
     const switches = screen.getAllByRole('switch');
     await fireEvent(switches[0]!, 'valueChange', true);
+    expect(screen.getByText('Gửi thông báo cho khách thuê')).toBeTruthy();
 
+    await fireEvent.press(screen.getByText('Lưu thay đổi (2 phòng)'));
+    expect(screen.getByText('Vui lòng nhập lý do điều chỉnh giá thuê.')).toBeTruthy();
+    expect(mockAdjustRentBatch).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(screen.getByLabelText('Lý do điều chỉnh *'), 'Điều chỉnh theo mặt bằng');
+    // Tắt công tắc gửi thông báo -> guiThongBao phải được tôn trọng là false
+    const updatedSwitches = screen.getAllByRole('switch');
+    await fireEvent(updatedSwitches[1]!, 'valueChange', false);
     await fireEvent.press(screen.getByText('Lưu thay đổi (2 phòng)'));
 
     await waitFor(() => {
@@ -361,8 +372,8 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
         kieuDieuChinh: 'TANG_GIAM',
         giaTri: 200000,
         apDungHopDongDangThue: true,
-        guiThongBao: true,
-        tieuDeThongBao: 'Thông báo điều chỉnh giá thuê phòng',
+        lyDo: 'Điều chỉnh theo mặt bằng',
+        guiThongBao: false,
       });
     });
     expect(mockRefreshHouses).toHaveBeenCalledWith(10);
@@ -476,7 +487,7 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
     });
 
     // 2. Tab Phiếu phí -> Lập nháp tất cả + Phát hành nhanh
-    await fireEvent.press(screen.getByText('Phiếu phí'));
+    await fireEvent.press(screen.getByText(/^Phiếu phí/));
     await waitFor(() => {
       expect(screen.getByText('Phát hành nhanh (2 phiếu đủ chỉ số)')).toBeTruthy();
     });
@@ -544,5 +555,97 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
     });
     await fireEvent.press(screen.getByText('Để sau'));
     expect(mockReplace).toHaveBeenCalledWith('/trang-chu');
+  });
+
+  test('ThuPhiScreen hiển thị số đếm cho cả 4 tab (Chỉ số, Phiếu phí, Công nợ, Đối soát) ngay khi đứng ở tab Chỉ số', async () => {
+    mockParams = {};
+    mockListChiSo.mockResolvedValue({
+      kyThang: '2026-12',
+      danhSach: [
+        makeChiSoItem({ maPhong: 101, tenPhong: 'P101', chiSoDienTruoc: 100, chiSoNuocTruoc: 20, daChot: false }),
+        makeChiSoItem({ maPhong: 102, tenPhong: 'P102', chiSoDienTruoc: 120, chiSoNuocTruoc: 25, daChot: true }),
+      ],
+    });
+    mockListPhieuByNhaTro.mockResolvedValue({
+      danhSach: [
+        makePhieu({ maPhieu: 11, trangThai: TrangThaiPhieuBaoPhi.NHAP }),
+        makePhieu({ maPhieu: 12, maPhong: 102, tenPhong: 'P102', trangThai: TrangThaiPhieuBaoPhi.DA_PHAT_HANH }),
+      ],
+      hopDongChuaCoPhieu: [
+        {
+          maHopDong: 203,
+          maPhong: 103,
+          tenPhong: 'P103',
+          khuDay: 'Dãy A',
+          nguoiDungTen: 'Lê Văn C',
+          kyPhieuTruocThangNhap: false,
+        },
+      ],
+    });
+    mockListCongNo.mockResolvedValue({
+      tongCongNo: 3_700,
+      soPhieuConNo: 1,
+      soPhieuQuaHan: 1,
+      danhSach: [],
+    });
+    mockListPendingTransferReports.mockResolvedValue({
+      danhSach: [
+        {
+          maThanhToan: 901,
+          maPhieu: 11,
+          maThamChieu: 'PBP000011',
+          kyThang: '2026-12',
+          trangThaiPhieu: TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+          tenPhong: 'P101',
+          khuDay: 'Dãy A',
+          nguoiDungTen: 'Nguyễn Văn A',
+          tenNguoiTra: 'Nguyễn Văn A',
+          soTien: 2_000,
+          thoiDiemTao: '2026-12-10T05:00:00.000Z',
+          tongTienPhieu: 2_000,
+          soDaTraPhieu: 0,
+          soConThieuPhieu: 2_000,
+        },
+      ],
+    });
+    mockListBankTransactions.mockResolvedValue({
+      demTrangThai: { CAN_DOI_CHIEU: 1, DA_KHOP: 4, KHONG_GHI_NHAN: 0 },
+      danhSach: [],
+    });
+
+    const firstRender = await render(<ThuPhiScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Chỉ số (1)')).toBeTruthy();
+      expect(screen.getByText('Phiếu phí (2)')).toBeTruthy();
+      expect(screen.getByText('Công nợ (1)')).toBeTruthy();
+      expect(screen.getByText('Đối soát (2)')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('Đối soát (2)'));
+    await waitFor(() => {
+      expect(screen.getByText('Chỉ số (1)')).toBeTruthy();
+      expect(screen.getByText('Phiếu phí (2)')).toBeTruthy();
+      expect(screen.getByText('Đối soát (2)')).toBeTruthy();
+      expect(screen.getByText('Báo chuyển khoản chờ duyệt (1)')).toBeTruthy();
+      expect(screen.getByText('Cần đối chiếu (1)')).toBeTruthy();
+    });
+    await firstRender.unmount();
+
+    mockParams = {};
+    mockListChiSo.mockResolvedValue({ kyThang: '2026-12', danhSach: [] });
+    mockListPhieuByNhaTro.mockResolvedValue({ danhSach: [], hopDongChuaCoPhieu: [] });
+    mockListPendingTransferReports.mockResolvedValue({ danhSach: [] });
+    mockListBankTransactions.mockResolvedValue({
+      demTrangThai: { CAN_DOI_CHIEU: 1, DA_KHOP: 4, KHONG_GHI_NHAN: 0 },
+      danhSach: [],
+    });
+
+    await render(<ThuPhiScreen />);
+    await waitFor(() => {
+      expect(screen.getByText('Chỉ số (0)')).toBeTruthy();
+      expect(screen.getByText('Phiếu phí (0)')).toBeTruthy();
+      expect(screen.getByText('Đối soát (1)')).toBeTruthy();
+    });
   });
 });

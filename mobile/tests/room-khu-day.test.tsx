@@ -79,7 +79,7 @@ const SAMPLE_MULTI_FLOOR_ROOMS: PhongDto[] = [
   {
     maPhong: 2,
     maNhaTro: 10,
-    tenPhong: 'A101',
+    tenPhong: 'A02',
     khuDay: 'Dãy A - Tầng 1',
     dienTich: 20,
     soNguoiToiDa: 2,
@@ -91,7 +91,7 @@ const SAMPLE_MULTI_FLOOR_ROOMS: PhongDto[] = [
   {
     maPhong: 3,
     maNhaTro: 10,
-    tenPhong: 'A102',
+    tenPhong: 'A03',
     khuDay: 'Dãy A - Tầng 1',
     dienTich: 20,
     soNguoiToiDa: 2,
@@ -209,12 +209,16 @@ describe('Required khuDay, sequential picker & Smart Pre-fill (SCR-21 & SCR-23)'
     expect(screen.getByText('Tầng 1')).toBeTruthy();
     expect(screen.getByText('+ Tầng mới')).toBeTruthy();
 
-    // Chọn Tầng 1 -> Smart Pre-fill gợi ý A103, 20 m², 2 người, 2.500.000 đ
+    // Chọn Tầng 1 hoặc + Tầng mới -> Smart Pre-fill nối tiếp A04, 20 m², 2 người, 2.500.000 đ
     await fireEvent.press(screen.getByText('Tầng 1'));
-    expect(screen.getByLabelText('Tên phòng *').props.value).toBe('A103');
+    expect(screen.getByLabelText('Tên phòng *').props.value).toBe('A04');
     expect(screen.getByLabelText('Diện tích (tùy chọn)').props.value).toBe('20');
     expect(screen.getByLabelText('Số người ở tối đa').props.value).toBe('2');
     expect(screen.getByLabelText('Giá thuê niêm yết (đồng / tháng)').props.value).toBe('2.500.000');
+
+    await fireEvent.press(screen.getByText('+ Tầng mới'));
+    expect(screen.getByLabelText('Tên phòng *').props.value).toBe('A04');
+    await fireEvent.press(screen.getByText('Tầng 1'));
 
     // Quick-pick ghi chú & sửa tay tên phòng -> chuyển sang Tầng trệt không được ghi đè tên phòng
     await fireEvent.press(screen.getByText('Có gác lửng'));
@@ -265,11 +269,74 @@ describe('Required khuDay, sequential picker & Smart Pre-fill (SCR-21 & SCR-23)'
       expect(mockCreatePhong).toHaveBeenCalledWith(mockRequest, 10, {
         tenPhong: 'S01',
         khuDay: 'Khu Sau',
+        laDayMoi: true,
         dienTich: 20,
         soNguoiToiDa: 2,
         giaThueNiemYet: 2_500_000,
         ghiChu: null,
         soLuong: 1,
+      });
+    });
+  });
+
+  test('SCR-21 chặn tạo trùng dãy đã có và hỗ trợ + Thêm tầng nữa nối số phòng liên tục', async () => {
+    mockListPhong.mockResolvedValue({
+      danhSach: SAMPLE_MULTI_FLOOR_ROOMS,
+      khuDayList: ['Dãy A - Tầng trệt', 'Dãy A - Tầng 1'],
+      thongKeTrangThai: { TRONG: 3, DA_GIU_CHO: 0, DANG_THUE: 1, TAM_NGUNG: 0, tongSo: 4 },
+    });
+
+    await render(<AddPhongScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('+ Dãy mới')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('+ Dãy mới'));
+    await fireEvent.changeText(screen.getByLabelText('Tên dãy mới *'), '  dãy   a ');
+    expect(screen.getByText(/Dãy "Dãy A" đã tồn tại/)).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByLabelText('Tên phòng *'), 'C01');
+    await fireEvent.press(screen.getByText('Lưu phòng'));
+    expect(
+      screen.getByText('Dãy "Dãy A" đã tồn tại trong nhà trọ. Vui lòng chọn dãy đó ở phía trên hoặc đặt tên khác.'),
+    ).toBeTruthy();
+    expect(mockCreatePhong).not.toHaveBeenCalled();
+
+    // Đổi thành Dãy C, bấm + Thêm tầng -> Tầng 1, rồi + Thêm tầng nữa -> Tầng 2
+    await fireEvent.changeText(screen.getByLabelText('Tên dãy mới *'), 'Dãy C');
+    await fireEvent.press(screen.getByText('+ Thêm tầng'));
+    await fireEvent.press(screen.getByText('+ Thêm tầng nữa'));
+
+    expect(screen.getByLabelText('Tên tầng 1 *').props.value).toBe('Tầng 1');
+    expect(screen.getByLabelText('Tên tầng 2 *').props.value).toBe('Tầng 2');
+
+    // Chặn trùng tên phòng sẵn có (B01) trước khi lưu tên mới C01
+    await fireEvent.changeText(screen.getByLabelText('Mẫu tên phòng *'), 'b01');
+    await fireEvent.press(screen.getByText('Lưu phòng'));
+    expect(screen.getByText('Tên phòng đã tồn tại trong nhà trọ: B01.')).toBeTruthy();
+    expect(mockCreatePhong).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(screen.getByLabelText('Mẫu tên phòng *'), 'C01');
+    await fireEvent.changeText(screen.getByLabelText('Số phòng mỗi tầng'), '2');
+    expect(
+      screen.getByText('Sẽ tạo 4 phòng cho 2 tầng: Tầng 1 (C01–C02), Tầng 2 (C03–C04)'),
+    ).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Lưu phòng'));
+
+    await waitFor(() => {
+      expect(mockCreatePhong).toHaveBeenCalledWith(mockRequest, 10, {
+        tenPhong: 'C01',
+        khuDay: 'Dãy C - Tầng 1',
+        danhSachKhuDay: ['Dãy C - Tầng 1', 'Dãy C - Tầng 2'],
+        laDayMoi: true,
+        laTangMoi: true,
+        dienTich: 20,
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_500_000,
+        ghiChu: null,
+        soLuong: 2,
       });
     });
   });

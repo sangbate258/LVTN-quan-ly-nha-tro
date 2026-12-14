@@ -145,6 +145,18 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
     expect(screen.getByDisplayValue('m³')).toBeTruthy();
     await fireEvent.changeText(screen.getByDisplayValue('100.000'), '18000');
     await fireEvent.press(screen.getByText('Chọn tất cả'));
+
+    // Đổi đơn giá/cách tính mà chưa nhập lý do -> chặn
+    await fireEvent.press(screen.getByText('Lưu thay đổi'));
+    expect(
+      screen.getByText('Vui lòng nhập lý do khi thay đổi đơn giá hoặc cách tính dịch vụ.'),
+    ).toBeTruthy();
+    expect(mockUpdateDichVu).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(
+      screen.getByLabelText('Lý do điều chỉnh giá *'),
+      'Cập nhật biểu giá nước mới',
+    );
     await fireEvent.press(screen.getByText('Lưu thay đổi'));
 
     await waitFor(() => {
@@ -154,6 +166,7 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
         donViTinh: 'm³',
         donGia: 18000,
         apDungMaHopDong: [201, 202],
+        lyDo: 'Cập nhật biểu giá nước mới',
       });
     });
 

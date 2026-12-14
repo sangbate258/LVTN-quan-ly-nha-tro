@@ -1,7 +1,6 @@
 // SCR-42, SCR-61
 import { useRef, useState } from 'react';
 import {
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -119,9 +118,6 @@ function CheckoutDateContent({
   return (
     <DialogModal
       maxWidth={460}
-      scrollable={false}
-      fixedLayout
-      dialogStyle={styles.dialogFixed}
       onRequestClose={() => {
         if (!saving) onClose();
       }}
@@ -131,11 +127,7 @@ function CheckoutDateContent({
       </Text>
       <Body>{formatTenPhongDisplay(tenPhong)}</Body>
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
+      <View style={styles.scrollContent}>
         <InfoBanner
           message={
             isTenant
@@ -162,7 +154,7 @@ function CheckoutDateContent({
           quickOptions={quickOptions}
           minDate={isTenant ? todayIso : ngayBatDau}
         />
-      </ScrollView>
+      </View>
 
       <FormError message={error} />
 
@@ -223,12 +215,7 @@ export function CheckoutDateModal({
 
 const { color, space } = theme;
 const styles = StyleSheet.create({
-  dialogFixed: {
-    maxHeight: '88%',
-    gap: space.small,
-  },
   title: { fontSize: 19, fontWeight: '700', color: color.text },
-  scroll: { maxHeight: 360 },
   scrollContent: { gap: space.small, paddingVertical: 4 },
   actions: { gap: space.small, marginTop: 4 },
 });

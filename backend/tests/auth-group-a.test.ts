@@ -308,7 +308,7 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(updated.matKhau, oldHash);
   });
 
-  it('TC 4 + gửi lại OTP: nhập sai 5 lần vô hiệu mã, gửi lại mã mới sau cooldown xác minh thành công', async () => {
+  it('nhập sai OTP không giới hạn số lần vẫn cho thử lại và gửi lại mã mới sau cooldown thành công', async () => {
     const reqOtp = await apiJson(baseUrl, 'POST', '/api/auth/register/request-otp', {
       soDienThoai: '0922220004',
       hoTen: 'Lê Thử Sai',
@@ -320,28 +320,16 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     const wrongOtp = firstOtp === '000000' ? '999999' : '000000';
     const otpToken = String(reqOtp.data.otpToken);
 
-    for (let i = 1; i <= 4; i += 1) {
+    for (let i = 1; i <= 6; i += 1) {
       const failRes = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
         otpToken,
         maOtp: wrongOtp,
       });
       assert.equal(failRes.status, 400);
-      assert.equal((failRes.data.error as { code: string }).code, 'OTP_KHONG_DUNG');
+      const errObj = failRes.data.error as { code: string; details?: unknown };
+      assert.equal(errObj.code, 'OTP_KHONG_DUNG');
+      assert.equal(errObj.details, undefined);
     }
-
-    const fifthFail = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
-      otpToken,
-      maOtp: wrongOtp,
-    });
-    assert.equal(fifthFail.status, 400);
-    assert.equal((fifthFail.data.error as { code: string }).code, 'OTP_VO_HIEU');
-
-    const sixthRight = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
-      otpToken,
-      maOtp: firstOtp,
-    });
-    assert.equal(sixthRight.status, 400);
-    assert.equal((sixthRight.data.error as { code: string }).code, 'OTP_VO_HIEU');
 
     await prisma.maOtp.updateMany({
       where: { soDienThoai: '0922220004' },
@@ -381,11 +369,33 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     });
     await createTestContractForTenant(landlord.maTaiKhoan, tenant.maTaiKhoan);
 
+    const unregisteredLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0999888777',
+      matKhau: 'MatKhauBatKy',
+    });
+    assert.equal(unregisteredLogin.status, 401);
+    assert.equal(
+      (unregisteredLogin.data.error as { code: string; message: string }).code,
+      'TAI_KHOAN_CHUA_DANG_KY',
+    );
+    assert.equal(
+      (unregisteredLogin.data.error as { code: string; message: string }).message,
+      'Số điện thoại này chưa được đăng ký tài khoản.',
+    );
+
     const wrongPass = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220006',
       matKhau: 'SaiMatKhau',
     });
     assert.equal(wrongPass.status, 401);
+    assert.equal(
+      (wrongPass.data.error as { code: string; message: string }).code,
+      'THONG_TIN_DANG_NHAP_KHONG_DUNG',
+    );
+    assert.equal(
+      (wrongPass.data.error as { code: string; message: string }).message,
+      'Mật khẩu không đúng.',
+    );
 
     const firstLogin = await apiJson(baseUrl, 'POST', '/api/auth/login', {
       soDienThoai: '0922220006',
@@ -394,6 +404,17 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(firstLogin.status, 200);
     assert.equal(firstLogin.data.canXacMinhOtp, true);
     assert.match(lastOtp, /^\d{6}$/);
+
+    // Nhập sai 6 lần mã OTP hiện tại vẫn không bị khóa, lần 7 nhập đúng vẫn thành công
+    const wrongLoginOtp = lastOtp === '000000' ? '999999' : '000000';
+    for (let i = 1; i <= 6; i += 1) {
+      const badOtp = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
+        otpToken: firstLogin.data.otpToken,
+        maOtp: wrongLoginOtp,
+      });
+      assert.equal(badOtp.status, 400);
+      assert.equal((badOtp.data.error as { code: string }).code, 'OTP_KHONG_DUNG');
+    }
 
     const verify = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
       otpToken: firstLogin.data.otpToken,

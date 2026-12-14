@@ -973,8 +973,10 @@ export async function updateChiSo(
 
   return prisma.$transaction(async (tx) => {
     // Khóa PHONG trước CHISODIENNUOC để đồng bộ thứ tự khóa với createChiSo
-    const lockedRooms = await tx.$queryRaw<Array<{ maPhong: number; chuSoHuu: number }>>`
-      SELECT p.maPhong, nt.maTaiKhoan AS chuSoHuu
+    const lockedRooms = await tx.$queryRaw<
+      Array<{ maPhong: number; chuSoHuu: number; maNhaTro: number; tenPhong: string }>
+    >`
+      SELECT p.maPhong, nt.maTaiKhoan AS chuSoHuu, p.maNhaTro, p.tenPhong
       FROM PHONG p
       INNER JOIN NHATRO nt ON nt.maNhaTro = p.maNhaTro
       WHERE p.maPhong = ${chiSoRef.maPhong}
@@ -1096,7 +1098,7 @@ export async function updateChiSo(
           maDoiTuong: maChiSo,
           duLieuTruoc: beforeSnap,
           duLieuSau: afterSnap,
-          lyDo: input.lyDo ?? null,
+          lyDo: input.lyDo?.trim() || null,
         },
       });
     }
@@ -1304,7 +1306,7 @@ export async function upsertChiSoBatch(
                 maDoiTuong: existing.maChiSo,
                 duLieuTruoc: beforeSnap,
                 duLieuSau: afterSnap,
-                lyDo: input.lyDo ?? 'Chốt nhanh hàng loạt',
+                lyDo: input.lyDo?.trim() || null,
               },
             });
           }

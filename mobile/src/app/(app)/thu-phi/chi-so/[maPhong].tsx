@@ -248,10 +248,11 @@ export default function MeterRecordScreen() {
           setError('Không thể tải lại thông tin mới nhất: ' + errorMessage(reloadErr));
         }
       } else if (detail && !isRejectedSubmission) {
+        const trimmedLyDo = lyDo.trim();
         await updateChiSo(request, detail.maChiSo, {
           ...(canDien ? { chiSoDien: nextDien, hinhAnhDien: hinhAnhDienList } : {}),
           ...(canNuoc ? { chiSoNuoc: nextNuoc, hinhAnhNuoc: hinhAnhNuocList } : {}),
-          lyDo: lyDo.trim() || null,
+          ...(trimmedLyDo ? { lyDo: trimmedLyDo } : {}),
         });
         try {
           const { foundItem, chiSoDetail } = await loadData();

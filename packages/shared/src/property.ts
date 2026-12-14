@@ -225,7 +225,6 @@ export function taoDanhSachPhongTheoDayTang(
   }
 
   const items: GeneratedRoomPreviewItem[] = [];
-  const floorPad = soPhongMoiTang >= 100 ? 3 : 2;
 
   for (let day = 1; day <= soDay; day += 1) {
     const letter = day <= 26 ? String.fromCharCode(64 + day) : null;
@@ -239,13 +238,17 @@ export function taoDanhSachPhongTheoDayTang(
       continue;
     }
 
+    const roomsPerDay = (soTangMoiDay + 1) * soPhongMoiTang;
+    const roomPadWidth = roomsPerDay >= 100 ? 3 : 2;
+    let nextRoomNumber = 1;
+
     for (let tang = 0; tang <= soTangMoiDay; tang += 1) {
       const tangLabel = tang === 0 ? TANG_TRET_LABEL : `Tầng ${tang}`;
       const khuDay = `${dayName}${KHU_DAY_TANG_SEPARATOR}${tangLabel}`;
       for (let room = 1; room <= soPhongMoiTang; room += 1) {
-        const roomPad = String(room).padStart(floorPad, '0');
-        const tenPhong = tang === 0 ? `${roomPrefix}${roomPad}` : `${roomPrefix}${tang}${roomPad}`;
-        items.push({ khuDay, tenPhong });
+        const roomPad = String(nextRoomNumber).padStart(roomPadWidth, '0');
+        items.push({ khuDay, tenPhong: `${roomPrefix}${roomPad}` });
+        nextRoomNumber += 1;
       }
     }
   }

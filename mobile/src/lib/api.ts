@@ -1,5 +1,4 @@
 import type { VaiTro } from '@lvtn/shared';
-import { Platform } from 'react-native';
 
 export type UploadFolder = 'hop-dong' | 'chi-so' | 'thanh-toan' | 'su-co';
 
@@ -77,19 +76,27 @@ export class ApiError extends Error {
 
   constructor(status: number, code: string, message: string, details?: unknown) {
     super(message);
+    this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.details = details;
   }
 }
 
+export function isApiError(error: unknown): error is ApiError {
+  if (error instanceof ApiError) return true;
+  if (!(error instanceof Error) || error.name !== 'ApiError') return false;
+  const candidate = error as Partial<ApiError>;
+  return typeof candidate.status === 'number' && typeof candidate.code === 'string';
+}
+
 export function isOtpSessionError(error: unknown) {
-  return error instanceof ApiError &&
+  return isApiError(error) &&
     (error.code === 'OTP_TOKEN_KHONG_HOP_LE' || error.code === 'PHIEN_DANG_KY_HET_HAN');
 }
 
 export function errorMessage(error: unknown) {
-  return error instanceof ApiError ? error.message : 'Đã xảy ra lỗi. Vui lòng thử lại.';
+  return isApiError(error) ? error.message : 'Đã xảy ra lỗi. Vui lòng thử lại.';
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -145,7 +152,7 @@ async function apiRequest<T>(
     }
     return data as T;
   } catch (error) {
-    if (error instanceof ApiError) throw error;
+    if (isApiError(error)) throw error;
     throw new ApiError(0, 'NETWORK_ERROR', 'Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.');
   } finally {
     clearTimeout(timer);
@@ -154,6 +161,106 @@ async function apiRequest<T>(
 
 export function authRequest<T>(path: string, body: object) {
   return apiRequest<T>(`/api/auth${path}`, body);
+}
+
+const SUPPORTED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+
+function resolveImageMeta(asset: PickedImageAsset): {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  fileName: string;
+} {
+  const rawMime = asset.mimeType?.trim().toLowerCase() ?? '';
+  const uriHasSupportedExt = /\.(jpe?g|png|webp)(?:$|[?#])/i.test(asset.uri);
+  if (rawMime !== '' && !SUPPORTED_IMAGE_MIMES.has(rawMime)) {
+    const canFallbackByUriExt =
+      (rawMime === 'image/heic' ||
+        rawMime === 'image/heif' ||
+        rawMime === 'application/octet-stream') &&
+      uriHasSupportedExt;
+    if (!canFallbackByUriExt) {
+      throw new ApiError(
+        400,
+        'TEP_KHONG_HOP_LE',
+        'Chỉ hỗ trợ tệp hình ảnh định dạng JPG, PNG hoặc WEBP.',
+      );
+    }
+  }
+  const nameOrUri = `${asset.fileName ?? ''} ${asset.uri}`.toLowerCase();
+  let mimeType: 'image/jpeg' | 'image/png' | 'image/webp' = 'image/jpeg';
+  if (rawMime === 'image/png' || (rawMime === '' && /\.png(?:$|[?#])/.test(nameOrUri))) {
+    mimeType = 'image/png';
+  } else if (rawMime === 'image/webp' || (rawMime === '' && /\.webp(?:$|[?#])/.test(nameOrUri))) {
+    mimeType = 'image/webp';
+  } else if (rawMime !== 'image/jpeg' && rawMime !== 'image/jpg' && rawMime !== '') {
+    if (/\.png(?:$|[?#])/.test(nameOrUri)) mimeType = 'image/png';
+    else if (/\.webp(?:$|[?#])/.test(nameOrUri)) mimeType = 'image/webp';
+  }
+  const defaultExt = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+  const trimmedName = asset.fileName?.trim();
+  const fileName = trimmedName
+    ? /\.(jpe?g|png|webp)$/i.test(trimmedName)
+      ? trimmedName
+      : `${trimmedName}.${defaultExt}`
+    : `image.${defaultExt}`;
+  return { mimeType, fileName };
+}
+
+interface UploadJsonPayload {
+  duongDan?: unknown;
+  error?: { code?: string; message?: string; details?: unknown };
+}
+
+function parseUploadJson(rawText: string): UploadJsonPayload | null {
+  if (!rawText) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' ? (parsed as UploadJsonPayload) : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeMultipartUploadParams {
+  url: string;
+  fileUri: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  fileName: string;
+  accessToken: string;
+  signal: AbortSignal;
+}
+
+export type NativeMultipartUploader = (
+  params: NativeMultipartUploadParams,
+) => Promise<{ status: number; body: string }>;
+
+let nativeMultipartUploader: NativeMultipartUploader | null = null;
+
+export function setNativeMultipartUploader(uploader: NativeMultipartUploader | null): void {
+  nativeMultipartUploader = uploader;
+}
+
+function assertUploadResult(
+  ok: boolean,
+  status: number,
+  data: UploadJsonPayload | null,
+): { duongDan: string } {
+  if (!ok) {
+    throw new ApiError(
+      status,
+      data?.error?.code ?? 'HTTP_ERROR',
+      data?.error?.message ?? 'Không thể tải hình ảnh lên máy chủ.',
+      data?.error?.details,
+    );
+  }
+  if (!data || typeof data.duongDan !== 'string') {
+    throw new ApiError(status, 'INVALID_RESPONSE', 'Máy chủ trả về dữ liệu không hợp lệ.');
+  }
+  return { duongDan: data.duongDan };
 }
 
 async function apiUploadImage(
@@ -166,27 +273,31 @@ async function apiUploadImage(
     throw new ApiError(0, 'MISSING_API_URL', 'Chưa cấu hình địa chỉ máy chủ.');
   }
 
-  const form = new FormData();
-  const mimeType = asset.mimeType || 'image/jpeg';
-  const defaultExt = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
-  const fileName = asset.fileName?.trim() || `image.${defaultExt}`;
-
-  if (Platform.OS === 'web') {
-    const fileRes = await fetch(asset.uri);
-    const blob = await fileRes.blob();
-    form.append('file', blob, fileName);
-  } else {
-    form.append('file', {
-      uri: asset.uri,
-      name: fileName,
-      type: mimeType,
-    } as unknown as Blob);
-  }
+  const { mimeType, fileName } = resolveImageMeta(asset);
+  const uploadUrl = `${baseUrl}/api/uploads?loai=${encodeURIComponent(folder)}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const response = await fetch(`${baseUrl}/api/uploads?loai=${encodeURIComponent(folder)}`, {
+    if (nativeMultipartUploader !== null) {
+      const result = await nativeMultipartUploader({
+        url: uploadUrl,
+        fileUri: asset.uri,
+        mimeType,
+        fileName,
+        accessToken,
+        signal: controller.signal,
+      });
+      const data = parseUploadJson(result.body);
+      return assertUploadResult(result.status >= 200 && result.status < 300, result.status, data);
+    }
+
+    const fileRes = await fetch(asset.uri);
+    const blob = await fileRes.blob();
+    const form = new FormData();
+    form.append('file', blob, fileName);
+
+    const response = await fetch(uploadUrl, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -195,21 +306,29 @@ async function apiUploadImage(
       body: form,
       signal: controller.signal,
     });
-    const data = await response.json().catch(() => null);
-    if (!response.ok) {
+    const data = (await response.json().catch(() => null)) as UploadJsonPayload | null;
+    return assertUploadResult(response.ok, response.status, data);
+  } catch (error) {
+    if (isApiError(error)) throw error;
+    if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
       throw new ApiError(
-        response.status,
-        data?.error?.code ?? 'HTTP_ERROR',
-        data?.error?.message ?? 'Không thể tải hình ảnh lên máy chủ.',
-        data?.error?.details,
+        0,
+        'NETWORK_TIMEOUT',
+        'Tải ảnh lên quá thời gian chờ. Vui lòng kiểm tra mạng và thử lại.',
       );
     }
-    if (!data || typeof data.duongDan !== 'string') {
-      throw new ApiError(response.status, 'INVALID_RESPONSE', 'Máy chủ trả về dữ liệu không hợp lệ.');
+    if (
+      error instanceof Error &&
+      /does not exist|not found|InvalidPermission|Failed to create multipart|Failed to open/i.test(
+        error.message,
+      )
+    ) {
+      throw new ApiError(
+        0,
+        'LOCAL_FILE_ERROR',
+        'Không đọc được tệp ảnh trên thiết bị. Vui lòng chọn hoặc chụp lại.',
+      );
     }
-    return data as { duongDan: string };
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
     throw new ApiError(0, 'NETWORK_ERROR', 'Không thể kết nối máy chủ để tải ảnh lên.');
   } finally {
     clearTimeout(timer);
@@ -251,7 +370,7 @@ export function createSessionClient(persist: (session: Session | null) => Promis
         return next;
       })
       .catch(async (error: unknown) => {
-        if (startedAt === generation && error instanceof ApiError &&
+        if (startedAt === generation && isApiError(error) &&
             (error.status === 401 || error.status === 403)) {
           await save(null);
         }
@@ -273,7 +392,7 @@ export function createSessionClient(persist: (session: Session | null) => Promis
     try {
       return await send(original);
     } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 401 ||
+      if (!isApiError(error) || error.status !== 401 ||
           error.code === 'MAT_KHAU_HIEN_TAI_SAI' ||
           error.code === 'REAUTH_TOKEN_KHONG_HOP_LE' ||
           startedAt !== generation || !session) throw error;

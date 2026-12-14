@@ -30,6 +30,7 @@ import {
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateTimeVi } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import {
   BEN_CHIU_LABEL,
   cancelSuCo,
@@ -154,6 +155,27 @@ export default function SuCoDetailScreen() {
         active = false;
       };
     }, [fetchDetail, hydrateForm, invalidId, maSuCo]),
+  );
+
+  useLiveRefresh(
+    () => {
+      const reqId = ++reqIdRef.current;
+      const targetId = maSuCo;
+      return fetchDetail()
+        .then((row) => {
+          if (reqId !== reqIdRef.current) return;
+          setDetail(row);
+          setLoadedId(targetId);
+          setLoadError('');
+          setAccessDenied(false);
+        })
+        .catch(() => undefined);
+    },
+    session?.vaiTro === VaiTro.KHACH_THUE &&
+      !invalidId &&
+      !loading &&
+      !busy &&
+      !cancelConfirmOpen,
   );
 
   async function handleSave(targetStatus?: TrangThaiSuCo) {

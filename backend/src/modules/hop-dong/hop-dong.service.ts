@@ -12,6 +12,7 @@ import {
   TrangThaiHopDong,
   TrangThaiPhong,
   TrangThaiPhieuBaoPhi,
+  findDuplicateContractMember,
   formatTenPhongDisplay,
 } from '@lvtn/shared';
 import { Prisma, type DichVu } from '../../../generated/prisma/client.js';
@@ -64,7 +65,7 @@ export interface HopDongSummaryDto {
   tenChuTro: string;
   soDienThoaiChuTro: string;
   ngayBatDau: string;
-  ngayKetThuc: string;
+  ngayKetThuc: string | null;
   ngayChamDut: string | null;
   ngayDuKienTra: string | null;
   giaThue: number;
@@ -238,19 +239,23 @@ async function validateContractServicesInTx(
   return { rows, hasMeteredDien, hasMeteredNuoc };
 }
 
-export function assertUniquePhones(phones: Array<string | null | undefined>) {
-  const seen = new Set<string>();
-  for (const phone of phones) {
-    if (!phone) continue;
-    if (seen.has(phone)) {
-      throw new AppError(
-        400,
-        'TRUNG_SO_DIEN_THOAI_THANH_VIEN',
-        `Số điện thoại "${phone}" bị trùng giữa các thành viên trong hợp đồng.`,
-      );
-    }
-    seen.add(phone);
+export function assertUniqueContractMembers(
+  members: Array<{
+    hoTen: string;
+    soDienThoai?: string | null;
+    soGiayTo?: string | null;
+  }>,
+) {
+  const dup = findDuplicateContractMember(members);
+  if (dup) {
+    throw new AppError(400, dup.code, dup.message);
   }
+}
+
+export function assertUniquePhones(phones: Array<string | null | undefined>) {
+  assertUniqueContractMembers(
+    phones.map((soDienThoai, i) => ({ hoTen: `__phone_${i}`, soDienThoai })),
+  );
 }
 
 function assertValidBirthDates(
@@ -333,7 +338,7 @@ export function buildAuditSnapshot(contract: FullContractRow) {
   const banDau =
     contract.chiSoDienNuoc.find((cs) => cs.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU) ?? null;
   return {
-    ngayKetThuc: dateToIsoDateOnly(contract.ngayKetThuc),
+    ngayKetThuc: contract.ngayKetThuc ? dateToIsoDateOnly(contract.ngayKetThuc) : null,
     giaThue: toVnd(contract.giaThue),
     dieuKhoanKhac: contract.dieuKhoanKhac,
     ghiChuBanGiaoNhan: contract.ghiChuBanGiaoNhan,
@@ -486,7 +491,7 @@ export function serializeContractDetail(
       soDienThoai: contract.phong.nhaTro.chuTro.soDienThoai,
     },
     ngayBatDau: dateToIsoDateOnly(contract.ngayBatDau),
-    ngayKetThuc: dateToIsoDateOnly(contract.ngayKetThuc),
+    ngayKetThuc: contract.ngayKetThuc ? dateToIsoDateOnly(contract.ngayKetThuc) : null,
     giaThue: toVnd(contract.giaThue),
     tienCoc: toVnd(contract.tienCoc),
     ngayNhanCoc: contract.ngayNhanCoc ? dateToIsoDateOnly(contract.ngayNhanCoc) : null,
@@ -609,7 +614,7 @@ export async function createHopDong(
     );
   }
 
-  if (input.ngayKetThuc <= input.ngayBatDau) {
+  if (input.ngayKetThuc && input.ngayKetThuc <= input.ngayBatDau) {
     throw new AppError(
       400,
       'NGAY_KET_THUC_KHONG_HOP_LE',
@@ -629,7 +634,7 @@ export async function createHopDong(
     input.thanhVien.map((m) => m.ngaySinh),
     today,
   );
-  assertUniquePhones(input.thanhVien.map((m) => m.soDienThoai));
+  assertUniqueContractMembers(input.thanhVien);
 
   const signerCount = input.thanhVien.filter((m) => m.laNguoiDungTen).length;
   if (signerCount !== 1) {
@@ -719,7 +724,7 @@ export async function createHopDong(
       data: {
         maPhong,
         ngayBatDau: isoDateOnlyToDate(input.ngayBatDau),
-        ngayKetThuc: isoDateOnlyToDate(input.ngayKetThuc),
+        ngayKetThuc: input.ngayKetThuc ? isoDateOnlyToDate(input.ngayKetThuc) : null,
         giaThue: input.giaThue,
         tienCoc: input.tienCoc,
         ngayNhanCoc:
@@ -839,7 +844,7 @@ function serializeSummaryRow(row: {
   maHopDong: number;
   maPhong: number;
   ngayBatDau: Date;
-  ngayKetThuc: Date;
+  ngayKetThuc: Date | null;
   ngayChamDut: Date | null;
   ngayDuKienTra: Date | null;
   giaThue: Prisma.Decimal;
@@ -864,7 +869,7 @@ function serializeSummaryRow(row: {
     tenChuTro: row.phong.nhaTro.chuTro.hoTen,
     soDienThoaiChuTro: row.phong.nhaTro.chuTro.soDienThoai,
     ngayBatDau: dateToIsoDateOnly(row.ngayBatDau),
-    ngayKetThuc: dateToIsoDateOnly(row.ngayKetThuc),
+    ngayKetThuc: row.ngayKetThuc ? dateToIsoDateOnly(row.ngayKetThuc) : null,
     ngayChamDut: row.ngayChamDut ? dateToIsoDateOnly(row.ngayChamDut) : null,
     ngayDuKienTra: row.ngayDuKienTra ? dateToIsoDateOnly(row.ngayDuKienTra) : null,
     giaThue: toVnd(row.giaThue),
@@ -1157,6 +1162,29 @@ async function syncContractMembersInTx(
   const maHopDong = beforeContract.maHopDong;
   const memberById = new Map(beforeContract.thanhVien.map((tv) => [tv.maThanhVien, tv]));
   const leavingIds = new Set(input.thanhVienRoi ?? []);
+  const updatesById = new Map((input.thanhVienCapNhat ?? []).map((u) => [u.maThanhVien, u]));
+
+  const projectedActive = [
+    ...beforeContract.thanhVien
+      .filter((tv) => tv.ngayRoi === null && !leavingIds.has(tv.maThanhVien))
+      .map((tv) => {
+        const upd = updatesById.get(tv.maThanhVien);
+        return {
+          hoTen: upd?.hoTen ?? tv.hoTen,
+          soDienThoai:
+            upd?.soDienThoai !== undefined
+              ? upd.soDienThoai
+              : (tv.taiKhoan?.soDienThoai ?? null),
+          soGiayTo: upd?.soGiayTo !== undefined ? upd.soGiayTo : tv.soGiayTo,
+        };
+      }),
+    ...(input.thanhVienThem ?? []).map((m) => ({
+      hoTen: m.hoTen,
+      soDienThoai: m.soDienThoai ?? null,
+      soGiayTo: m.soGiayTo ?? null,
+    })),
+  ];
+  assertUniqueContractMembers(projectedActive);
 
   for (const id of leavingIds) {
     const existing = memberById.get(id);
@@ -1294,7 +1322,13 @@ async function syncContractMembersInTx(
     );
   }
 
-  assertUniquePhones(activeMembersAfter.map((tv) => tv.taiKhoan?.soDienThoai));
+  assertUniqueContractMembers(
+    activeMembersAfter.map((tv) => ({
+      hoTen: tv.hoTen,
+      soDienThoai: tv.taiKhoan?.soDienThoai ?? null,
+      soGiayTo: tv.soGiayTo,
+    })),
+  );
 
   const seenAccountIds = new Set<number>();
   for (const tv of activeMembersAfter) {
@@ -1411,9 +1445,14 @@ export async function updateHopDong(
     const beforeContract = await lockActiveContractForLandlord(tx, maHopDong, maTaiKhoan);
     const duLieuTruoc = buildAuditSnapshot(beforeContract);
 
-    const nextNgayKetThuc = input.ngayKetThuc ?? dateToIsoDateOnly(beforeContract.ngayKetThuc);
+    const nextNgayKetThuc =
+      input.ngayKetThuc !== undefined
+        ? input.ngayKetThuc
+        : beforeContract.ngayKetThuc
+          ? dateToIsoDateOnly(beforeContract.ngayKetThuc)
+          : null;
     const ngayBatDauStr = dateToIsoDateOnly(beforeContract.ngayBatDau);
-    if (nextNgayKetThuc <= ngayBatDauStr) {
+    if (nextNgayKetThuc && nextNgayKetThuc <= ngayBatDauStr) {
       throw new AppError(
         400,
         'NGAY_KET_THUC_KHONG_HOP_LE',
@@ -1469,7 +1508,7 @@ export async function updateHopDong(
       where: { maHopDong },
       data: {
         ...(input.ngayKetThuc !== undefined
-          ? { ngayKetThuc: isoDateOnlyToDate(input.ngayKetThuc) }
+          ? { ngayKetThuc: input.ngayKetThuc ? isoDateOnlyToDate(input.ngayKetThuc) : null }
           : {}),
         ...(input.giaThue !== undefined ? { giaThue: input.giaThue } : {}),
         ...(input.dieuKhoanKhac !== undefined ? { dieuKhoanKhac: input.dieuKhoanKhac } : {}),
@@ -1532,10 +1571,8 @@ export async function updateHopDong(
       {
         tieuDe: (phongLower) => `Cập nhật hợp đồng ${phongLower}`,
         noiDung: (phongLower) =>
-          input.lyDo
-            ? `Chủ trọ vừa cập nhật hợp đồng ${phongLower}. Lý do: ${input.lyDo}.`
-            : `Chủ trọ vừa cập nhật thông tin hợp đồng ${phongLower}. Thay đổi áp dụng từ các phiếu báo phí lập sau.`,
-        lyDo: input.lyDo ?? null,
+          `Chủ trọ vừa cập nhật hợp đồng ${phongLower}. Lý do: ${input.lyDo}.`,
+        lyDo: input.lyDo,
       },
       maHopDong,
     );

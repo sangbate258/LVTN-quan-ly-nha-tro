@@ -11,6 +11,8 @@ const mockRefreshHouses = jest.fn();
 const mockListPhong = jest.fn();
 const mockDeletePhongsBatch = jest.fn();
 const mockRenameDay = jest.fn();
+const mockRenameTang = jest.fn();
+const mockDeleteZone = jest.fn();
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
@@ -58,6 +60,8 @@ jest.mock('@/lib/property-api', () => {
     listPhong: (...args: unknown[]) => mockListPhong(...args),
     deletePhongsBatch: (...args: unknown[]) => mockDeletePhongsBatch(...args),
     renameDay: (...args: unknown[]) => mockRenameDay(...args),
+    renameTang: (...args: unknown[]) => mockRenameTang(...args),
+    deleteZone: (...args: unknown[]) => mockDeleteZone(...args),
   };
 });
 
@@ -142,6 +146,18 @@ describe('Hierarchical SCR-20 Room list & filters', () => {
       tenDayMoi: 'Khu Trước',
       soPhongCapNhat: 2,
       soPhongDoiTen: 2,
+    });
+    mockRenameTang.mockResolvedValue({
+      ok: true,
+      tenDay: 'Dãy B',
+      tenTangCu: 'Tầng trệt',
+      tenTangMoi: 'Trệt mới',
+      soPhongCapNhat: 1,
+    });
+    mockDeleteZone.mockResolvedValue({
+      ok: true,
+      deletedCount: 1,
+      deletedIds: [13],
     });
   });
 
@@ -229,10 +245,10 @@ describe('Hierarchical SCR-20 Room list & filters', () => {
 
     await fireEvent.press(screen.getByText('Dãy A'));
     await waitFor(() => {
-      expect(screen.getByText('Đổi tên "Dãy A"')).toBeTruthy();
+      expect(screen.getByText('Quản lý "Dãy A"')).toBeTruthy();
     });
 
-    await fireEvent.press(screen.getByText('Đổi tên "Dãy A"'));
+    await fireEvent.press(screen.getByText('Quản lý "Dãy A"'));
     expect(screen.getByText('Đổi tên dãy')).toBeTruthy();
 
     await fireEvent.changeText(screen.getByLabelText('Tên dãy mới *'), 'Khu Trước');
@@ -258,5 +274,46 @@ describe('Hierarchical SCR-20 Room list & filters', () => {
       });
     });
     expect(screen.getByText('Đã cập nhật "Khu Trước" và đổi tên 2 phòng.')).toBeTruthy();
+  });
+
+  test('quản lý tầng: đổi tên tầng và xóa tầng trống (chặn xóa tầng đang thuê)', async () => {
+    await render(<RoomsScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Quản lý Dãy A · Tầng 1')).toBeTruthy();
+    });
+
+    // Dãy A · Tầng 1 có phòng A101 đang thuê -> nút Xóa tầng bị khóa và hiển thị cảnh báo
+    await fireEvent.press(screen.getByLabelText('Quản lý Dãy A · Tầng 1'));
+    expect(screen.getByText('Chọn tầng trong Dãy A')).toBeTruthy();
+    expect(
+      screen.getByText('Không thể xóa "Tầng 1" vì còn 1 phòng đang thuê hoặc giữ chỗ.'),
+    ).toBeTruthy();
+
+    // Chọn Dãy B trong modal (toàn bộ phòng trống) -> đổi tên Tầng trệt rồi xóa Tầng 1
+    const dayBMatches = screen.getAllByText('Dãy B');
+    await fireEvent.press(dayBMatches[dayBMatches.length - 1]!);
+    await fireEvent.changeText(screen.getByLabelText('Tên tầng mới *'), 'Trệt mới');
+    await fireEvent.press(screen.getByText('Lưu tên tầng'));
+
+    await waitFor(() => {
+      expect(mockRenameTang).toHaveBeenCalledWith(mockRequest, 20, {
+        tenDay: 'Dãy B',
+        tenTangCu: 'Tầng trệt',
+        tenTangMoi: 'Trệt mới',
+      });
+    });
+
+    await fireEvent.press(screen.getByLabelText('Quản lý Dãy B · Tầng 1'));
+    await fireEvent.press(screen.getByText('Xóa tầng "Tầng 1" (1 phòng)'));
+    await fireEvent.press(screen.getByText('Xóa vĩnh viễn 1 phòng'));
+
+    await waitFor(() => {
+      expect(mockDeleteZone).toHaveBeenCalledWith(mockRequest, 20, {
+        tenDay: 'Dãy B',
+        tenTang: 'Tầng 1',
+      });
+    });
+    expect(screen.getByText('Đã xóa Dãy B · Tầng 1 (1 phòng).')).toBeTruthy();
   });
 });

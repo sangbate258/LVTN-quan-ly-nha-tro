@@ -73,6 +73,7 @@ import {
   type ThanhVienHopDongDto,
   type YeuCauThanhVienDto,
 } from '@/lib/contract-api';
+import { useLiveRefresh } from '@/lib/live-sync';
 import { CACH_TINH_LABEL, formatTenPhongDisplay, formatVnd } from '@/lib/property-api';
 import { STATUS_TONES } from '@/lib/theme';
 
@@ -196,6 +197,36 @@ export default function HopDongDetailScreen() {
     }, [fetchDetail, invalidId, params.action, session?.vaiTro]),
   );
 
+  useLiveRefresh(
+    () =>
+      fetchDetail()
+        .then((res) => {
+          setContract(res.contract);
+          setMeterHistory(res.meterHistory);
+          setMeterError(res.meterError);
+          setMemberRequests(res.memberRequests);
+          setMemberReqError(res.memberReqError);
+          setLoadError('');
+          setAccessDenied(false);
+        })
+        .catch(() => undefined),
+    !invalidId &&
+      !loading &&
+      !auditVisible &&
+      checkoutModalMode === null &&
+      !cancelConfirmOpen &&
+      !cancellingCheckout &&
+      !meterModalOpen &&
+      memberReqModal === null &&
+      cancelReqTarget === null &&
+      !cancellingReq &&
+      approvingReqId === null &&
+      overLimitReqTarget === null &&
+      rejectReqTarget === null &&
+      !rejectingReq &&
+      createdAccountItems.length === 0,
+  );
+
   function retry() {
     if (invalidId) return;
     setLoading(true);
@@ -274,12 +305,14 @@ export default function HopDongDetailScreen() {
 
   const today = todayIsoLocal();
   const currentKy = currentKyThangVN();
-  const daysLeft = diffDaysIso(today, contract.ngayKetThuc);
+  const daysLeft = contract.ngayKetThuc ? diffDaysIso(today, contract.ngayKetThuc) : null;
   const activeMembers = contract.thanhVien.filter((tv) => tv.ngayRoi === null);
   const departedMembers = contract.thanhVien.filter((tv) => tv.ngayRoi !== null);
   const isLandlord = session?.vaiTro === VaiTro.CHU_TRO && contract.vaiTroXem === 'CHU_TRO';
   const isActive = contract.trangThai === TrangThaiHopDong.DANG_HIEU_LUC;
   const canTenantSelfService = !isLandlord && isActive && !contract.phieuThanhLy;
+  const isCurrentTenantSigner =
+    !isLandlord && activeMembers.some((tv) => tv.laBanThan && tv.laNguoiDungTen);
 
   const hasMeteredDien = contract.dichVu.some(
     (d) => d.loaiDichVu === LoaiDichVu.DIEN && d.cachTinh === CachTinhDichVu.THEO_CHI_SO,
@@ -478,7 +511,10 @@ export default function HopDongDetailScreen() {
           <KeyValueRow label="Khu / dãy" value={contract.phong.khuDay} />
         ) : null}
         <KeyValueRow label="Ngày bắt đầu" value={formatDateVi(contract.ngayBatDau)} />
-        <KeyValueRow label="Ngày kết thúc" value={formatDateVi(contract.ngayKetThuc)} />
+        <KeyValueRow
+          label="Ngày kết thúc"
+          value={contract.ngayKetThuc ? formatDateVi(contract.ngayKetThuc) : 'Không thời hạn'}
+        />
         <KeyValueRow
           label="Giá thuê theo hợp đồng"
           value={`${formatVnd(contract.giaThue)} / tháng`}
@@ -493,13 +529,13 @@ export default function HopDongDetailScreen() {
         />
       </Card>
 
-      {isActive && !contract.ngayChamDut && daysLeft < 0 ? (
+      {isActive && !contract.ngayChamDut && daysLeft !== null && daysLeft < 0 ? (
         <InfoBanner
           tone="warning"
           message={`Hợp đồng đã quá ngày kết thúc ${Math.abs(daysLeft)} ngày nhưng vẫn đang hiệu lực. Hãy gia hạn hợp đồng hoặc ghi nhận trả phòng khi khách kết thúc thuê.`}
         />
       ) : null}
-      {isActive && !contract.ngayChamDut && daysLeft >= 0 && daysLeft <= 30 ? (
+      {isActive && !contract.ngayChamDut && daysLeft !== null && daysLeft >= 0 && daysLeft <= 30 && contract.ngayKetThuc ? (
         <InfoBanner
           tone="warning"
           message={`Hợp đồng còn ${daysLeft} ngày nữa đến hạn kết thúc (${formatDateVi(contract.ngayKetThuc)}).`}
@@ -1019,26 +1055,36 @@ export default function HopDongDetailScreen() {
               <SectionHeader title="Trả phòng & thanh lý" />
               <View style={styles.stack}>
                 {isActive && !contract.phieuThanhLy && !contract.ngayChamDut ? (
-                  <>
-                    <Button
-                      title={
-                        contract.ngayDuKienTra ? 'Đổi ngày dự kiến trả phòng' : 'Báo trả phòng'
-                      }
-                      onPress={() => {
-                        setActionError('');
-                        setStatusMessage('');
-                        setCheckoutModalMode('TENANT_REQUEST');
-                      }}
-                    />
-                    {contract.ngayDuKienTra ? (
+                  isCurrentTenantSigner ? (
+                    <>
                       <Button
-                        title="Hủy yêu cầu trả phòng"
-                        variant="soft"
-                        disabled={cancellingCheckout}
-                        onPress={() => setCancelConfirmOpen(true)}
+                        title={
+                          contract.ngayDuKienTra ? 'Đổi ngày dự kiến trả phòng' : 'Báo trả phòng'
+                        }
+                        onPress={() => {
+                          setActionError('');
+                          setStatusMessage('');
+                          setCheckoutModalMode('TENANT_REQUEST');
+                        }}
                       />
-                    ) : null}
-                  </>
+                      {contract.ngayDuKienTra ? (
+                        <Button
+                          title="Hủy yêu cầu trả phòng"
+                          variant="soft"
+                          disabled={cancellingCheckout}
+                          onPress={() => setCancelConfirmOpen(true)}
+                        />
+                      ) : null}
+                    </>
+                  ) : (
+                    <InfoBanner
+                      message={
+                        contract.ngayDuKienTra
+                          ? `Người đứng tên hợp đồng đã gửi dự kiến trả phòng vào ngày ${formatDateVi(contract.ngayDuKienTra)}. Chỉ người đứng tên hợp đồng mới có quyền đổi hoặc hủy yêu cầu trả phòng.`
+                          : 'Chỉ người đứng tên hợp đồng mới có quyền gửi yêu cầu trả phòng cho cả phòng.'
+                      }
+                    />
+                  )
                 ) : isActive && !contract.phieuThanhLy && contract.ngayChamDut ? (
                   <InfoBanner
                     message={`Chủ trọ đã xác nhận ngày chấm dứt hợp đồng (${formatDateVi(contract.ngayChamDut)}). Vui lòng liên hệ Chủ trọ nếu cần thay đổi lịch trả phòng.`}
@@ -1121,6 +1167,7 @@ export default function HopDongDetailScreen() {
         maHopDong={contract.maHopDong}
         mode={memberReqModal?.mode ?? 'THEM'}
         targetMember={memberReqModal?.targetMember ?? null}
+        existingMembers={contract.thanhVien.filter((tv) => tv.ngayRoi === null)}
         onClose={() => setMemberReqModal(null)}
         onSubmitted={(yc) => {
           setMemberReqModal(null);

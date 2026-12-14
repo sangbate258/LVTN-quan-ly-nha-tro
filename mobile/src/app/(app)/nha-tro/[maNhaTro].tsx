@@ -23,7 +23,7 @@ export default function EditNhaTroScreen() {
   const params = useLocalSearchParams<{ maNhaTro: string }>();
   const maNhaTro = Number(params.maNhaTro);
   const { request } = useAuth();
-  const { refreshHouses, upsertHouseCache, removeHouseCache } = useNhaTro();
+  const { houses = [], refreshHouses, upsertHouseCache, removeHouseCache } = useNhaTro();
   const saveAction = useAuthAction();
   const deleteAction = useAuthAction();
   const busy = saveAction.busy || deleteAction.busy;
@@ -138,6 +138,9 @@ export default function EditNhaTroScreen() {
     <Screen title="Cập nhật nhà trọ" hideTitle>
       <NhaTroForm
         key={house.maNhaTro}
+        existingHouseNames={houses
+          .filter((h) => h.maNhaTro !== house.maNhaTro)
+          .map((h) => h.tenNhaTro)}
         initialValues={{
           tenNhaTro: house.tenNhaTro,
           diaChi: house.diaChi,

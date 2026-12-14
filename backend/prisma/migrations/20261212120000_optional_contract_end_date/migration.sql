@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE `HOPDONG` MODIFY `ngayKetThuc` DATE NULL;

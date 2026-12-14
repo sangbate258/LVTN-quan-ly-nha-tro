@@ -18,6 +18,7 @@ import PhongDetailScreen from '@/app/(app)/phong/[maPhong]/index';
 import RoomsScreen from '@/app/(app)/phong/index';
 import VietQrPaymentScreen from '@/app/(app)/thu-phi/vietqr/[maPhieu]';
 import { type ChiSoHistoryItemDto, type PhieuDetailDto, type VietQrDto } from '@/lib/billing-api';
+import { ApiError } from '@/lib/api';
 import { callPhoneNumber, formatInvoiceShareText } from '@/lib/contact-actions';
 import {
   setSelectedTenantContract,
@@ -437,7 +438,20 @@ describe('Đợt 3 — Tra cứu phòng/khách, SCR-22 3 tab, liên hệ & trả
       chiSoTraPhong: null,
       phieuThanhLy: null,
       coPhieuThanhLyNhap: false,
-      thanhVien: [],
+      thanhVien: [
+        {
+          maThanhVien: 1,
+          maTaiKhoan: 2,
+          laBanThan: true,
+          hoTen: 'Khách Đứng Tên',
+          soDienThoai: '0912345678',
+          ngaySinh: null,
+          soGiayTo: null,
+          queQuan: null,
+          laNguoiDungTen: true,
+          ngayRoi: null,
+        },
+      ],
       hinhAnhChungTu: [],
       hinhAnhBanGiaoNhan: [],
       hinhAnhBanGiaoTra: [],
@@ -497,6 +511,33 @@ describe('Đợt 3 — Tra cứu phòng/khách, SCR-22 3 tab, liên hệ & trả
       expect(screen.getByText(/Chủ trọ đã xác nhận ngày chấm dứt hợp đồng/)).toBeTruthy();
     });
     expect(screen.queryByText('Hủy yêu cầu trả phòng')).toBeNull();
+
+    // Thành viên ở ghép không phải người đứng tên -> ẩn nút Báo/Hủy báo trả và hiện thông báo
+    mockGetHopDongDetail.mockResolvedValueOnce({
+      ...tenantContractPendingCheckout,
+      thanhVien: [
+        {
+          maThanhVien: 1,
+          maTaiKhoan: 2,
+          laBanThan: true,
+          hoTen: 'Bạn Ở Ghép',
+          soDienThoai: '0912345679',
+          ngaySinh: null,
+          soGiayTo: null,
+          queQuan: null,
+          laNguoiDungTen: false,
+          ngayRoi: null,
+        },
+      ],
+    });
+    await render(<HopDongDetailScreen />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Chỉ người đứng tên hợp đồng mới có quyền đổi hoặc hủy yêu cầu trả phòng/),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText('Hủy yêu cầu trả phòng')).toBeNull();
   });
 
   test('SCR-56 hiển thị Lưu ảnh QR / Chia sẻ mã QR & SCR-53 đồng bộ tên nhà trọ theo hợp đồng đang chọn', async () => {
@@ -523,6 +564,21 @@ describe('Đợt 3 — Tra cứu phòng/khách, SCR-22 3 tab, liên hệ & trả
       expect(screen.getByText('Lưu ảnh QR')).toBeTruthy();
       expect(screen.getByText('Chia sẻ mã QR')).toBeTruthy();
     });
+
+    // Chủ trọ chưa thiết lập ngân hàng -> hiện nút nhảy sang Thiết lập tài khoản nhận tiền
+    mockRole = VaiTro.CHU_TRO;
+    mockGetPhieuVietQr.mockRejectedValueOnce(
+      new ApiError(
+        400,
+        'CHUA_CO_TAI_KHOAN_NGAN_HANG',
+        'Chủ trọ chưa thiết lập tài khoản ngân hàng nhận tiền.',
+      ),
+    );
+    await render(<VietQrPaymentScreen />);
+    await waitFor(() => {
+      expect(screen.getByText('Thiết lập tài khoản nhận tiền')).toBeTruthy();
+    });
+    mockRole = VaiTro.KHACH_THUE;
 
     const listener = jest.fn();
     const unsub = subscribeSelectedTenantContract(listener);

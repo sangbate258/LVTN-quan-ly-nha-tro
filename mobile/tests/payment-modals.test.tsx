@@ -2,6 +2,7 @@ import { LoaiKhoan, LoaiPhieu, TrangThaiDoiChieu, TrangThaiPhieuBaoPhi, TrangTha
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as ImagePicker from 'expo-image-picker';
 
+import BankAccountScreen from '@/app/(app)/tai-khoan-ngan-hang';
 import { AddThuChiModal } from '@/components/add-thu-chi-modal';
 import { BankPickerModal } from '@/components/bank-picker-modal';
 import { CashPaymentModal } from '@/components/cash-payment-modal';
@@ -12,6 +13,7 @@ import { ReportTransferModal } from '@/components/report-transfer-modal';
 import { DoiSoatTabView } from '@/components/thu-phi/doi-soat-tab-view';
 import { PhieuPhiTabView } from '@/components/thu-phi/phieu-phi-tab-view';
 import { TransferReviewModal } from '@/components/transfer-review-modal';
+import { ApiError } from '@/lib/api';
 import type {
   BankTransactionDto,
   PendingTransferReportDto,
@@ -22,6 +24,7 @@ import type {
 
 const mockRequest = jest.fn();
 const mockUploadImage = jest.fn();
+const mockReAuth = jest.fn();
 const mockAdjustIssuedPhieu = jest.fn();
 const mockConfirmTransferReport = jest.fn();
 const mockRejectTransferReport = jest.fn();
@@ -36,6 +39,9 @@ jest.mock('@/lib/auth', () => ({
   useAuth: () => ({
     request: mockRequest,
     uploadImage: mockUploadImage,
+    account: {
+      reAuth: (...args: unknown[]) => mockReAuth(...args),
+    },
   }),
 }));
 
@@ -591,5 +597,121 @@ describe('Chặn bấm đúp đồng bộ trên các modal thanh toán / điều
 
     await fireEvent.press(vcbRow);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ code: 'VCB' }));
+  });
+
+  test('BankPickerModal ưu tiên ngân hàng khớp chính xác và đầu chuỗi lên đầu danh sách', async () => {
+    await render(
+      <BankPickerModal visible selectedBin="" onSelect={jest.fn()} onClose={jest.fn()} />,
+    );
+
+    const searchInput = screen.getByPlaceholderText('Ví dụ: Vietcombank, MBBank, VCB...');
+    await fireEvent.changeText(searchInput, 'mb');
+
+    await screen.findByText(/MBBank \(MB\)/);
+    const mbTitles = screen.getAllByText(/\([A-Z0-9]+\)$/).map((node) => node.children.join(''));
+    expect(mbTitles[0]).toBe('MBBank (MB)');
+    expect(mbTitles).toContain('Vietcombank (VCB)');
+
+    await fireEvent.changeText(searchInput, 'vp');
+    const vpTitles = screen.getAllByText(/\([A-Z0-9]+\)$/).map((node) => node.children.join(''));
+    expect(vpTitles[0]).toBe('VPBank (VPB)');
+    expect(vpTitles).toContain('CAKE by VPBank (CAKE)');
+  });
+
+  test('SCR-15 bỏ dấu placeholder Tên chủ tài khoản và chặn/chuyển không dấu ngay khi gõ', async () => {
+    mockRequest.mockResolvedValueOnce({
+      daThietLap: false,
+      maNganHang: null,
+      nganHang: null,
+      soTaiKhoan: null,
+      tenChuTaiKhoan: null,
+    });
+    mockReAuth.mockResolvedValueOnce({ reAuthToken: 'reauth-ok' });
+
+    await render(<BankAccountScreen />);
+
+    await fireEvent.press(await screen.findByText('Thiết lập tài khoản nhận tiền'));
+    await fireEvent.changeText(screen.getByLabelText('Mật khẩu hiện tại'), 'ChuTro@123');
+    await fireEvent.press(screen.getByText('Xác thực'));
+
+    const holderInput = await screen.findByPlaceholderText('Ví dụ: NGUYEN VAN AN');
+    expect(holderInput).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Ví dụ: NGUYỄN VĂN AN')).toBeNull();
+
+    await fireEvent.changeText(holderInput, 'Nguyễn Đỗ Văn An');
+    expect(holderInput.props.value).toBe('NGUYEN DO VAN AN');
+  });
+
+  test('SCR-15 tự động lưu ngay sau khi xác thực lại mật khẩu khi phiên re-auth hết hạn và không hiện lỗi đỏ phía sau popup', async () => {
+    mockRequest
+      .mockResolvedValueOnce({
+        daThietLap: false,
+        maNganHang: null,
+        nganHang: null,
+        soTaiKhoan: null,
+        tenChuTaiKhoan: null,
+      })
+      .mockRejectedValueOnce(
+        new ApiError(
+          401,
+          'REAUTH_TOKEN_KHONG_HOP_LE',
+          'Phiên xác thực mật khẩu đã hết hạn. Vui lòng nhập lại mật khẩu.',
+        ),
+      )
+      .mockResolvedValueOnce({
+        daThietLap: true,
+        maNganHang: '970422',
+        nganHang: {
+          bin: '970422',
+          code: 'MB',
+          shortName: 'MBBank',
+          name: 'Ngân hàng TMCP Quân đội',
+        },
+        soTaiKhoan: '9108122004',
+        tenChuTaiKhoan: 'NGUYEN VAN AN',
+      });
+    mockReAuth
+      .mockResolvedValueOnce({ reAuthToken: 'reauth-expired' })
+      .mockResolvedValueOnce({ reAuthToken: 'reauth-fresh' });
+
+    await render(<BankAccountScreen />);
+
+    await fireEvent.press(await screen.findByText('Thiết lập tài khoản nhận tiền'));
+    await fireEvent.changeText(screen.getByLabelText('Mật khẩu hiện tại'), 'ChuTro@123');
+    await fireEvent.press(screen.getByText('Xác thực'));
+
+    await fireEvent.press(await screen.findByText('Chạm để chọn ngân hàng…'));
+    await fireEvent.press(await screen.findByText('MBBank (MB)'));
+    await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 0123456789'), '9108122004');
+    await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: NGUYEN VAN AN'), 'NGUYEN VAN AN');
+    await fireEvent.press(screen.getByText('Tiếp tục đối chiếu'));
+
+    await fireEvent.press(await screen.findByText('Xác nhận lưu'));
+
+    const reAuthPasswordInput = await screen.findByLabelText('Mật khẩu hiện tại');
+    expect(
+      screen.queryByText('Phiên xác thực mật khẩu đã hết hạn. Vui lòng nhập lại mật khẩu.'),
+    ).toBeNull();
+
+    await fireEvent.changeText(reAuthPasswordInput, 'ChuTro@123');
+    await fireEvent.press(screen.getByText('Xác thực'));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Đã lưu tài khoản ngân hàng nhận tiền. Thông tin này dùng chung cho tất cả nhà trọ của bạn.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(mockRequest).toHaveBeenLastCalledWith(
+      '/api/account/bank',
+      {
+        reAuthToken: 'reauth-fresh',
+        maNganHang: '970422',
+        soTaiKhoan: '9108122004',
+        tenChuTaiKhoan: 'NGUYEN VAN AN',
+      },
+      'PUT',
+    );
   });
 });

@@ -29,6 +29,25 @@ jest.mock('expo-image-picker', () => ({
   launchCameraAsync: jest.fn().mockResolvedValue({ canceled: true, assets: [] }),
 }));
 
+jest.mock('expo-file-system', () => {
+  class MockFile {
+    readonly uri: string;
+    constructor(...uris: string[]) {
+      this.uri = uris.join('/');
+    }
+    async upload() {
+      return { status: 200, body: '{}', headers: {} };
+    }
+  }
+  return {
+    File: MockFile,
+    UploadType: {
+      BINARY_CONTENT: 0,
+      MULTIPART: 1,
+    },
+  };
+});
+
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return {

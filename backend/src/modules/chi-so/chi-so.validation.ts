@@ -46,7 +46,7 @@ export const updateChiSoSchema = z
     chiSoNuoc: optionalMeterInt('Chỉ số nước'),
     hinhAnhDien: optionalMeterImagesSchema('Ảnh công tơ điện'),
     hinhAnhNuoc: optionalMeterImagesSchema('Ảnh công tơ nước'),
-    lyDo: optionalTrimmedText(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do'),
+    lyDo: optionalTrimmedText(BILLING_CONFIG.LY_DO_MAX_LENGTH, 'Lý do chỉnh sửa chỉ số'),
   })
   .strict()
   .refine(

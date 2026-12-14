@@ -55,6 +55,7 @@ const TEST_PHONES = [
   '0977770012',
   '0977770013',
   '0977770014',
+  '0977770099',
 ];
 
 const TINY_PNG_BYTES = Buffer.from(
@@ -533,7 +534,26 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
     );
     assert.equal(forbiddenReq.status, 403);
 
-    // Khách báo ngày hợp lệ -> 200, hợp đồng vẫn DANG_HIEU_LUC
+    // Thành viên ở ghép không phải người đứng tên báo trả / hủy báo trả -> 403 CHI_NGUOI_DUNG_TEN_BAO_TRA
+    const roommate = await createAccountWithToken('0977770099', 'Bạn Ở Ghép', VaiTro.KHACH_THUE);
+    await prisma.thanhVienHopDong.create({
+      data: {
+        maHopDong: hopDong.maHopDong,
+        maTaiKhoan: roommate.tk.maTaiKhoan,
+        hoTen: roommate.tk.hoTen,
+        laNguoiDungTen: false,
+      },
+    });
+    const roommateReq = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/yeu-cau-tra-phong`,
+      roommate.token,
+      { ngayDuKienTra: futureIso },
+    );
+    assert.equal(roommateReq.status, 403);
+    assert.equal(roommateReq.data.code, 'CHI_NGUOI_DUNG_TEN_BAO_TRA');
+
+    // Người đứng tên báo ngày hợp lệ -> 200, hợp đồng vẫn DANG_HIEU_LUC
     const okReq = await api<{ ngayDuKienTra: string; trangThai: TrangThaiHopDong }>(
       'POST',
       `/api/hop-dong/${hopDong.maHopDong}/yeu-cau-tra-phong`,
@@ -543,6 +563,14 @@ describe('Nhóm E — Trả phòng & Thanh lý hợp đồng', () => {
     assert.equal(okReq.status, 200);
     assert.equal(okReq.data.ngayDuKienTra, futureIso);
     assert.equal(okReq.data.trangThai, TrangThaiHopDong.DANG_HIEU_LUC);
+
+    const roommateCancel = await api<{ code: string }>(
+      'POST',
+      `/api/hop-dong/${hopDong.maHopDong}/huy-bao-tra`,
+      roommate.token,
+    );
+    assert.equal(roommateCancel.status, 403);
+    assert.equal(roommateCancel.data.code, 'CHI_NGUOI_DUNG_TEN_BAO_TRA');
 
     const landlordNotiCount = await prisma.thongBaoNguoiNhan.count({
       where: { maTaiKhoan: landlord.tk.maTaiKhoan },
