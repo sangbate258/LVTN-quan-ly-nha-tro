@@ -30,10 +30,8 @@ import {
   LOAI_DICH_VU_LABEL,
   createDichVu,
   defaultServiceUnit,
-  formatUnitDisplay,
   formatVnd,
   listDichVu,
-  moLaiDichVu,
   parseNonNegativeInt,
   type ActiveRoomOptionDto,
   type DichVuDto,
@@ -235,16 +233,6 @@ export default function AddDichVuScreen() {
     existingState.houseId === selectedHouse.maNhaTro ? existingState.activeRooms : [];
   const hasActiveDien = activeExisting.some((s) => s.loaiDichVu === LoaiDichVu.DIEN);
   const hasActiveNuoc = activeExisting.some((s) => s.loaiDichVu === LoaiDichVu.NUOC);
-  const stoppedDien = !hasActiveDien
-    ? (allExisting.find(
-        (s) => s.loaiDichVu === LoaiDichVu.DIEN && s.trangThai === TrangThaiDichVu.NGUNG,
-      ) ?? null)
-    : null;
-  const stoppedNuoc = !hasActiveNuoc
-    ? (allExisting.find(
-        (s) => s.loaiDichVu === LoaiDichVu.NUOC && s.trangThai === TrangThaiDichVu.NGUNG,
-      ) ?? null)
-    : null;
 
   const effectiveActiveLoai =
     activeLoai === LoaiDichVu.DIEN && hasActiveDien
@@ -260,19 +248,12 @@ export default function AddDichVuScreen() {
     setServerError('');
   };
 
-  const currentTabStoppedService =
-    effectiveActiveLoai === LoaiDichVu.DIEN
-      ? stoppedDien
-      : effectiveActiveLoai === LoaiDichVu.NUOC
-        ? stoppedNuoc
-        : null;
-
   const nuocUnit = defaultServiceUnit(LoaiDichVu.NUOC, nuocMethod);
   const khacUnit = defaultServiceUnit(LoaiDichVu.KHAC, khacMethod);
 
   const pendingItems: PendingServiceItem[] = [];
   const parsedDien =
-    !hasActiveDien && !stoppedDien && dienPriceText.trim()
+    !hasActiveDien && dienPriceText.trim()
       ? parseNonNegativeInt(dienPriceText)
       : null;
   if (parsedDien !== null) {
@@ -289,7 +270,7 @@ export default function AddDichVuScreen() {
   }
 
   const parsedNuoc =
-    !hasActiveNuoc && !stoppedNuoc && nuocPriceText.trim()
+    !hasActiveNuoc && nuocPriceText.trim()
       ? parseNonNegativeInt(nuocPriceText)
       : null;
   if (parsedNuoc !== null) {
@@ -405,9 +386,6 @@ export default function AddDichVuScreen() {
     const key = normalizeServiceCompareKey(cleanName);
     const matchedExisting = allExisting.find((x) => normalizeServiceCompareKey(x.tenDichVu) === key);
     if (matchedExisting) {
-      if (matchedExisting.trangThai === TrangThaiDichVu.NGUNG) {
-        return `Dịch vụ "${matchedExisting.tenDichVu}" đang ở mục Ngừng sử dụng; bạn hãy bấm "Dùng lại" hoặc "Xóa" bản cũ đó trước.`;
-      }
       return `Dịch vụ "${cleanName}" bị trùng với "${matchedExisting.tenDichVu}" đã tồn tại trong nhà trọ.`;
     }
     const dupDraft =
@@ -440,28 +418,6 @@ export default function AddDichVuScreen() {
     setNextKhacId((id) => id + 1);
     setKhacName('');
     setKhacPriceText('');
-  }
-
-  function handleReopenStoppedService(target: DichVuDto) {
-    if (!selectedHouse) return;
-    clearErrors();
-    setPartialStatus('');
-    void run(async () => {
-      await moLaiDichVu(request, target.maDichVu);
-      const refreshed = await loadExisting();
-      const activeOnly = refreshed.danhSach.filter((s) => s.trangThai === TrangThaiDichVu.DANG_DUNG);
-      const nextHasDien = activeOnly.some((s) => s.loaiDichVu === LoaiDichVu.DIEN);
-      const nextHasNuoc = activeOnly.some((s) => s.loaiDichVu === LoaiDichVu.NUOC);
-      setExistingState({
-        houseId: refreshed.houseId,
-        services: refreshed.danhSach,
-        activeRooms: refreshed.phongDangThue,
-      });
-      setSettledHouseId(refreshed.houseId);
-      setActiveLoai(pickInitialLoai(presetLoai, nextHasDien, nextHasNuoc));
-      setPartialStatus(`Đã bật lại dịch vụ "${target.tenDichVu}".`);
-      await refreshHouses(selectedHouse.maNhaTro);
-    });
   }
 
   function handleSubmit() {
@@ -542,26 +498,6 @@ export default function AddDichVuScreen() {
     });
   }
 
-  const renderStoppedCard = (target: DichVuDto) => (
-    <Card>
-      <InfoBanner
-        tone="warning"
-        message={`Dịch vụ "${target.tenDichVu}" (${formatVnd(target.donGia)} / ${formatUnitDisplay(target.donViTinh)}) đang ở mục Ngừng sử dụng. Bạn có thể bật lại dịch vụ này thay vì tạo mới.`}
-      />
-      <Button
-        title={busy ? 'Đang bật lại…' : `Dùng lại "${target.tenDichVu}" ngay`}
-        disabled={busy}
-        onPress={() => handleReopenStoppedService(target)}
-      />
-      <Button
-        title="Mở danh sách Dịch vụ"
-        secondary
-        disabled={busy}
-        onPress={() => router.replace('/dich-vu')}
-      />
-    </Card>
-  );
-
   return (
     <Screen title="Thêm dịch vụ mới" hideTitle>
       {isOnboarding ? (
@@ -620,77 +556,69 @@ export default function AddDichVuScreen() {
           </View>
 
           {effectiveActiveLoai === LoaiDichVu.DIEN && !hasActiveDien ? (
-            stoppedDien ? (
-              renderStoppedCard(stoppedDien)
-            ) : (
-              <Card>
-                <View style={styles.group}>
-                  <Text style={styles.label}>Phương pháp tính</Text>
-                  <View style={styles.chips}>
-                    <Chip
-                      label={CACH_TINH_LABEL[CachTinhDichVu.THEO_CHI_SO]}
-                      selected
-                      disabled
-                      onPress={() => undefined}
-                    />
-                  </View>
+            <Card>
+              <View style={styles.group}>
+                <Text style={styles.label}>Phương pháp tính</Text>
+                <View style={styles.chips}>
+                  <Chip
+                    label={CACH_TINH_LABEL[CachTinhDichVu.THEO_CHI_SO]}
+                    selected
+                    disabled
+                    onPress={() => undefined}
+                  />
                 </View>
-                <TextField label="Đơn vị tính" value="kWh" editable={false} />
-                <TextField
-                  label="Đơn giá Điện (đồng / kWh)"
-                  money
-                  placeholder="Ví dụ: 3.500"
-                  value={dienPriceText}
-                  onChangeText={(val) => {
-                    setDienPriceText(val);
-                    clearErrors();
-                  }}
-                  editable={!busy}
-                  onSubmitEditing={handleSubmit}
-                />
-              </Card>
-            )
+              </View>
+              <TextField label="Đơn vị tính" value="kWh" editable={false} />
+              <TextField
+                label="Đơn giá Điện (đồng / kWh)"
+                money
+                placeholder="Ví dụ: 3.500"
+                value={dienPriceText}
+                onChangeText={(val) => {
+                  setDienPriceText(val);
+                  clearErrors();
+                }}
+                editable={!busy}
+                onSubmitEditing={handleSubmit}
+              />
+            </Card>
           ) : null}
 
           {effectiveActiveLoai === LoaiDichVu.NUOC && !hasActiveNuoc ? (
-            stoppedNuoc ? (
-              renderStoppedCard(stoppedNuoc)
-            ) : (
-              <Card>
-                <View style={styles.group}>
-                  <Text style={styles.label}>Phương pháp tính</Text>
-                  <View style={styles.chips}>
-                    {ALLOWED_CACH_TINH[LoaiDichVu.NUOC].map((method) => (
-                      <Chip
-                        key={method}
-                        label={CACH_TINH_LABEL[method]}
-                        selected={nuocMethod === method}
-                        disabled={busy}
-                        onPress={() => {
-                          setNuocMethod(method);
-                          clearErrors();
-                        }}
-                      />
-                    ))}
-                  </View>
+            <Card>
+              <View style={styles.group}>
+                <Text style={styles.label}>Phương pháp tính</Text>
+                <View style={styles.chips}>
+                  {ALLOWED_CACH_TINH[LoaiDichVu.NUOC].map((method) => (
+                    <Chip
+                      key={method}
+                      label={CACH_TINH_LABEL[method]}
+                      selected={nuocMethod === method}
+                      disabled={busy}
+                      onPress={() => {
+                        setNuocMethod(method);
+                        clearErrors();
+                      }}
+                    />
+                  ))}
                 </View>
-                {nuocMethod === CachTinhDichVu.THEO_CHI_SO ? (
-                  <TextField label="Đơn vị tính" value="m³" editable={false} />
-                ) : null}
-                <TextField
-                  label={`Đơn giá Nước (đồng / ${nuocUnit})`}
-                  money
-                  placeholder={nuocMethod === CachTinhDichVu.THEO_CHI_SO ? 'Ví dụ: 15.000' : 'Ví dụ: 80.000'}
-                  value={nuocPriceText}
-                  onChangeText={(val) => {
-                    setNuocPriceText(val);
-                    clearErrors();
-                  }}
-                  editable={!busy}
-                  onSubmitEditing={handleSubmit}
-                />
-              </Card>
-            )
+              </View>
+              {nuocMethod === CachTinhDichVu.THEO_CHI_SO ? (
+                <TextField label="Đơn vị tính" value="m³" editable={false} />
+              ) : null}
+              <TextField
+                label={`Đơn giá Nước (đồng / ${nuocUnit})`}
+                money
+                placeholder={nuocMethod === CachTinhDichVu.THEO_CHI_SO ? 'Ví dụ: 15.000' : 'Ví dụ: 80.000'}
+                value={nuocPriceText}
+                onChangeText={(val) => {
+                  setNuocPriceText(val);
+                  clearErrors();
+                }}
+                editable={!busy}
+                onSubmitEditing={handleSubmit}
+              />
+            </Card>
           ) : null}
 
           {effectiveActiveLoai === LoaiDichVu.KHAC ? (
@@ -791,8 +719,7 @@ export default function AddDichVuScreen() {
             </Card>
           ) : null}
 
-          {currentActiveRooms.length > 0 &&
-          (pendingItems.length > 0 || currentTabStoppedService === null) ? (
+          {currentActiveRooms.length > 0 ? (
             <Card>
               <ServiceRoomPicker
                 rooms={currentActiveRooms}
@@ -803,9 +730,9 @@ export default function AddDichVuScreen() {
                     loaiDichVu: p.loaiDichVu,
                     cachTinh: p.cachTinh,
                   }));
-                  if (effectiveActiveLoai === LoaiDichVu.DIEN && !hasActiveDien && !stoppedDien) {
+                  if (effectiveActiveLoai === LoaiDichVu.DIEN && !hasActiveDien) {
                     list.push({ loaiDichVu: LoaiDichVu.DIEN, cachTinh: CachTinhDichVu.THEO_CHI_SO });
-                  } else if (effectiveActiveLoai === LoaiDichVu.NUOC && !hasActiveNuoc && !stoppedNuoc) {
+                  } else if (effectiveActiveLoai === LoaiDichVu.NUOC && !hasActiveNuoc) {
                     list.push({ loaiDichVu: LoaiDichVu.NUOC, cachTinh: nuocMethod });
                   }
                   return list;
@@ -817,19 +744,17 @@ export default function AddDichVuScreen() {
 
           <FormStatus message={partialStatus} />
           <FormError message={localError || serverError} />
-          {(pendingItems.length > 0 || currentTabStoppedService === null) ? (
-            <Button
-              title={
-                busy
-                  ? 'Đang lưu…'
-                  : pendingItems.length > 1
-                    ? `Lưu ${pendingItems.length} dịch vụ`
-                    : 'Lưu dịch vụ'
-              }
-              disabled={busy}
-              onPress={handleSubmit}
-            />
-          ) : null}
+          <Button
+            title={
+              busy
+                ? 'Đang lưu…'
+                : pendingItems.length > 1
+                  ? `Lưu ${pendingItems.length} dịch vụ`
+                  : 'Lưu dịch vụ'
+            }
+            disabled={busy}
+            onPress={handleSubmit}
+          />
         </>
       )}
       <Button

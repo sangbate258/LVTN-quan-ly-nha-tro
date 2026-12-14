@@ -45,12 +45,11 @@ Khi chạy lệnh `npm run qa --workspace backend -- seed --fresh --yes`, hệ t
 ### A. Nhà trọ 1: **`Khu Trọ QA Chính`** (Chủ: `0988000001` — Chủ Trọ QA)
 - **Địa chỉ:** `123 Nguyễn Văn Cừ, Q.5, TP.HCM`
 - **Cài đặt kỳ thu:** Ngày lập phiếu = ngày hôm nay (tối đa ngày `28`, để chạy `cron today` là trúng ngay ngày lập phiếu) · Hạn thanh toán = `5` ngày.
-- **5 Dịch vụ:**
+- **4 Dịch vụ:**
   1. `Tiền điện`: `100 đ / kWh` — Theo chỉ số công tơ *(Đang dùng)*
   2. `Tiền nước`: `200 đ / m³` — Theo chỉ số công tơ *(Đang dùng)*
   3. `Wifi + Rác`: `1.000 đ / phòng` — Cố định hằng tháng *(Đang dùng)*
   4. `Gửi xe máy`: `500 đ / suất` — Theo số suất *(Đang dùng)*
-  5. `Vệ sinh cũ`: `500 đ / phòng` — Cố định hằng tháng ***(Đã ngừng dùng)***
 - **Cấu trúc Dãy & Tầng:** **1 Dãy (`Dãy A`)**, chia **2 tầng**, tổng **9 phòng** (`5` Đang thuê · `1` Đã giữ chỗ · `1` Tạm ngừng · `2` Trống):
   - **`Dãy A - Tầng trệt` (5 phòng):** `P101`, `P102`, `P103`, `P106`, `P109`
   - **`Dãy A - Tầng 1` (4 phòng):** `P104`, `P105`, `P107`, `P108`

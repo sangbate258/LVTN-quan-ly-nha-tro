@@ -1,5 +1,4 @@
 // SCR-17
-import { TrangThaiDichVu } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -12,7 +11,6 @@ import {
   ErrorRetryBox,
   LoadingBox,
   SectionHeader,
-  StatusBadge,
 } from '@/components/property-ui';
 import { UpdatePriceModal } from '@/components/update-price-modal';
 import { useAuthAction } from '@/hooks/use-auth-action';
@@ -21,15 +19,12 @@ import { useAuth } from '@/lib/auth';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   CACH_TINH_LABEL,
-  DICH_VU_STATUS_META,
   LOAI_DICH_VU_LABEL,
   deleteDichVu,
   formatTenPhongDisplay,
   formatUnitDisplay,
   formatVnd,
   listDichVu,
-  moLaiDichVu,
-  ngungDichVu,
   type ActiveRoomOptionDto,
   type DichVuDto,
   type DichVuRoomRefDto,
@@ -56,7 +51,7 @@ function formatDeleteMessage(service: DichVuDto): string {
 
   const preview = rooms.slice(0, 6).map((r) => formatTenPhongDisplay(r.tenPhong, true)).join(', ');
   const tail = rooms.length > 6 ? ` và ${rooms.length - 6} phòng khác` : '';
-  return `Dịch vụ "${service.tenDichVu}" đang áp dụng cho ${rooms.length} phòng đang thuê (${preview}${tail}).\n\nNếu xóa, hệ thống sẽ tự gỡ dịch vụ này khỏi cả ${rooms.length} hợp đồng trên và không tính vào các phiếu lập sau (phiếu đã lập trước đây giữ nguyên). Nếu chỉ tạm ngưng không thu, hãy chọn Tạm ngừng để giữ cài đặt từng phòng.${draftHint}`;
+  return `Dịch vụ "${service.tenDichVu}" đang áp dụng cho ${rooms.length} phòng đang thuê (${preview}${tail}).\n\nNếu xóa, hệ thống sẽ tự gỡ dịch vụ này khỏi cả ${rooms.length} hợp đồng trên và không tính vào các phiếu lập sau (phiếu đã lập trước đây giữ nguyên). Nếu chỉ muốn ngưng thu ở một số phòng, hãy chọn Sửa để bỏ tích từng phòng.${draftHint}`;
 }
 
 export default function DichVuListScreen() {
@@ -86,7 +81,6 @@ export default function DichVuListScreen() {
   const [loadError, setLoadError] = useState('');
 
   const [editingService, setEditingService] = useState<DichVuDto | null>(null);
-  const [serviceToStop, setServiceToStop] = useState<DichVuDto | null>(null);
   const [serviceToDelete, setServiceToDelete] = useState<DichVuDto | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
 
@@ -162,35 +156,6 @@ export default function DichVuListScreen() {
     }
   }
 
-  function confirmStopService() {
-    if (!serviceToStop) return;
-    const target = serviceToStop;
-    setServiceToStop(null);
-    void run(async () => {
-      await ngungDichVu(request, target.maDichVu);
-      const refreshed = await reloadServicesPromise();
-      setStatusMessage(
-        refreshed
-          ? `Đã tạm ngừng dịch vụ "${target.tenDichVu}".`
-          : `Đã tạm ngừng dịch vụ "${target.tenDichVu}", nhưng không thể tải lại danh sách mới nhất.`,
-      );
-    });
-  }
-
-  function handleReopenService(target: DichVuDto) {
-    setActionError('');
-    setStatusMessage('');
-    void run(async () => {
-      await moLaiDichVu(request, target.maDichVu);
-      const refreshed = await reloadServicesPromise();
-      setStatusMessage(
-        refreshed
-          ? `Đã mở lại dịch vụ "${target.tenDichVu}".`
-          : `Đã mở lại dịch vụ "${target.tenDichVu}", nhưng không thể tải lại danh sách mới nhất.`,
-      );
-    });
-  }
-
   function confirmDeleteService() {
     if (!serviceToDelete) return;
     const target = serviceToDelete;
@@ -242,8 +207,6 @@ export default function DichVuListScreen() {
   const isPendingHouse = settledHouseId !== selectedHouse.maNhaTro;
   const currentServices = dataState.houseId === selectedHouse.maNhaTro ? dataState.danhSach : [];
   const currentRooms = dataState.houseId === selectedHouse.maNhaTro ? dataState.phongDangThue : [];
-  const activeServices = currentServices.filter((s) => s.trangThai === TrangThaiDichVu.DANG_DUNG);
-  const stoppedServices = currentServices.filter((s) => s.trangThai === TrangThaiDichVu.NGUNG);
 
   return (
     <Screen title="Dịch vụ & đơn giá" hideTitle>
@@ -283,10 +246,10 @@ export default function DichVuListScreen() {
         />
       ) : null}
 
-      {activeServices.length > 0 ? (
+      {currentServices.length > 0 ? (
         <>
-          <SectionHeader title={`Đang sử dụng (${activeServices.length})`} />
-          {activeServices.map((service) => (
+          <SectionHeader title={`Đang sử dụng (${currentServices.length})`} />
+          {currentServices.map((service) => (
             <Card key={service.maDichVu}>
               <Text style={styles.name}>{service.tenDichVu}</Text>
               <Text style={styles.meta}>
@@ -312,67 +275,7 @@ export default function DichVuListScreen() {
                     }}
                   />
                 </View>
-                <View style={styles.actionStopWrap}>
-                  <Button
-                    title="Tạm ngừng"
-                    secondary
-                    compact
-                    disabled={busy}
-                    onPress={() => {
-                      setActionError('');
-                      setStatusMessage('');
-                      setServiceToStop(service);
-                    }}
-                  />
-                </View>
                 <View style={styles.actionDeleteWrap}>
-                  <Button
-                    title="Xóa"
-                    variant="danger"
-                    compact
-                    disabled={busy}
-                    onPress={() => {
-                      setActionError('');
-                      setStatusMessage('');
-                      setServiceToDelete(service);
-                    }}
-                  />
-                </View>
-              </View>
-            </Card>
-          ))}
-        </>
-      ) : null}
-
-      {stoppedServices.length > 0 ? (
-        <>
-          <SectionHeader
-            title={`Ngừng sử dụng (${stoppedServices.length})`}
-            subtitle="Không tính vào phiếu báo phí mới."
-          />
-          {stoppedServices.map((service) => (
-            <Card key={service.maDichVu}>
-              <View style={styles.rowHeader}>
-                <Text style={styles.name}>{service.tenDichVu}</Text>
-                <StatusBadge meta={DICH_VU_STATUS_META[service.trangThai]} />
-              </View>
-              <Text style={styles.meta}>
-                {LOAI_DICH_VU_LABEL[service.loaiDichVu]} · {CACH_TINH_LABEL[service.cachTinh]}
-              </Text>
-              <Text style={styles.meta}>
-                Đơn giá lưu: {formatVnd(service.donGia)} / {formatUnitDisplay(service.donViTinh)}
-              </Text>
-              <View style={styles.actionsRow}>
-                <View style={styles.actionHalfWrap}>
-                  <Button
-                    title="Dùng lại"
-                    variant="soft"
-                    compact
-                    disabled={busy}
-                    onPress={() => handleReopenService(service)}
-                  />
-                </View>
-                <View style={styles.actionHalfWrap}>
                   <Button
                     title="Xóa"
                     variant="danger"
@@ -419,34 +322,11 @@ export default function DichVuListScreen() {
         onCancel={() => setServiceToDelete(null)}
         onConfirm={confirmDeleteService}
       />
-
-      <ConfirmDialog
-        visible={serviceToStop !== null}
-        message={
-          serviceToStop
-            ? `${
-                serviceToStop.soHopDongDangApDung > 0
-                  ? `Hiện có ${serviceToStop.soHopDongDangApDung} hợp đồng đang áp dụng dịch vụ "${serviceToStop.tenDichVu}". `
-                  : ''
-              }Tạm ngừng dịch vụ này? Danh sách phòng và số suất cũ vẫn được giữ nguyên để bật Dùng lại sau này.`
-            : ''
-        }
-        confirmTitle={busy ? 'Đang xử lý…' : 'Tạm ngừng'}
-        busy={busy}
-        onCancel={() => setServiceToStop(null)}
-        onConfirm={confirmStopService}
-      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  rowHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: theme.space.small,
-  },
   name: {
     flex: 1,
     fontSize: 18,
@@ -470,13 +350,7 @@ const styles = StyleSheet.create({
   actionEditWrap: {
     flex: 1,
   },
-  actionStopWrap: {
-    flex: 1.4,
-  },
   actionDeleteWrap: {
-    flex: 1,
-  },
-  actionHalfWrap: {
     flex: 1,
   },
 });

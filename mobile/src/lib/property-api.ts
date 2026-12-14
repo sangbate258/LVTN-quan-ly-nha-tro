@@ -188,17 +188,6 @@ export const PHONG_STATUS_META: Record<TrangThaiPhong, StatusMeta> = {
   },
 };
 
-export const DICH_VU_STATUS_META: Record<TrangThaiDichVu, StatusMeta> = {
-  [TrangThaiDichVu.DANG_DUNG]: {
-    label: 'Đang dùng',
-    ...STATUS_TONES.success,
-  },
-  [TrangThaiDichVu.NGUNG]: {
-    label: 'Ngừng sử dụng',
-    ...STATUS_TONES.neutral,
-  },
-};
-
 export const LOAI_DICH_VU_LABEL: Record<LoaiDichVu, string> = {
   [LoaiDichVu.DIEN]: 'Điện',
   [LoaiDichVu.NUOC]: 'Nước',
@@ -632,14 +621,6 @@ export function updateDichVu(
   }>,
 ) {
   return request<DichVuDto>(`/api/dich-vu/${maDichVu}`, input, 'PATCH');
-}
-
-export function ngungDichVu(request: RequestFn, maDichVu: number) {
-  return request<DichVuDto>(`/api/dich-vu/${maDichVu}/ngung`, {});
-}
-
-export function moLaiDichVu(request: RequestFn, maDichVu: number) {
-  return request<DichVuDto>(`/api/dich-vu/${maDichVu}/mo-lai`, {});
 }
 
 export function deleteDichVu(request: RequestFn, maDichVu: number) {

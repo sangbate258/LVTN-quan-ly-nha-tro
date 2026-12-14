@@ -73,7 +73,6 @@ interface HomeSummary {
   houseId: number;
   thongKeTrangThai: PhongListResponse['thongKeTrangThai'];
   activeServiceCount: number;
-  stoppedServiceCount: number;
   bank: BankAccountDto;
   congNo: CongNoResponse | null;
   pendingReportCount: number | null;
@@ -507,7 +506,6 @@ function LandlordHomeScreen() {
         houseId: maNhaTro,
         thongKeTrangThai: roomsRes.thongKeTrangThai,
         activeServiceCount,
-        stoppedServiceCount: servicesRes.danhSach.length - activeServiceCount,
         bank: bankRes,
         congNo: congNoRes.status === 'fulfilled' ? congNoRes.value : null,
         pendingReportCount:
@@ -652,7 +650,7 @@ function LandlordHomeScreen() {
     icon: IconPair;
     label: string;
     hint: string;
-    path: '/phong/them' | '/dich-vu' | '/dich-vu/them' | '/tai-khoan-ngan-hang';
+    path: '/phong/them' | '/dich-vu/them' | '/tai-khoan-ngan-hang';
   }[] = [];
   if (stats && stats.tongSo === 0) {
     setupItems.push({
@@ -664,23 +662,13 @@ function LandlordHomeScreen() {
     });
   }
   if (currentSummary && currentSummary.activeServiceCount === 0) {
-    setupItems.push(
-      currentSummary.stoppedServiceCount > 0
-        ? {
-            key: 'services',
-            icon: { ios: 'bolt', android: 'bolt' },
-            label: 'Bật lại hoặc quản lý dịch vụ điện, nước',
-            hint: `Đang có ${currentSummary.stoppedServiceCount} dịch vụ tạm ngừng`,
-            path: '/dich-vu',
-          }
-        : {
-            key: 'services',
-            icon: { ios: 'bolt', android: 'bolt' },
-            label: 'Khai báo dịch vụ điện, nước',
-            hint: 'Chưa có dịch vụ đang dùng',
-            path: '/dich-vu/them',
-          },
-    );
+    setupItems.push({
+      key: 'services',
+      icon: { ios: 'bolt', android: 'bolt' },
+      label: 'Khai báo dịch vụ điện, nước',
+      hint: 'Chưa có dịch vụ đang dùng',
+      path: '/dich-vu/them',
+    });
   }
   if (currentSummary && !currentSummary.bank.daThietLap) {
     setupItems.push({

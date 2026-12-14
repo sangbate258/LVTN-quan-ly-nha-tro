@@ -11,7 +11,6 @@ import type { DichVuDto } from '@/lib/property-api';
 
 const mockListDichVu = jest.fn();
 const mockCreateDichVu = jest.fn();
-const mockMoLaiDichVu = jest.fn();
 const mockRefreshHouses = jest.fn();
 const mockRequest = jest.fn();
 
@@ -38,7 +37,6 @@ jest.mock('@/lib/property-api', () => {
     ...actual,
     listDichVu: (...args: unknown[]) => mockListDichVu(...args),
     createDichVu: (...args: unknown[]) => mockCreateDichVu(...args),
-    moLaiDichVu: (...args: unknown[]) => mockMoLaiDichVu(...args),
   };
 });
 
@@ -63,7 +61,6 @@ describe('AddDichVuScreen (SCR-18)', () => {
     jest.clearAllMocks();
     mockRefreshHouses.mockResolvedValue(undefined);
     mockCreateDichVu.mockResolvedValue({});
-    mockMoLaiDichVu.mockResolvedValue({});
   });
 
   test('nháp Điện / Nước / Dịch vụ khác độc lập nhau, không dính giá khi chuyển tab và lưu đủ cả 3 loại', async () => {
@@ -178,7 +175,7 @@ describe('AddDichVuScreen (SCR-18)', () => {
     expect(screen.getByText('Dịch vụ "Rác" đã tồn tại trong nhà trọ này.')).toBeTruthy();
   });
 
-  test('chọn tất cả phòng đang thuê khi tạo dịch vụ & chặn tên trùng dịch vụ đã ngừng', async () => {
+  test('chọn tất cả phòng đang thuê khi tạo dịch vụ & chặn tên trùng dịch vụ đã tồn tại', async () => {
     mockListDichVu.mockResolvedValue({
       danhSach: [
         makeExistingService({
@@ -188,7 +185,7 @@ describe('AddDichVuScreen (SCR-18)', () => {
           cachTinh: CachTinhDichVu.CO_DINH_THANG,
           donViTinh: 'phòng',
           donGia: 100000,
-          trangThai: TrangThaiDichVu.NGUNG,
+          trangThai: TrangThaiDichVu.DANG_DUNG,
         }),
       ],
       phongDangThue: [
@@ -229,13 +226,13 @@ describe('AddDichVuScreen (SCR-18)', () => {
       screen.getByText(/Phòng A9 chưa có chỉ số điện ban đầu/),
     ).toBeTruthy();
 
-    // Thử thêm tên trùng dịch vụ đang NGUNG -> báo lỗi rõ hướng dẫn Dùng lại hoặc Xóa
+    // Thử thêm tên trùng dịch vụ đã tồn tại -> báo lỗi trùng tên chuẩn
     await fireEvent.press(screen.getByText('Dịch vụ khác'));
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe'), 'Wifi');
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 100.000'), '100000');
     await fireEvent.press(screen.getByText('+ Thêm dịch vụ khác'));
     expect(
-      screen.getByText(/Dịch vụ "Wifi" đang ở mục Ngừng sử dụng/),
+      screen.getByText(/Dịch vụ "Wifi" bị trùng với "Wifi" đã tồn tại trong nhà trọ/),
     ).toBeTruthy();
 
     // Sửa sang tên mới "Rác" và lưu kèm 2 hợp đồng đã chọn
@@ -255,48 +252,36 @@ describe('AddDichVuScreen (SCR-18)', () => {
     });
   });
 
-  test('chặn nhập trùng khi Điện/Nước đang Ngừng sử dụng và cho phép bật lại ngay tại màn hình', async () => {
-    const stoppedDien = makeExistingService({
+  test('khóa tab Điện/Nước khi đã tồn tại và tự chuyển sang Dịch vụ khác (không còn nút Dùng lại)', async () => {
+    const activeDien = makeExistingService({
       maDichVu: 11,
       loaiDichVu: LoaiDichVu.DIEN,
       tenDichVu: 'Điện',
       donGia: 3500,
-      trangThai: TrangThaiDichVu.NGUNG,
+      trangThai: TrangThaiDichVu.DANG_DUNG,
     });
-    const stoppedNuoc = makeExistingService({
+    const activeNuoc = makeExistingService({
       maDichVu: 12,
       loaiDichVu: LoaiDichVu.NUOC,
       tenDichVu: 'Nước',
       cachTinh: CachTinhDichVu.THEO_CHI_SO,
       donViTinh: 'm³',
       donGia: 15000,
-      trangThai: TrangThaiDichVu.NGUNG,
+      trangThai: TrangThaiDichVu.DANG_DUNG,
     });
 
-    mockListDichVu
-      .mockResolvedValueOnce({ danhSach: [stoppedDien, stoppedNuoc] })
-      .mockResolvedValueOnce({
-        danhSach: [{ ...stoppedDien, trangThai: TrangThaiDichVu.DANG_DUNG }, stoppedNuoc],
-      });
+    mockListDichVu.mockResolvedValueOnce({ danhSach: [activeDien, activeNuoc] });
 
     await render(<AddDichVuScreen />);
 
     await waitFor(() => {
-      expect(screen.getByText('Dùng lại "Điện" ngay')).toBeTruthy();
+      expect(screen.getByText('Điện (đã có)')).toBeTruthy();
+      expect(screen.getByText('Nước (đã có)')).toBeTruthy();
+      expect(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe')).toBeTruthy();
     });
 
-    expect(screen.queryByPlaceholderText('Ví dụ: 3.500')).toBeNull();
-    expect(screen.queryByText('Lưu dịch vụ')).toBeNull();
-    expect(screen.getByText(/Dịch vụ "Điện".*đang ở mục Ngừng sử dụng/)).toBeTruthy();
-    expect(screen.getByText('Mở danh sách Dịch vụ')).toBeTruthy();
-
-    await fireEvent.press(screen.getByText('Dùng lại "Điện" ngay'));
-
-    await waitFor(() => {
-      expect(mockMoLaiDichVu).toHaveBeenCalledWith(mockRequest, 11);
-      expect(screen.getByText('Đã bật lại dịch vụ "Điện".')).toBeTruthy();
-      expect(screen.getByText('Dùng lại "Nước" ngay')).toBeTruthy();
-    });
+    expect(screen.queryByText(/Dùng lại/)).toBeNull();
+    expect(screen.getByText('Lưu dịch vụ')).toBeTruthy();
   });
 
   test('chọn dịch vụ trong danh sách sẽ lưu để bật đúng tab và điền lại dữ liệu lên ô nhập để sửa', async () => {

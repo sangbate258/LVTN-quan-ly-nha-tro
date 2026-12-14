@@ -1115,58 +1115,27 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     });
     assert.equal(auditCount, 0);
 
-    const deactivated = await apiJson(
-      baseUrl,
-      'POST',
-      `/api/dich-vu/${maDichVuDien}/ngung`,
-      undefined,
-      token,
-    );
-    assert.equal(deactivated.status, 200);
-    assert.equal(deactivated.data.trangThai, TrangThaiDichVu.NGUNG);
-
-    const dbService = await prisma.dichVu.findUnique({ where: { maDichVu: maDichVuDien } });
-    assert.ok(dbService);
-    assert.equal(dbService.trangThai, TrangThaiDichVu.NGUNG);
-
-    const updateAfterNgung = await apiJson(
-      baseUrl,
-      'PATCH',
-      `/api/dich-vu/${maDichVuDien}`,
-      { donGia: 4_200 },
-      token,
-    );
-    assert.equal(updateAfterNgung.status, 409);
-
-    // Không tự đổi tên bản ngừng sang "(cũ)"; báo lỗi trùng tên rõ ràng và cho phép bấm Dùng lại
-    const dupStoppedDien = await apiJson(
-      baseUrl,
-      'POST',
-      `/api/nha-tro/${maNhaTro}/dich-vu`,
-      {
-        loaiDichVu: LoaiDichVu.DIEN,
-        cachTinh: CachTinhDichVu.THEO_CHI_SO,
-        donViTinh: 'kWh',
-        donGia: 4_000,
-      },
-      token,
-    );
-    assert.equal(dupStoppedDien.status, 409);
-    assert.equal((dupStoppedDien.data.error as { code: string }).code, 'TEN_DICH_VU_DA_TON_TAI');
-    const oldStoppedDien = await prisma.dichVu.findUniqueOrThrow({
-      where: { maDichVu: maDichVuDien },
-    });
-    assert.equal(oldStoppedDien.tenDichVu, 'Điện');
-
-    const reopenedDien = await apiJson(
-      baseUrl,
-      'POST',
-      `/api/dich-vu/${maDichVuDien}/mo-lai`,
-      undefined,
-      token,
-    );
-    assert.equal(reopenedDien.status, 200);
-    assert.equal(reopenedDien.data.trangThai, TrangThaiDichVu.DANG_DUNG);
+    // Không còn API Tạm ngừng / Dùng lại dịch vụ; tạo thêm dịch vụ Điện vẫn bị chặn tối đa 1
+    const [ngungRes, moLaiRes, dupDienRes] = await Promise.all([
+      apiJson(baseUrl, 'POST', `/api/dich-vu/${maDichVuDien}/ngung`, undefined, token),
+      apiJson(baseUrl, 'POST', `/api/dich-vu/${maDichVuDien}/mo-lai`, undefined, token),
+      apiJson(
+        baseUrl,
+        'POST',
+        `/api/nha-tro/${maNhaTro}/dich-vu`,
+        {
+          loaiDichVu: LoaiDichVu.DIEN,
+          cachTinh: CachTinhDichVu.THEO_CHI_SO,
+          donViTinh: 'kWh',
+          donGia: 4_000,
+        },
+        token,
+      ),
+    ]);
+    assert.equal(ngungRes.status, 404);
+    assert.equal(moLaiRes.status, 404);
+    assert.equal(dupDienRes.status, 409);
+    assert.equal((dupDienRes.data.error as { code: string }).code, 'DA_CO_DICH_VU_DIEN');
   });
 
   it('4.1.13 TC 1 Phân quyền & cô lập dữ liệu: Chủ trọ B và Khách thuê không truy cập được API/dữ liệu Nhóm B của Chủ trọ A', async () => {
@@ -1250,8 +1219,6 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
         landlordBToken,
       ),
       apiJson(baseUrl, 'PATCH', `/api/dich-vu/${maDichVuA}`, { donGia: 1 }, landlordBToken),
-      apiJson(baseUrl, 'POST', `/api/dich-vu/${maDichVuA}/ngung`, undefined, landlordBToken),
-      apiJson(baseUrl, 'POST', `/api/dich-vu/${maDichVuA}/mo-lai`, undefined, landlordBToken),
       apiJson(baseUrl, 'DELETE', `/api/dich-vu/${maDichVuA}`, undefined, landlordBToken),
       apiJson(baseUrl, 'DELETE', `/api/phong/${maPhongA}`, undefined, landlordBToken),
     ]);
@@ -1877,7 +1844,7 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.ok(tk.maTaiKhoan > 0);
   });
 
-  it('đồng thời mở lại 2 dịch vụ Điện đã ngừng chỉ cho 1 thành công, xóa dịch vụ công tơ dọn dòng nháp chưa chốt và chặn 403 xóa chéo phòng/nhà trọ', async () => {
+  it('đồng thời tạo 2 dịch vụ Điện chỉ cho 1 thành công, xóa dịch vụ công tơ dọn dòng nháp chưa chốt và chặn 403 xóa chéo phòng/nhà trọ', async () => {
     const owner = await createAccountWithToken('0933330001', 'Chủ trọ Race B', VaiTro.CHU_TRO);
     const stranger = await createAccountWithToken('0933330002', 'Chủ trọ Ngoài B', VaiTro.CHU_TRO);
 
@@ -1901,49 +1868,38 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     assert.equal(roomRes.status, 201);
     const maPhong = Number((roomRes.data.danhSachPhong as Array<{ maPhong: number }>)[0]!.maPhong);
 
-    // Tạo 2 dịch vụ Điện lần lượt rồi ngừng cả 2
-    const dien1 = await apiJson(
-      baseUrl,
-      'POST',
-      `/api/nha-tro/${maNhaTro}/dich-vu`,
-      {
-        tenDichVu: 'Điện 1',
-        loaiDichVu: LoaiDichVu.DIEN,
-        cachTinh: CachTinhDichVu.THEO_CHI_SO,
-        donViTinh: 'kWh',
-        donGia: 3_500,
-      },
-      owner.token,
-    );
-    assert.equal(dien1.status, 201);
-    const id1 = Number(dien1.data.maDichVu);
-    await apiJson(baseUrl, 'POST', `/api/dich-vu/${id1}/ngung`, {}, owner.token);
-
-    const dien2 = await apiJson(
-      baseUrl,
-      'POST',
-      `/api/nha-tro/${maNhaTro}/dich-vu`,
-      {
-        tenDichVu: 'Điện 2',
-        loaiDichVu: LoaiDichVu.DIEN,
-        cachTinh: CachTinhDichVu.THEO_CHI_SO,
-        donViTinh: 'kWh',
-        donGia: 3_800,
-      },
-      owner.token,
-    );
-    assert.equal(dien2.status, 201);
-    const id2 = Number(dien2.data.maDichVu);
-    await apiJson(baseUrl, 'POST', `/api/dich-vu/${id2}/ngung`, {}, owner.token);
-
-    // Đồng thời mở lại cả 2 -> đúng 1 cái 200, 1 cái 409
-    const [reopen1, reopen2] = await Promise.all([
-      apiJson(baseUrl, 'POST', `/api/dich-vu/${id1}/mo-lai`, {}, owner.token),
-      apiJson(baseUrl, 'POST', `/api/dich-vu/${id2}/mo-lai`, {}, owner.token),
+    // Đồng thời tạo 2 dịch vụ Điện -> đúng 1 cái 201, 1 cái 409
+    const [dien1, dien2] = await Promise.all([
+      apiJson(
+        baseUrl,
+        'POST',
+        `/api/nha-tro/${maNhaTro}/dich-vu`,
+        {
+          tenDichVu: 'Điện 1',
+          loaiDichVu: LoaiDichVu.DIEN,
+          cachTinh: CachTinhDichVu.THEO_CHI_SO,
+          donViTinh: 'kWh',
+          donGia: 3_500,
+        },
+        owner.token,
+      ),
+      apiJson(
+        baseUrl,
+        'POST',
+        `/api/nha-tro/${maNhaTro}/dich-vu`,
+        {
+          tenDichVu: 'Điện 2',
+          loaiDichVu: LoaiDichVu.DIEN,
+          cachTinh: CachTinhDichVu.THEO_CHI_SO,
+          donViTinh: 'kWh',
+          donGia: 3_800,
+        },
+        owner.token,
+      ),
     ]);
-    assert.deepEqual([reopen1.status, reopen2.status].sort((a, b) => a - b), [200, 409]);
+    assert.deepEqual([dien1.status, dien2.status].sort((a, b) => a - b), [201, 409]);
 
-    const activeDienId = reopen1.status === 200 ? id1 : id2;
+    const activeDienId = Number((dien1.status === 201 ? dien1 : dien2).data.maDichVu);
     await prisma.phong.update({ where: { maPhong }, data: { trangThai: TrangThaiPhong.DANG_THUE } });
     const hd = await prisma.hopDong.create({
       data: {

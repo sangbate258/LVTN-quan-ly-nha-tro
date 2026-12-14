@@ -11,8 +11,6 @@ import type { ActiveRoomOptionDto, DichVuDto } from '@/lib/property-api';
 
 const mockListDichVu = jest.fn();
 const mockUpdateDichVu = jest.fn();
-const mockNgungDichVu = jest.fn();
-const mockMoLaiDichVu = jest.fn();
 const mockDeleteDichVu = jest.fn();
 const mockRefreshHouses = jest.fn();
 const mockRequest = jest.fn();
@@ -40,8 +38,6 @@ jest.mock('@/lib/property-api', () => {
     ...actual,
     listDichVu: (...args: unknown[]) => mockListDichVu(...args),
     updateDichVu: (...args: unknown[]) => mockUpdateDichVu(...args),
-    ngungDichVu: (...args: unknown[]) => mockNgungDichVu(...args),
-    moLaiDichVu: (...args: unknown[]) => mockMoLaiDichVu(...args),
     deleteDichVu: (...args: unknown[]) => mockDeleteDichVu(...args),
   };
 });
@@ -88,7 +84,7 @@ const WATER_ACTIVE: DichVuDto = {
   soPhieuNhapLienQuan: 0,
 };
 
-const WIFI_STOPPED: DichVuDto = {
+const WIFI_ACTIVE: DichVuDto = {
   maDichVu: 3,
   maNhaTro: 10,
   tenDichVu: 'Wifi',
@@ -96,7 +92,7 @@ const WIFI_STOPPED: DichVuDto = {
   cachTinh: CachTinhDichVu.CO_DINH_THANG,
   donViTinh: 'phòng/tháng',
   donGia: 100000,
-  trangThai: TrangThaiDichVu.NGUNG,
+  trangThai: TrangThaiDichVu.DANG_DUNG,
   coTheXoa: true,
   soHopDongDangApDung: 2,
   danhSachPhongDangApDung: [
@@ -111,12 +107,12 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
     jest.clearAllMocks();
     mockRefreshHouses.mockResolvedValue(undefined);
     mockListDichVu.mockResolvedValue({
-      danhSach: [WATER_ACTIVE, WIFI_STOPPED],
+      danhSach: [WATER_ACTIVE, WIFI_ACTIVE],
       phongDangThue: ROOM_OPTIONS,
     });
   });
 
-  test('hiển thị nút Sửa / Tạm ngừng / Xóa cho thẻ đang dùng và Dùng lại / Xóa cho thẻ ngừng, hỗ trợ sửa tên/cách tính/chọn phòng và xóa tự gỡ phòng', async () => {
+  test('chỉ hiển thị 2 nút Sửa và Xóa cho mỗi dịch vụ, hỗ trợ sửa tên/cách tính/chọn phòng và xóa tự gỡ phòng', async () => {
     mockUpdateDichVu.mockResolvedValue({
       ...WATER_ACTIVE,
       tenDichVu: 'Nước',
@@ -125,7 +121,6 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
       donGia: 18000,
       phongThieuChiSoBanDau: ['Phòng A9'],
     });
-    mockMoLaiDichVu.mockResolvedValue({ ...WIFI_STOPPED, trangThai: TrangThaiDichVu.DANG_DUNG });
     mockDeleteDichVu.mockResolvedValue({ ok: true, maDichVu: 3, soHopDongDaGo: 2 });
 
     await render(<DichVuListScreen />);
@@ -133,11 +128,16 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
     await waitFor(() => {
       expect(screen.getByText('Nước theo số suất')).toBeTruthy();
       expect(screen.getByText('Áp dụng: 1 phòng (Phòng A9)')).toBeTruthy();
-      expect(screen.getByText('Dùng lại')).toBeTruthy();
+      expect(screen.getByText('Wifi')).toBeTruthy();
     });
 
+    expect(screen.getAllByText('Sửa')).toHaveLength(2);
+    expect(screen.getAllByText('Xóa')).toHaveLength(2);
+    expect(screen.queryByText('Tạm ngừng')).toBeNull();
+    expect(screen.queryByText('Dùng lại')).toBeNull();
+
     // Mở Sửa dịch vụ -> đổi tên "Nước", đổi sang Theo chỉ số công tơ, chọn tất cả phòng
-    await fireEvent.press(screen.getByText('Sửa'));
+    await fireEvent.press(screen.getAllByText('Sửa')[0]!);
     expect(screen.getByText('Chỉnh sửa dịch vụ')).toBeTruthy();
 
     await fireEvent.changeText(screen.getByDisplayValue('Nước theo số suất'), 'Nước');
@@ -170,18 +170,14 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
       });
     });
 
-    // Bấm Dùng lại trên thẻ đã ngừng
-    await fireEvent.press(screen.getByText('Dùng lại'));
-    await waitFor(() => {
-      expect(mockMoLaiDichVu).toHaveBeenCalledWith(mockRequest, 3);
-    });
-
-    // Bấm Xóa trên thẻ Wifi (đang gắn 2 phòng A9, A10) -> hộp thoại liệt kê rõ A9, A10
+    // Bấm Xóa trên thẻ Wifi (đang gắn 2 phòng A9, A10) -> hộp thoại liệt kê rõ A9, A10 và gợi ý Sửa
     const deleteButtons = screen.getAllByText('Xóa');
     await fireEvent.press(deleteButtons[1]!);
     expect(
       screen.getByText(/đang áp dụng cho 2 phòng đang thuê \(Phòng A9, Phòng A10\)/),
     ).toBeTruthy();
+    expect(screen.getByText(/hãy chọn Sửa để bỏ tích từng phòng/)).toBeTruthy();
+    expect(screen.queryByText(/Tạm ngừng/)).toBeNull();
 
     await fireEvent.press(screen.getByText('Xóa dịch vụ'));
     await waitFor(() => {
@@ -189,41 +185,18 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
     });
   });
 
-  test('bấm Tạm ngừng không còn nút Ngừng & tạo mới và gọi ngungDichVu khi xác nhận', async () => {
-    mockNgungDichVu.mockResolvedValue({ ...WATER_ACTIVE, trangThai: TrangThaiDichVu.NGUNG });
-
-    await render(<DichVuListScreen />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Tạm ngừng')).toBeTruthy();
-    });
-
-    await fireEvent.press(screen.getByText('Tạm ngừng'));
-    expect(screen.queryByText('Ngừng & tạo mới')).toBeNull();
-    expect(
-      screen.getByText(/Tạm ngừng dịch vụ này\? Danh sách phòng và số suất cũ vẫn được giữ nguyên/),
-    ).toBeTruthy();
-
-    const stopConfirmButtons = screen.getAllByText('Tạm ngừng');
-    await fireEvent.press(stopConfirmButtons[stopConfirmButtons.length - 1]!);
-
-    await waitFor(() => {
-      expect(mockNgungDichVu).toHaveBeenCalledWith(mockRequest, 2);
-    });
-  });
-
   test('hiển thị cảnh báo + nút thử lại khi tải lại danh sách dịch vụ thất bại sau thao tác', async () => {
     mockListDichVu
       .mockResolvedValueOnce({
-        danhSach: [WATER_ACTIVE, WIFI_STOPPED],
+        danhSach: [WATER_ACTIVE, WIFI_ACTIVE],
         phongDangThue: ROOM_OPTIONS,
       })
       .mockRejectedValueOnce(new ApiError(500, 'SERVER_ERROR', 'Lỗi tải lại dịch vụ'))
       .mockResolvedValueOnce({
-        danhSach: [{ ...WATER_ACTIVE, trangThai: TrangThaiDichVu.NGUNG }, WIFI_STOPPED],
+        danhSach: [WIFI_ACTIVE],
         phongDangThue: ROOM_OPTIONS,
       });
-    mockNgungDichVu.mockResolvedValueOnce({ ...WATER_ACTIVE, trangThai: TrangThaiDichVu.NGUNG });
+    mockDeleteDichVu.mockResolvedValueOnce({ ok: true, maDichVu: 2, soHopDongDaGo: 1 });
 
     await render(<DichVuListScreen />);
 
@@ -231,14 +204,13 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
       expect(screen.getByText('Nước theo số suất')).toBeTruthy();
     });
 
-    await fireEvent.press(screen.getByText('Tạm ngừng'));
-    const stopButtons = screen.getAllByText('Tạm ngừng');
-    await fireEvent.press(stopButtons[stopButtons.length - 1]!);
+    await fireEvent.press(screen.getAllByText('Xóa')[0]!);
+    await fireEvent.press(screen.getByText('Xóa dịch vụ'));
 
     await waitFor(() => {
       expect(
         screen.getByText(
-          'Đã tạm ngừng dịch vụ "Nước theo số suất", nhưng không thể tải lại danh sách mới nhất.',
+          'Đã xóa dịch vụ "Nước theo số suất" và gỡ khỏi 1 hợp đồng đang thuê. (Không thể tải lại danh sách mới nhất.)',
         ),
       ).toBeTruthy();
       expect(screen.getByText('Lỗi tải lại dịch vụ')).toBeTruthy();

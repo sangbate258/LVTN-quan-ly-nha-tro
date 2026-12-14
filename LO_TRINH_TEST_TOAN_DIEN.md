@@ -87,7 +87,7 @@ Mở **Danh sách phòng** của `Khu Trọ QA Chính`:
 - **Đạt khi:** `P101` tăng giá hợp đồng + ghi Nhật ký thay đổi + **tự động gửi thông báo cho khách thuê**; `P108` (đã thanh lý) không bị lỗi. *(Nếu muốn giữ giá `2.000 đ` cho dễ nhẩm, bấm lại chọn **Đặt giá mới** `2.000 đ` cho `P101`).*
 
 ### Bước 11 — Ràng buộc Dịch vụ, Nước theo suất & Sửa dịch vụ (`D1, D2, D3`)
-1. **`D1`:** Vào **Tôi → Quản lý dịch vụ** (`Khu Trọ QA Chính`), bấm thêm dịch vụ thấy tab Điện & Nước khóa tạo trùng. Tạm ngừng thử `Tiền nước`, rồi mở màn Thêm dịch vụ thấy banner + nút **`Dùng lại "Tiền nước" ngay`** → bấm dùng lại ngay!
+1. **`D1`:** Vào **Tôi → Quản lý dịch vụ** (`Khu Trọ QA Chính`), thấy mỗi thẻ dịch vụ chỉ có 2 nút **`Sửa`** và **`Xóa`** (không còn nút Tạm ngừng/Dùng lại); bấm **Thêm dịch vụ** thấy tab Điện & Nước khóa tạo trùng, chỉ cho thêm Dịch vụ khác.
 2. **`D3`:** Thử thêm dịch vụ khác tên `"rác , WIFI"` (đạt khi bị chặn trùng từ khóa chuẩn hóa với `Wifi + Rác`). Sau đó chạm sửa `Wifi + Rác` → thử đổi nhẹ tên hoặc đơn giá (khi đổi đơn giá/cách tính sẽ bắt buộc nhập **Lý do**) hoặc tích chọn phòng trong danh sách phòng đang thuê → Lưu (**đạt khi:** cập nhật xong có ghi Nhật ký thay đổi trên hợp đồng bị tác động).
 3. **`D2`:** Đổi Topbar sang **`Khu Trọ Phụ QA`**, mở phòng trống **`B102`** → bấm **Lập hợp đồng** thử thêm `2` thành viên → thấy `Tiền nước theo người` tự nhảy thành `2` suất; thử gõ tay lại thành `1` thấy hiện cảnh báo vàng nhẹ *(bấm Hủy, chưa cần lưu hợp đồng này)*.
 

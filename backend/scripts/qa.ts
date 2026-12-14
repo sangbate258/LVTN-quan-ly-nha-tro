@@ -338,17 +338,6 @@ async function seedQaScenarios(options: { fresh: boolean; keepUploads: boolean }
         trangThai: TrangThaiDichVu.DANG_DUNG,
       },
     }),
-    prisma.dichVu.create({
-      data: {
-        maNhaTro: houseMain.maNhaTro,
-        tenDichVu: 'Vệ sinh cũ',
-        loaiDichVu: LoaiDichVu.KHAC,
-        cachTinh: CachTinhDichVu.CO_DINH_THANG,
-        donViTinh: 'phòng',
-        donGia: 500,
-        trangThai: TrangThaiDichVu.NGUNG,
-      },
-    }),
   ]);
 
   const [dvSubDien, dvSubNuoc, dvSubWifi] = await Promise.all([

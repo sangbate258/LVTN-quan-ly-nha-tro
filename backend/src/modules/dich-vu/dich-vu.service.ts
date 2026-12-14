@@ -283,19 +283,11 @@ async function assertUniqueDichVuNameInTx(
       maNhaTro,
       ...(excludeMaDichVu !== undefined ? { maDichVu: { not: excludeMaDichVu } } : {}),
     },
-    select: { maDichVu: true, tenDichVu: true, trangThai: true },
+    select: { maDichVu: true, tenDichVu: true },
   });
   const targetKey = normalizeServiceCompareKey(targetName);
   const dup = existing.find((row) => normalizeServiceCompareKey(row.tenDichVu) === targetKey);
   if (!dup) return;
-
-  if (dup.trangThai === TrangThaiDichVu.NGUNG) {
-    throw new AppError(
-      409,
-      'TEN_DICH_VU_DA_TON_TAI',
-      `Dịch vụ "${dup.tenDichVu}" đang ở mục Ngừng sử dụng. Bạn có thể bấm "Dùng lại" hoặc "Xóa" dịch vụ cũ đó trước.`,
-    );
-  }
 
   throw new AppError(
     409,
@@ -308,7 +300,6 @@ async function assertSingleActiveUtilitiesInTx(
   tx: DbClient,
   maNhaTro: number,
   loaiDichVu: LoaiDichVu,
-  excludeMaDichVu?: number,
 ): Promise<void> {
   if (loaiDichVu !== LoaiDichVu.DIEN && loaiDichVu !== LoaiDichVu.NUOC) {
     return;
@@ -318,9 +309,8 @@ async function assertSingleActiveUtilitiesInTx(
       maNhaTro,
       loaiDichVu,
       trangThai: TrangThaiDichVu.DANG_DUNG,
-      ...(excludeMaDichVu !== undefined ? { maDichVu: { not: excludeMaDichVu } } : {}),
     },
-    select: { tenDichVu: true },
+    select: { maDichVu: true },
   });
   if (!active) return;
 
@@ -328,17 +318,13 @@ async function assertSingleActiveUtilitiesInTx(
     throw new AppError(
       409,
       'DA_CO_DICH_VU_DIEN',
-      excludeMaDichVu !== undefined
-        ? `Nhà trọ đang có dịch vụ Điện ("${active.tenDichVu}") đang dùng. Bạn hãy sửa trực tiếp dịch vụ đó hoặc Tạm ngừng/Xóa trước khi bật lại bản này.`
-        : 'Mỗi nhà trọ chỉ được có tối đa một dịch vụ điện đang dùng.',
+      'Mỗi nhà trọ chỉ được có tối đa một dịch vụ điện đang dùng.',
     );
   }
   throw new AppError(
     409,
     'DA_CO_DICH_VU_NUOC',
-    excludeMaDichVu !== undefined
-      ? `Nhà trọ đang có dịch vụ Nước ("${active.tenDichVu}") đang dùng. Bạn hãy sửa trực tiếp dịch vụ đó hoặc Tạm ngừng/Xóa trước khi bật lại bản này.`
-      : 'Mỗi nhà trọ chỉ được có tối đa một dịch vụ nước đang dùng.',
+    'Mỗi nhà trọ chỉ được có tối đa một dịch vụ nước đang dùng.',
   );
 }
 
@@ -734,14 +720,6 @@ export async function updateDichVu(
     return await prisma.$transaction(async (tx) => {
       const current = await lockDichVuHouseAndLoadInTx(tx, maNhaTro, maDichVu, maTaiKhoan);
 
-      if (current.trangThai === TrangThaiDichVu.NGUNG) {
-        throw new AppError(
-          409,
-          'DICH_VU_DA_NGUNG',
-          'Dịch vụ đang ngừng sử dụng. Hãy bấm "Dùng lại" trước khi chỉnh sửa.',
-        );
-      }
-
       const loaiDichVu = current.loaiDichVu as LoaiDichVu;
       const nextCachTinh = (input.cachTinh ?? current.cachTinh) as CachTinhDichVu;
       const oldGia = toVnd(current.donGia);
@@ -877,48 +855,6 @@ export async function updateDichVu(
     }
     throw error;
   }
-}
-
-export async function ngungDichVu(maDichVu: number, maTaiKhoan: number): Promise<DichVuDto> {
-  const maNhaTro = await resolveDichVuNhaTroIdOrThrow(maDichVu);
-  return prisma.$transaction(async (tx) => {
-    const current = await lockDichVuHouseAndLoadInTx(tx, maNhaTro, maDichVu, maTaiKhoan);
-    if (current.trangThai === TrangThaiDichVu.NGUNG) {
-      throw new AppError(409, 'DICH_VU_DA_NGUNG', 'Dịch vụ này đã ở trạng thái ngừng sử dụng.');
-    }
-
-    const updated = await tx.dichVu.update({
-      where: { maDichVu },
-      data: { trangThai: TrangThaiDichVu.NGUNG },
-    });
-    const meta = await getSingleDichVuMeta(maDichVu, tx);
-    return serializeDichVu(updated, meta);
-  });
-}
-
-export async function moLaiDichVu(maDichVu: number, maTaiKhoan: number): Promise<DichVuDto> {
-  const maNhaTro = await resolveDichVuNhaTroIdOrThrow(maDichVu);
-  return prisma.$transaction(async (tx) => {
-    const current = await lockDichVuHouseAndLoadInTx(tx, maNhaTro, maDichVu, maTaiKhoan);
-
-    if (current.trangThai === TrangThaiDichVu.DANG_DUNG) {
-      throw new AppError(409, 'DICH_VU_DANG_DUNG', 'Dịch vụ này hiện đã ở trạng thái đang dùng.');
-    }
-
-    await assertSingleActiveUtilitiesInTx(
-      tx,
-      current.maNhaTro,
-      current.loaiDichVu as LoaiDichVu,
-      maDichVu,
-    );
-
-    const updated = await tx.dichVu.update({
-      where: { maDichVu },
-      data: { trangThai: TrangThaiDichVu.DANG_DUNG },
-    });
-    const meta = await getSingleDichVuMeta(maDichVu, tx);
-    return serializeDichVu(updated, meta);
-  });
 }
 
 export async function deleteDichVu(
