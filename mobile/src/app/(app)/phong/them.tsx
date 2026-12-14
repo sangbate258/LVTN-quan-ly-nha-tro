@@ -413,11 +413,18 @@ export default function AddPhongScreen() {
 
   function activateNewFloorInput() {
     if (localError) setLocalError('');
+    const isBrandNewDay = isEmptyHouse || days.length === 0 || dayChoice.kind === 'new';
+    if (isBrandNewDay) {
+      const initialFloors = ['Tầng trệt', 'Tầng 1'];
+      setFloorChoice({ kind: 'new' });
+      setNewFloors(initialFloors);
+      applySmartPrefill(customDay.trim(), initialFloors[0]!, existingRooms);
+      return;
+    }
     const suggestion = suggestNextFloorName(floorsForSelectedDay);
     setFloorChoice({ kind: 'new' });
     setNewFloors([suggestion]);
-    const activeDay =
-      dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
+    const activeDay = dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
     applySmartPrefill(activeDay, suggestion, existingRooms);
   }
 
@@ -444,14 +451,19 @@ export default function AddPhongScreen() {
     }
   }
 
+  function clearNewFloors() {
+    if (localError) setLocalError('');
+    setFloorChoice({ kind: showExistingFloorRow ? 'unset' : 'none' });
+    setNewFloors([]);
+    const activeDay =
+      dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
+    applySmartPrefill(activeDay, null, existingRooms);
+  }
+
   function removeNewFloor(index: number) {
     if (localError) setLocalError('');
     if (newFloors.length <= 1) {
-      setFloorChoice({ kind: showExistingFloorRow ? 'unset' : 'none' });
-      setNewFloors([]);
-      const activeDay =
-        dayChoice.kind === 'existing' ? dayChoice.day : customDay.trim();
-      applySmartPrefill(activeDay, null, existingRooms);
+      clearNewFloors();
       return;
     }
     setNewFloors((prev) => prev.filter((_, idx) => idx !== index));
@@ -802,12 +814,12 @@ export default function AddPhongScreen() {
               disabled={busy}
               onPress={addAnotherNewFloor}
             />
-            {!showExistingFloorRow && newFloors.length === 1 ? (
+            {!showExistingFloorRow ? (
               <Chip
-                label="Bỏ tầng"
+                label={newFloors.length > 1 ? 'Bỏ chia tầng' : 'Bỏ tầng'}
                 selected={false}
                 disabled={busy}
-                onPress={() => removeNewFloor(0)}
+                onPress={clearNewFloors}
               />
             ) : null}
           </View>

@@ -217,6 +217,7 @@ describe('Required khuDay, sequential picker & Smart Pre-fill (SCR-21 & SCR-23)'
     expect(screen.getByLabelText('Giá thuê niêm yết (đồng / tháng)').props.value).toBe('2.500.000');
 
     await fireEvent.press(screen.getByText('+ Tầng mới'));
+    expect(screen.getByLabelText('Tên tầng mới *').props.value).toBe('Tầng 2');
     expect(screen.getByLabelText('Tên phòng *').props.value).toBe('A04');
     await fireEvent.press(screen.getByText('Tầng 1'));
 
@@ -303,13 +304,23 @@ describe('Required khuDay, sequential picker & Smart Pre-fill (SCR-21 & SCR-23)'
     ).toBeTruthy();
     expect(mockCreatePhong).not.toHaveBeenCalled();
 
-    // Đổi thành Dãy C, bấm + Thêm tầng -> Tầng 1, rồi + Thêm tầng nữa -> Tầng 2
+    // Đổi thành Dãy C, bấm + Thêm tầng -> mở sẵn Tầng trệt & Tầng 1; Bỏ chia tầng -> quay lại không chia tầng
     await fireEvent.changeText(screen.getByLabelText('Tên dãy mới *'), 'Dãy C');
+    await fireEvent.press(screen.getByText('+ Thêm tầng'));
+    expect(screen.getByLabelText('Tên tầng 1 *').props.value).toBe('Tầng trệt');
+    expect(screen.getByLabelText('Tên tầng 2 *').props.value).toBe('Tầng 1');
+
+    await fireEvent.press(screen.getByText('Bỏ chia tầng'));
+    expect(screen.getByText('+ Thêm tầng')).toBeTruthy();
+    expect(screen.queryByLabelText('Tên tầng 1 *')).toBeNull();
+
+    // Bấm lại + Thêm tầng -> Tầng trệt & Tầng 1, rồi + Thêm tầng nữa -> Tầng 2
     await fireEvent.press(screen.getByText('+ Thêm tầng'));
     await fireEvent.press(screen.getByText('+ Thêm tầng nữa'));
 
-    expect(screen.getByLabelText('Tên tầng 1 *').props.value).toBe('Tầng 1');
-    expect(screen.getByLabelText('Tên tầng 2 *').props.value).toBe('Tầng 2');
+    expect(screen.getByLabelText('Tên tầng 1 *').props.value).toBe('Tầng trệt');
+    expect(screen.getByLabelText('Tên tầng 2 *').props.value).toBe('Tầng 1');
+    expect(screen.getByLabelText('Tên tầng 3 *').props.value).toBe('Tầng 2');
 
     // Chặn trùng tên phòng sẵn có (B01) trước khi lưu tên mới C01
     await fireEvent.changeText(screen.getByLabelText('Mẫu tên phòng *'), 'b01');
@@ -320,7 +331,9 @@ describe('Required khuDay, sequential picker & Smart Pre-fill (SCR-21 & SCR-23)'
     await fireEvent.changeText(screen.getByLabelText('Mẫu tên phòng *'), 'C01');
     await fireEvent.changeText(screen.getByLabelText('Số phòng mỗi tầng'), '2');
     expect(
-      screen.getByText('Sẽ tạo 4 phòng cho 2 tầng: Tầng 1 (C01–C02), Tầng 2 (C03–C04)'),
+      screen.getByText(
+        'Sẽ tạo 6 phòng cho 3 tầng: Tầng trệt (C01–C02), Tầng 1 (C03–C04), Tầng 2 (C05–C06)',
+      ),
     ).toBeTruthy();
 
     await fireEvent.press(screen.getByText('Lưu phòng'));
@@ -328,8 +341,8 @@ describe('Required khuDay, sequential picker & Smart Pre-fill (SCR-21 & SCR-23)'
     await waitFor(() => {
       expect(mockCreatePhong).toHaveBeenCalledWith(mockRequest, 10, {
         tenPhong: 'C01',
-        khuDay: 'Dãy C - Tầng 1',
-        danhSachKhuDay: ['Dãy C - Tầng 1', 'Dãy C - Tầng 2'],
+        khuDay: 'Dãy C - Tầng trệt',
+        danhSachKhuDay: ['Dãy C - Tầng trệt', 'Dãy C - Tầng 1', 'Dãy C - Tầng 2'],
         laDayMoi: true,
         laTangMoi: true,
         dienTich: 20,
