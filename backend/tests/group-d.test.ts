@@ -1010,6 +1010,140 @@ describe('Nhóm D — Chỉ số, phiếu báo phí, thanh toán, webhook SePay,
     assert.equal(listNext.data.danhSach.length, 1);
   });
 
+  it('Khách ở sẵn: Chủ trọ chốt được chỉ số M-1 (không vướng BAN_DAU), lập & phát hành tay phiếu ngay tháng nhập, Cron vẫn bỏ qua', async () => {
+    const todayVN = todayVietnamDateOnly();
+    const currKy = todayVN.slice(0, 7);
+    const prevKy = addMonthsKyThang(currKy, -1);
+    const twoMonthsAgoKy = addMonthsKyThang(currKy, -2);
+
+    const ctx = await setupPropertyAndContract({
+      ngayBatDau: `${twoMonthsAgoKy}-01`,
+      ngayLapPhieu: 15,
+    });
+
+    // 1. Chốt chỉ số kỳ M-1 (prevKy): không bị KY_CHI_SO_TRUOC_HOP_DONG hay CHI_SO_LON_HON_KY_SAU bởi BAN_DAU.ngayGhi=today
+    const closePrev = await apiJson('/api/phong/' + ctx.maPhong + '/chi-so', {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: { kyThang: prevKy, chiSoDien: 220, chiSoNuoc: 30 },
+    });
+    assert.equal(closePrev.status, 201);
+
+    // 2. Lập phiếu cho prevKy (< entryMonth) vẫn bị chặn; lập tay cho currKy (tháng nhập) thành công
+    const blockedPrevInvoice = await apiJson<{ error: { code: string } }>(
+      `/api/hop-dong/${ctx.maHopDong}/phieu-bao-phi`,
+      {
+        method: 'POST',
+        token: ctx.landlord.token,
+        body: { kyThang: prevKy },
+      },
+    );
+    assert.equal(blockedPrevInvoice.status, 400);
+    assert.equal(blockedPrevInvoice.data.error.code, 'KY_PHIEU_TRUOC_THANG_NHAP');
+
+    const manualCurrDraft = await apiJson<{
+      maPhieu: number;
+      thieuChiSo: boolean;
+      chiTietPhieu: Array<{
+        loaiKhoan: string;
+        maDichVu: number | null;
+        soLuong: number;
+        soTien: number;
+        chiSoCu: number | null;
+        chiSoMoi: number | null;
+      }>;
+    }>(`/api/hop-dong/${ctx.maHopDong}/phieu-bao-phi`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: { kyThang: currKy },
+    });
+    assert.equal(manualCurrDraft.status, 201);
+    assert.equal(manualCurrDraft.data.thieuChiSo, false);
+
+    const rentLine = manualCurrDraft.data.chiTietPhieu.find(
+      (l) => l.loaiKhoan === LoaiKhoan.TIEN_PHONG,
+    )!;
+    const dienLine = manualCurrDraft.data.chiTietPhieu.find(
+      (l) => l.maDichVu === ctx.svcDienId,
+    )!;
+    const nuocLine = manualCurrDraft.data.chiTietPhieu.find(
+      (l) => l.maDichVu === ctx.svcNuocId,
+    )!;
+    assert.equal(rentLine.soTien, 3_000_000);
+    assert.equal(dienLine.chiSoCu, 100);
+    assert.equal(dienLine.chiSoMoi, 220);
+    assert.equal(dienLine.soLuong, 120);
+    assert.equal(dienLine.soTien, 120 * 3_500);
+    assert.equal(nuocLine.chiSoCu, 20);
+    assert.equal(nuocLine.chiSoMoi, 30);
+    assert.equal(nuocLine.soLuong, 10);
+    assert.equal(nuocLine.soTien, 10 * 12_000);
+
+    const publishCurr = await apiJson(`/api/phieu-bao-phi/${manualCurrDraft.data.maPhieu}/phat-hanh`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+    });
+    assert.equal(publishCurr.status, 200);
+
+    // 3. Chốt kỳ currKy đọc đúng số cũ từ DINH_KY prevKy (220/30), không bị BAN_DAU (100/20) đè lên
+    const listCurrMeter = await apiJson<{
+      danhSach: Array<{ maPhong: number; chiSoDienTruoc: number | null; chiSoNuocTruoc: number | null }>;
+    }>(`/api/nha-tro/${ctx.maNhaTro}/chi-so?kyThang=${currKy}`, { token: ctx.landlord.token });
+    assert.equal(listCurrMeter.status, 200);
+    const roomMeterItem = listCurrMeter.data.danhSach.find((i) => i.maPhong === ctx.maPhong)!;
+    assert.equal(roomMeterItem.chiSoDienTruoc, 220);
+    assert.equal(roomMeterItem.chiSoNuocTruoc, 30);
+
+    const closeCurr = await apiJson(`/api/phong/${ctx.maPhong}/chi-so`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: { kyThang: currKy, chiSoDien: 350, chiSoNuoc: 42 },
+    });
+    assert.equal(closeCurr.status, 201);
+
+    const historyRes = await apiJson<{
+      danhSach: Array<{ loaiGhiNhan: string; kyThang: string | null }>;
+    }>(`/api/hop-dong/${ctx.maHopDong}/chi-so`, { token: ctx.landlord.token });
+    assert.equal(historyRes.status, 200);
+    assert.deepEqual(
+      historyRes.data.danhSach.map((r) =>
+        r.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU ? LoaiGhiNhanChiSo.BAN_DAU : r.kyThang,
+      ),
+      [currKy, prevKy, LoaiGhiNhanChiSo.BAN_DAU],
+    );
+
+    // 4. Cron vẫn bỏ qua tháng nhập liệu cho phòng ở sẵn thứ 2 chưa lập tay
+    const room2Res = await apiJson<{ danhSachPhong: Array<{ maPhong: number }> }>(
+      `/api/nha-tro/${ctx.maNhaTro}/phong`,
+      {
+        method: 'POST',
+        token: ctx.landlord.token,
+        body: { tenPhong: 'P102', khuDay: 'Dãy 1', soNguoiToiDa: 2, giaThueNiemYet: 2_500_000 },
+      },
+    );
+    assert.equal(room2Res.status, 201);
+    const maPhong2 = room2Res.data.danhSachPhong[0]!.maPhong;
+    const hd2Res = await apiJson(`/api/phong/${maPhong2}/hop-dong`, {
+      method: 'POST',
+      token: ctx.landlord.token,
+      body: {
+        ngayBatDau: `${twoMonthsAgoKy}-01`,
+        giaThue: 2_500_000,
+        tienCoc: 2_500_000,
+        chiSoBanDau: { chiSoDien: 10, chiSoNuoc: 5 },
+        dichVu: [
+          { maDichVu: ctx.svcDienId, soSuat: 1 },
+          { maDichVu: ctx.svcNuocId, soSuat: 1 },
+        ],
+        thanhVien: [{ hoTen: 'Khách Ở Sẵn 2', laNguoiDungTen: true }],
+      },
+    });
+    assert.equal(hd2Res.status, 201);
+
+    const cronCount = await autoGenerateDraftInvoices(new Date(`${currKy}-15T00:30:00+07:00`));
+    assert.equal(cronCount, 0);
+  });
+
   it('4.1.7 TC 1–3 & 4.1.9 TC 1: VietQR, báo chuyển khoản, xác nhận/từ chối, thu tiền mặt, khóa sửa phiếu và nhắc nợ', async () => {
     const todayVN = todayVietnamDateOnly();
     const currKy = todayVN.slice(0, 7);

@@ -36,6 +36,7 @@ export function isExistingTenantInitialSkipMonth(
 export function checkContractBillingPeriodEligibility(
   hd: { ngayBatDau: Date; ngayTao: Date; ngayChamDut: Date | null },
   kyThang: string,
+  options?: { skipOnboardingMonth?: boolean },
 ): null | {
   statusCode: 400 | 409;
   code:
@@ -53,11 +54,17 @@ export function checkContractBillingPeriodEligibility(
     };
   }
   const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
-  if (isExistingTenantInitialSkipMonth(startMonth, entryMonth, kyThang)) {
+  if (
+    options?.skipOnboardingMonth
+      ? isExistingTenantInitialSkipMonth(startMonth, entryMonth, kyThang)
+      : startMonth < entryMonth && kyThang < entryMonth
+  ) {
     return {
       statusCode: 400,
       code: 'KY_PHIEU_TRUOC_THANG_NHAP',
-      message: `Hợp đồng bắt đầu trước khi dùng ứng dụng (${formatKyThangVi(startMonth)}), phiếu đầu tiên bắt đầu từ tháng sau tháng nhập.`,
+      message: options?.skipOnboardingMonth
+        ? `Hợp đồng bắt đầu trước khi dùng ứng dụng (${formatKyThangVi(startMonth)}), phiếu đầu tiên bắt đầu từ tháng sau tháng nhập.`
+        : `Hợp đồng bắt đầu trước khi dùng ứng dụng (${formatKyThangVi(startMonth)}), chỉ được lập phiếu từ tháng nhập liệu (${formatKyThangVi(entryMonth)}) trở đi.`,
     };
   }
   if (hd.ngayChamDut !== null) {

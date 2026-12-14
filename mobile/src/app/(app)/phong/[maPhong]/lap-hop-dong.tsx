@@ -535,7 +535,7 @@ function LapHopDongForm({
         />
         {isPastMonthStart ? (
           <InfoBanner
-            message="Hợp đồng bắt đầu từ tháng trước tháng nhập: hệ thống sẽ không lập phiếu báo phí cho tháng này và các tháng trước; phiếu đầu tiên là tháng kế tiếp."
+            message="Hợp đồng bắt đầu từ tháng trước: lịch tự động sẽ bỏ qua tháng này để tránh thu trùng. Nếu muốn thu tiền ngay tháng này, hãy nhập chỉ số đã chốt kỳ trước rồi chốt chỉ số tháng trước và bấm lập phiếu thủ công."
           />
         ) : null}
 
@@ -618,7 +618,7 @@ function LapHopDongForm({
         meterLayout="card"
         meterSectionSubtitle={
           isPastMonthStart
-            ? 'Hợp đồng khách ở sẵn: nhập chỉ số đọc vào ngày hôm nay.'
+            ? 'Khách ở sẵn: nhập chỉ số kỳ trước (nếu muốn lập phiếu ngay tháng này) hoặc chỉ số hôm nay (nếu bắt đầu thu từ tháng sau).'
             : undefined
         }
         showDien={hasMeteredDien}

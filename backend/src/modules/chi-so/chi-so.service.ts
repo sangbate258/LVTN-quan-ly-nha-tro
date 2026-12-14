@@ -36,7 +36,11 @@ import type {
 export function getContractMinMeterMonth(hd: { ngayBatDau: Date; ngayTao: Date }): string {
   const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
   const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
-  return startMonth < entryMonth ? entryMonth : startMonth;
+  if (startMonth >= entryMonth) {
+    return startMonth;
+  }
+  const prevEntryMonth = addMonthsKyThang(entryMonth, -1);
+  return startMonth > prevEntryMonth ? startMonth : prevEntryMonth;
 }
 
 function resolveServiceMeterCapabilities(
@@ -286,15 +290,16 @@ export function computePrevNextFromRows(
     }))
     .filter(({ row, effectiveMonth }) =>
       row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU
-        ? effectiveMonth <= kyThang
-        : effectiveMonth < kyThang,
+        ? true
+        : row.loaiGhiNhan !== LoaiGhiNhanChiSo.TRA_PHONG && effectiveMonth < kyThang,
     )
     .sort((a, b) => {
-      if (a.effectiveMonth !== b.effectiveMonth) {
-        return b.effectiveMonth.localeCompare(a.effectiveMonth);
-      }
+      // Đứng sau kỳ nhập, luôn ưu tiên DINH_KY trước BAN_DAU (vì BAN_DAU của khách ở sẵn có ngayGhi = hôm nay).
       if (a.typeRank !== b.typeRank) {
         return b.typeRank - a.typeRank;
+      }
+      if (a.effectiveMonth !== b.effectiveMonth) {
+        return b.effectiveMonth.localeCompare(a.effectiveMonth);
       }
       const dateDiff = b.row.ngayGhi.getTime() - a.row.ngayGhi.getTime();
       if (dateDiff !== 0) return dateDiff;
@@ -309,9 +314,11 @@ export function computePrevNextFromRows(
       effectiveMonth: getEffectiveMeterMonth(row),
     }))
     .filter(({ row, effectiveMonth }) =>
-      row.loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG
-        ? effectiveMonth >= kyThang
-        : effectiveMonth > kyThang,
+      row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU
+        ? false
+        : row.loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG
+          ? effectiveMonth >= kyThang
+          : effectiveMonth > kyThang,
     )
     .sort((a, b) => {
       if (a.effectiveMonth !== b.effectiveMonth) {
@@ -475,16 +482,6 @@ function computeSegmentHistory(
   });
 }
 
-function sortHistoryNewestFirst(items: ChiSoHistoryItemDto[]): ChiSoHistoryItemDto[] {
-  return [...items].sort((a, b) => {
-    if (a.ngayGhi !== b.ngayGhi) return b.ngayGhi.localeCompare(a.ngayGhi);
-    const rankDiff =
-      getMeterHistoryOrderRank(b.loaiGhiNhan) - getMeterHistoryOrderRank(a.loaiGhiNhan);
-    if (rankDiff !== 0) return rankDiff;
-    return b.maChiSo - a.maChiSo;
-  });
-}
-
 async function loadLockedChiSoIdSet(recordIds: number[]): Promise<Set<number>> {
   if (recordIds.length === 0) return new Set();
   const rows = await prisma.chiTietPhieu.findMany({
@@ -527,12 +524,12 @@ export async function listChiSoByPhong(maPhong: number, maTaiKhoan: number) {
   }
 
   const lockedIds = await loadLockedChiSoIdSet(allRows.map((r) => r.maChiSo));
-  const items = splitRoomMeterSegments(allRows).flatMap((seg) =>
-    computeSegmentHistory(seg, lockedIds, true),
-  );
+  const items = [...splitRoomMeterSegments(allRows)]
+    .reverse()
+    .flatMap((seg) => computeSegmentHistory(seg, lockedIds, true).reverse());
 
   return {
-    danhSach: sortHistoryNewestFirst(items),
+    danhSach: items,
   };
 }
 
@@ -582,7 +579,7 @@ export async function listChiSoByHopDong(maHopDong: number, maTaiKhoan: number) 
     : new Set<number>();
 
   return {
-    danhSach: sortHistoryNewestFirst(computeSegmentHistory(visibleRows, lockedIds, isLandlord)),
+    danhSach: computeSegmentHistory(visibleRows, lockedIds, isLandlord).reverse(),
   };
 }
 

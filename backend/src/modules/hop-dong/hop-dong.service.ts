@@ -31,7 +31,10 @@ import {
   safeUnlinkUploadFiles,
   toDbMeterImages,
 } from '../../lib/upload.js';
-import { resolvePreviousAndNextReadingsInTx } from '../chi-so/chi-so.service.js';
+import {
+  getContractMinMeterMonth,
+  resolvePreviousAndNextReadingsInTx,
+} from '../chi-so/chi-so.service.js';
 import { assertNhaTroOwnership } from '../nha-tro/nha-tro.service.js';
 import { inferLineLoaiDichVu } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
 import { createNotificationInTx } from '../thong-bao/thong-bao.helper.js';
@@ -1056,9 +1059,7 @@ async function syncContractInitialMetersInTx(
 
   if (input.chiSoBanDau === undefined) return;
 
-  const startMonth = dateToIsoDateOnly(beforeContract.ngayBatDau).slice(0, 7);
-  const entryMonth = todayVietnamDateOnly(beforeContract.ngayTao).slice(0, 7);
-  const minContractMonth = startMonth < entryMonth ? entryMonth : startMonth;
+  const minContractMonth = getContractMinMeterMonth(beforeContract);
   const isDienModified =
     requestedDien !== undefined && requestedDien !== (existingBanDau?.chiSoDien ?? null);
   const isNuocModified =

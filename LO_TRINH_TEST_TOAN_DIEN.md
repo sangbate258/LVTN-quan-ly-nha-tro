@@ -102,8 +102,8 @@ Mở **Danh sách phòng** của `Khu Trọ QA Chính`:
    - Bấm **Lập hợp đồng**, thử bấm chip **`Không thời hạn`** ở ô Ngày kết thúc (hoặc chọn `+12 tháng`), thêm **3 thành viên** (vượt `soNguoiToiDa = 2`): thành viên 1 là **`0988000002`** (SĐT đã tồn tại), thành viên 2 & 3 để trống SĐT (có thể đặt trùng họ tên để kiểm tra app cho phép bạn cùng phòng trùng tên nhưng vẫn chặn nếu trùng SĐT/CCCD).
    - Bấm Lưu → **Đạt khi:** hiện hộp thoại cảnh báo vượt số người tối đa → bấm tiếp tục lưu thành công; `P106` tự xóa ghi chú giữ chỗ; `0988000002` giữ nguyên mật khẩu `123123123` và giờ đang thuê **2 phòng** (`B101` + `P106`).
 2. **Trên `P109` (Trống) — Test `E3` (Khách ở sẵn trước khi dùng app):**
-   - Lập hợp đồng hôm nay nhưng chọn `Ngày bắt đầu` = **ngày `01` tháng trước**, khách mới `0988000011`, giá `2.000 đ` → Lưu.
-   - **Đạt khi:** Vào `Thu phí → Phiếu phí` tháng hiện tại, bấm `+ Lập phiếu báo phí` thấy `P109` bị đánh dấu bỏ qua tháng nhập liệu (`KY_PHIEU_TRUOC_THANG_NHAP`, phiếu đầu tiên là tháng sau).
+   - Lập hợp đồng hôm nay nhưng chọn `Ngày bắt đầu` = **ngày `01` tháng trước**, khách mới `0988000011`, giá `2.000 đ`, nhập chỉ số ban đầu kỳ trước → Lưu.
+   - **Đạt khi:** Lịch tự động (Cron) bỏ qua tháng nhập liệu không tự tạo phiếu cho `P109`; nhưng khi Chủ trọ chủ động vào `Thu phí → Chỉ số` kỳ tháng trước để chốt số và bấm `+ Lập phiếu báo phí` tháng hiện tại thì vẫn lập được phiếu thủ công bình thường (chỉ chặn lập ngược tháng trước nữa).
 3. **Trên `K01` (Trống) — Test `G1` (Tiền phòng kỳ lẻ) & `M4` (Upload ảnh):**
    - Lập hợp đồng chọn `Ngày bắt đầu` = **ngày `16` tháng hiện tại**, giá `5.000 đ`, khách `0988000012`.
    - Thử tải ảnh sai định dạng/quá nặng (nếu thử trên Web) hoặc chọn tối đa 5 ảnh công tơ (`M4`) → Lưu.
