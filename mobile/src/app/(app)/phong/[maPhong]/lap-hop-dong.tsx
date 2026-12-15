@@ -535,7 +535,7 @@ function LapHopDongForm({
         />
         {isPastMonthStart ? (
           <InfoBanner
-            message="Hợp đồng bắt đầu từ tháng trước: lịch tự động sẽ bỏ qua tháng này để tránh thu trùng. Nếu muốn thu tiền ngay tháng này, hãy nhập chỉ số đã chốt kỳ trước rồi chốt chỉ số tháng trước và bấm lập phiếu thủ công."
+            message="Khách đã ở trước khi dùng app: nếu tháng này đã thu tiền ngoài sổ, chỉ cần lưu hợp đồng rồi để app tự tính từ tháng sau. Nếu chưa thu tháng này, thì cần lập phiếu báo phí để chốt điện nước tháng trước và thu ngay."
           />
         ) : null}
 
@@ -618,7 +618,7 @@ function LapHopDongForm({
         meterLayout="card"
         meterSectionSubtitle={
           isPastMonthStart
-            ? 'Khách ở sẵn: nhập chỉ số kỳ trước (nếu muốn lập phiếu ngay tháng này) hoặc chỉ số hôm nay (nếu bắt đầu thu từ tháng sau).'
+            ? 'Nhập chỉ số điện, nước đã chốt ở lần thu tiền gần nhất.'
             : undefined
         }
         showDien={hasMeteredDien}
