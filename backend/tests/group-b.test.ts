@@ -6,7 +6,6 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import {
   CachTinhDichVu,
   LoaiDichVu,
-  TrangThaiDichVu,
   TrangThaiPhong,
   VaiTro,
 } from '@lvtn/shared';
@@ -3356,5 +3355,183 @@ describe('Nhóm B API tích hợp trên quan_ly_nha_tro_test', () => {
     );
     assert.equal(delEmptyDay.status, 200);
     assert.equal(delEmptyDay.data.deletedCount, 1);
+  });
+
+  it('W2-4 (#6-F11, #6-F13): kiểm tra laDayMoi trên mọi danhSachKhuDay, renameDay chuẩn hóa khoảng trắng kép, updateDichVu không gửi 2 thông báo cho phòng mới thêm & deleteDichVu bỏ qua HĐ thanh lý', async () => {
+    const owner = await createAccountWithToken('0933330001', 'Chủ Trọ W2 B', VaiTro.CHU_TRO);
+    const t1 = await createAccountWithToken('0933330002', 'Khách W2 B1', VaiTro.KHACH_THUE);
+    const t2 = await createAccountWithToken('0933330003', 'Khách W2 B2', VaiTro.KHACH_THUE);
+    const t3 = await createAccountWithToken('0933330004', 'Khách W2 B3', VaiTro.KHACH_THUE);
+
+    const hRes = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/nha-tro',
+      { tenNhaTro: 'Nhà W2 B', diaChi: '12 Đường B', ngayLapPhieu: 1, soNgayHanThanhToan: 5 },
+      owner.token,
+    );
+    assert.equal(hRes.status, 201);
+    const maNhaTro = hRes.data.maNhaTro as number;
+
+    const r1 = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      { tenPhong: 'A01', khuDay: 'Dãy A - Tầng trệt', soLuong: 1, soNguoiToiDa: 2, giaThueNiemYet: 2_000_000 },
+      owner.token,
+    );
+    assert.equal(r1.status, 201);
+
+    // 1. laDayMoi: true phải kiểm tra cả danhSachKhuDay[1], không chỉ [0]
+    const dupSecondZone = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      {
+        tenPhong: 'M01',
+        khuDay: 'Dãy Mới - Tầng trệt',
+        danhSachKhuDay: ['Dãy Mới - Tầng trệt', 'dãy  a - Tầng 1'],
+        laDayMoi: true,
+        soLuong: 1,
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_000_000,
+      },
+      owner.token,
+    );
+    assert.equal(dupSecondZone.status, 409);
+    assert.equal((dupSecondZone.data.error as { code: string }).code, 'TEN_DAY_DA_TON_TAI');
+
+    // 2. renameDay chuẩn hóa khoảng trắng kép ở tienToPhongMoi -> chặn trùng với "K M01"
+    await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      { tenPhong: 'K M01', khuDay: 'Dãy K', soLuong: 1, soNguoiToiDa: 2, giaThueNiemYet: 2_000_000 },
+      owner.token,
+    );
+    const dupPrefixSpaces = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/nha-tro/${maNhaTro}/phong/doi-ten-day`,
+      { tenDayCu: 'Dãy A', tenDayMoi: 'Dãy X', tienToPhongMoi: 'K   M ' },
+      owner.token,
+    );
+    assert.equal(dupPrefixSpaces.status, 409);
+    assert.equal((dupPrefixSpaces.data.error as { code: string }).code, 'TEN_PHONG_DA_TON_TAI');
+
+    // 3. updateDichVu đổi giá + thêm phòng mới không gửi 2 thông báo; deleteDichVu bỏ qua HĐ có thanh lý
+    const pExtra = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTro}/phong`,
+      {
+        tenPhong: 'P201',
+        khuDay: 'Dãy P',
+        soLuong: 3,
+        soNguoiToiDa: 2,
+        giaThueNiemYet: 2_000_000,
+      },
+      owner.token,
+    );
+    assert.equal(pExtra.status, 201);
+    const [roomA, roomB, roomC] = pExtra.data.danhSachPhong as Array<{ maPhong: number }>;
+
+    const svcRes = await apiJson(
+      baseUrl,
+      'POST',
+      `/api/nha-tro/${maNhaTro}/dich-vu`,
+      {
+        tenDichVu: 'Rác test',
+        loaiDichVu: LoaiDichVu.KHAC,
+        cachTinh: CachTinhDichVu.CO_DINH_THANG,
+        donViTinh: 'phòng',
+        donGia: 30_000,
+      },
+      owner.token,
+    );
+    assert.equal(svcRes.status, 201);
+    const maDichVu = svcRes.data.maDichVu as number;
+
+    const createActiveContract = async (maPhong: number, tenantId: number, hoTen: string) => {
+      await prisma.phong.update({ where: { maPhong }, data: { trangThai: TrangThaiPhong.DANG_THUE } });
+      return prisma.hopDong.create({
+        data: {
+          maPhong,
+          ngayBatDau: new Date('2026-10-01'),
+          ngayKetThuc: new Date('2027-09-30'),
+          giaThue: 2_000_000,
+          tienCoc: 2_000_000,
+          trangThai: 'DANG_HIEU_LUC',
+          thanhVien: {
+            create: {
+              taiKhoan: { connect: { maTaiKhoan: tenantId } },
+              hoTen,
+              laNguoiDungTen: true,
+            },
+          },
+        },
+      });
+    };
+
+    const hdA = await createActiveContract(roomA!.maPhong, t1.tk.maTaiKhoan, t1.tk.hoTen);
+    const hdB = await createActiveContract(roomB!.maPhong, t2.tk.maTaiKhoan, t2.tk.hoTen);
+    const hdC = await createActiveContract(roomC!.maPhong, t3.tk.maTaiKhoan, t3.tk.hoTen);
+    await prisma.dichVuHopDong.createMany({
+      data: [
+        { maHopDong: hdA.maHopDong, maDichVu, soSuat: 1 },
+        { maHopDong: hdC.maHopDong, maDichVu, soSuat: 1 },
+      ],
+    });
+    await prisma.phieuBaoPhi.create({
+      data: {
+        maHopDong: hdC.maHopDong,
+        loaiPhieu: 'THANH_LY',
+        kyThang: '2026-12',
+        trangThai: 'NHAP',
+      },
+    });
+
+    // Cập nhật đơn giá + thêm hdB vào áp dụng
+    const updSvc = await apiJson(
+      baseUrl,
+      'PATCH',
+      `/api/dich-vu/${maDichVu}`,
+      {
+        donGia: 40_000,
+        lyDo: 'Tăng phí vệ sinh',
+        apDungMaHopDong: [hdA.maHopDong, hdB.maHopDong, hdC.maHopDong],
+      },
+      owner.token,
+    );
+    assert.equal(updSvc.status, 200);
+
+    const [notifsA, notifsB] = await Promise.all([
+      prisma.thongBaoNguoiNhan.findMany({
+        where: { maTaiKhoan: t1.tk.maTaiKhoan },
+        include: { thongBao: true },
+      }),
+      prisma.thongBaoNguoiNhan.findMany({
+        where: { maTaiKhoan: t2.tk.maTaiKhoan },
+        include: { thongBao: true },
+      }),
+    ]);
+    assert.equal(notifsA.length, 1);
+    assert.match(notifsA[0]!.thongBao.tieuDe, /^Điều chỉnh giá dịch vụ/);
+    assert.equal(notifsB.length, 1);
+    assert.match(notifsB[0]!.thongBao.tieuDe, /^Cập nhật dịch vụ/);
+
+    // Xóa dịch vụ khi hdC đã có phiếu THANH_LY: chỉ gửi thông báo ngừng cho hdA/hdB, không gửi cho hdC
+    const delSvc = await apiJson(
+      baseUrl,
+      'DELETE',
+      `/api/dich-vu/${maDichVu}`,
+      undefined,
+      owner.token,
+    );
+    assert.equal(delSvc.status, 200);
+    const notifsC = await prisma.thongBaoNguoiNhan.findMany({
+      where: { maTaiKhoan: t3.tk.maTaiKhoan },
+    });
+    assert.equal(notifsC.length, 0);
   });
 });

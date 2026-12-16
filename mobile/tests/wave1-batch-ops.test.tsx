@@ -93,6 +93,7 @@ jest.mock('@/lib/nha-tro-context', () => ({
 const mockListChiSo = jest.fn();
 const mockUpsertChiSoBatch = jest.fn();
 const mockListPhieuByNhaTro = jest.fn();
+const mockCreateManualPhieu = jest.fn();
 const mockCreatePhieuBatch = jest.fn();
 const mockPublishPhieuBatch = jest.fn();
 const mockListCongNo = jest.fn();
@@ -108,6 +109,7 @@ jest.mock('@/lib/billing-api', () => {
     listChiSo: (...args: unknown[]) => mockListChiSo(...args),
     upsertChiSoBatch: (...args: unknown[]) => mockUpsertChiSoBatch(...args),
     listPhieuByNhaTro: (...args: unknown[]) => mockListPhieuByNhaTro(...args),
+    createManualPhieu: (...args: unknown[]) => mockCreateManualPhieu(...args),
     createPhieuBatch: (...args: unknown[]) => mockCreatePhieuBatch(...args),
     publishPhieuBatch: (...args: unknown[]) => mockPublishPhieuBatch(...args),
     listCongNo: (...args: unknown[]) => mockListCongNo(...args),
@@ -221,6 +223,7 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
       boQuaHopDongThanhLy: 0,
       soNguoiNhanThongBao: 1,
     });
+    mockCreateManualPhieu.mockResolvedValue({ maPhieu: 99 });
     mockCreatePhieuBatch.mockResolvedValue({
       ok: true,
       kyThang: '2026-12',
@@ -430,6 +433,7 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
           chiSoChuaKhoa: [],
         },
       ],
+      kyTruocConSot: [{ kyThang: '2026-11', soChuaLap: 1, soNhap: 0, tongCanXuLy: 1 }],
     });
     mockListCongNo.mockResolvedValue({
       tongCongNo: 5_000_000,
@@ -488,16 +492,37 @@ describe('Đợt 1: Thao tác hàng loạt & điều hướng sau tạo nhà tr�
       params: { kyThang: '2026-12' },
     });
 
-    // 2. Tab Phiếu phí -> Lập nháp tất cả + Phát hành nhanh
-    await fireEvent.press(screen.getByText(/^Phiếu phí/));
+    // 2. Tab Phiếu phí (badge đếm riêng tháng 12 = 3 nháp + 2 chưa lập = 5) -> hiển thị trực tiếp Chưa lập, Lập nháp tất cả + Phát hành nhanh
+    await fireEvent.press(screen.getByText('Phiếu phí (5)'));
     await waitFor(() => {
+      expect(screen.getByText('Lập nháp tất cả (2 phòng)')).toBeTruthy();
       expect(screen.getByText('Phát hành nhanh (2 phiếu đủ chỉ số)')).toBeTruthy();
+      expect(screen.getByText('Tất cả (5)')).toBeTruthy();
+      expect(screen.getByText('Chưa lập (2)')).toBeTruthy();
+      expect(screen.getByText('Tháng 11/2026 (1)')).toBeTruthy();
     });
 
-    await fireEvent.press(screen.getByText('+ Lập phiếu báo phí (2 phòng chưa có)'));
+    // Nhảy nhanh sang kỳ trước còn sót rồi quay lại tháng hiện tại
+    await fireEvent.press(screen.getByText('Tháng 11/2026 (1)'));
+    await waitFor(() => {
+      expect(mockListPhieuByNhaTro).toHaveBeenCalledWith(mockRequest, 10, {
+        kyThang: '2026-11',
+      });
+    });
+    await fireEvent.press(screen.getByText('Về tháng này (Tháng 12/2026)'));
     await waitFor(() => {
       expect(screen.getByText('Lập nháp tất cả (2 phòng)')).toBeTruthy();
     });
+
+    // Lọc Chưa lập & bấm trực tiếp thẻ phòng không qua popup
+    await fireEvent.press(screen.getByText('Chưa lập (2)'));
+    expect(screen.getByText('Phòng P104 (Dãy A)')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Phòng P104 (Dãy A)'));
+    await waitFor(() => {
+      expect(mockCreateManualPhieu).toHaveBeenCalledWith(mockRequest, 204, '2026-12');
+    });
+    expect(mockPush).toHaveBeenCalledWith('/thu-phi/phieu/99');
+
     await fireEvent.press(screen.getByText('Lập nháp tất cả (2 phòng)'));
     await waitFor(() => {
       expect(mockCreatePhieuBatch).toHaveBeenCalledWith(mockRequest, 10, {

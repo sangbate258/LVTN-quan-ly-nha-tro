@@ -485,9 +485,9 @@ export async function refreshSession(input: { refreshToken: string; vaiTro?: Vai
   return checkRoleAndIssueSession(tk, input.vaiTro ?? claims.vaiTro);
 }
 
-export async function logout(maTaiKhoan: number) {
+export async function logout(maTaiKhoan: number, maThietBiNhanThongBao?: string) {
   await prisma.taiKhoan.updateMany({
-    where: { maTaiKhoan },
+    where: maThietBiNhanThongBao ? { maTaiKhoan, maThietBiNhanThongBao } : { maTaiKhoan },
     data: { maThietBiNhanThongBao: null },
   });
 
@@ -546,6 +546,7 @@ export async function resetForgotPassword(input: { resetToken: string; matKhauMo
     data: {
       matKhau: matKhauMoiBam,
       daXacMinhSoDienThoai: true,
+      maThietBiNhanThongBao: null,
     },
   });
 

@@ -8,6 +8,7 @@ import { Button, FormError, Screen, TextField, theme } from '@/components/auth-u
 import { Chip, EmptyBox, InfoBanner } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { useAuth } from '@/lib/auth';
+import { safeBack } from '@/lib/navigation';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   DEFAULT_KHU_DAY_SUGGESTIONS,
@@ -631,7 +632,7 @@ export default function AddPhongScreen() {
         soLuong,
       });
       await refreshHouses(selectedHouse.maNhaTro);
-      router.back();
+      safeBack(router, '/phong');
     });
   }
 
@@ -1011,7 +1012,7 @@ export default function AddPhongScreen() {
         disabled={busy}
         onPress={handleSave}
       />
-      <Button title="Hủy" secondary disabled={busy} onPress={() => router.back()} />
+      <Button title="Hủy" secondary disabled={busy} onPress={() => safeBack(router, '/phong')} />
     </Screen>
   );
 }

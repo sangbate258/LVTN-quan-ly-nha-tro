@@ -189,14 +189,15 @@ export default function BankAccountScreen() {
             <Card>
               <KeyValueRow
                 label="Ngân hàng"
+                stacked
                 value={
                   bankData.nganHang
-                    ? `${bankData.nganHang.shortName} — ${bankData.nganHang.name}`
+                    ? `${bankData.nganHang.shortName} (${bankData.nganHang.code})`
                     : (bankData.maNganHang ?? '')
                 }
               />
               <KeyValueRow label="Số tài khoản" value={bankData.soTaiKhoan ?? ''} selectable />
-              <KeyValueRow label="Tên chủ tài khoản" value={bankData.tenChuTaiKhoan ?? ''} />
+              <KeyValueRow label="Tên chủ tài khoản" stacked value={bankData.tenChuTaiKhoan ?? ''} />
             </Card>
           ) : (
             <Card>
@@ -274,12 +275,13 @@ export default function BankAccountScreen() {
               label="Ngân hàng"
               value={
                 chosenBank
-                  ? `${chosenBank.shortName} — ${chosenBank.name}`
+                  ? `${chosenBank.shortName} (${chosenBank.code})`
                   : selectedBin
               }
+              stacked
             />
-            <KeyValueRow label="Số tài khoản" value={soTaiKhoan} />
-            <KeyValueRow label="Tên chủ tài khoản" value={tenChuTaiKhoan} />
+            <KeyValueRow label="Số tài khoản" stacked value={soTaiKhoan} />
+            <KeyValueRow label="Tên chủ tài khoản" stacked value={tenChuTaiKhoan} />
           </Card>
           <FormError message={actionError} />
           <Button
@@ -308,6 +310,7 @@ export default function BankAccountScreen() {
 
       <ReAuthModal
         visible={reAuthVisible}
+        description="Nhập mật khẩu hiện tại để xác nhận cập nhật tài khoản nhận tiền."
         onCancel={() => setReAuthVisible(false)}
         onVerified={handleReAuthSuccess}
       />

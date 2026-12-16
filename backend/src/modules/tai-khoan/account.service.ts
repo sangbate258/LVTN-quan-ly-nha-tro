@@ -4,6 +4,7 @@ import { Prisma, type TaiKhoan } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import {
   TOKEN_TTL,
+  passwordVersion,
   signAccessToken,
   signReAuthToken,
   signRefreshToken,
@@ -29,9 +30,13 @@ async function findTaiKhoanOrThrow(maTaiKhoan: number): Promise<TaiKhoan> {
   return tk;
 }
 
-function assertValidReAuthToken(auth: AuthContext, reAuthToken: string): void {
+function assertValidReAuthToken(auth: AuthContext, reAuthToken: string, passwordHash: string): void {
   const claims = verifyReAuthToken(reAuthToken);
-  if (claims.maTaiKhoan !== auth.maTaiKhoan || claims.vaiTro !== auth.vaiTro) {
+  if (
+    claims.maTaiKhoan !== auth.maTaiKhoan ||
+    claims.vaiTro !== auth.vaiTro ||
+    claims.pwv !== passwordVersion(passwordHash)
+  ) {
     throw new AppError(
       401,
       'REAUTH_TOKEN_KHONG_HOP_LE',
@@ -123,7 +128,7 @@ export async function reAuth(auth: AuthContext, input: { matKhauHienTai: string 
   }
 
   return {
-    reAuthToken: signReAuthToken(tk.maTaiKhoan, auth.vaiTro),
+    reAuthToken: signReAuthToken(tk.maTaiKhoan, auth.vaiTro, tk.matKhau),
     hetHanSauGiay: TOKEN_TTL.REAUTH_TOKEN_SECONDS,
   };
 }
@@ -163,8 +168,9 @@ export async function updateBankAccount(
   auth: AuthContext,
   input: { reAuthToken: string; maNganHang: string; soTaiKhoan: string; tenChuTaiKhoan: string },
 ) {
-  assertValidReAuthToken(auth, input.reAuthToken);
-  await findTaiKhoanOrThrow(auth.maTaiKhoan);
+  verifyReAuthToken(input.reAuthToken);
+  const tk = await findTaiKhoanOrThrow(auth.maTaiKhoan);
+  assertValidReAuthToken(auth, input.reAuthToken, tk.matKhau);
 
   const updated = await prisma.taiKhoan.update({
     where: { maTaiKhoan: auth.maTaiKhoan },
@@ -193,8 +199,9 @@ export async function connectWebhook(
   input: { reAuthToken: string },
   baseUrl: string,
 ) {
-  assertValidReAuthToken(auth, input.reAuthToken);
+  verifyReAuthToken(input.reAuthToken);
   const tk = await findTaiKhoanOrThrow(auth.maTaiKhoan);
+  assertValidReAuthToken(auth, input.reAuthToken, tk.matKhau);
 
   if (!hasBankAccountSetup(tk)) {
     throw new AppError(
@@ -219,8 +226,9 @@ export async function connectWebhook(
 }
 
 export async function disconnectWebhook(auth: AuthContext, input: { reAuthToken: string }) {
-  assertValidReAuthToken(auth, input.reAuthToken);
-  await findTaiKhoanOrThrow(auth.maTaiKhoan);
+  verifyReAuthToken(input.reAuthToken);
+  const tk = await findTaiKhoanOrThrow(auth.maTaiKhoan);
+  assertValidReAuthToken(auth, input.reAuthToken, tk.matKhau);
 
   await prisma.taiKhoan.update({
     where: { maTaiKhoan: auth.maTaiKhoan },
@@ -351,7 +359,7 @@ export async function deleteLandlordAccount(
   auth: AuthContext,
   input: { reAuthToken: string },
 ): Promise<DeleteAccountResultDto> {
-  assertValidReAuthToken(auth, input.reAuthToken);
+  verifyReAuthToken(input.reAuthToken);
 
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT maTaiKhoan FROM TAIKHOAN WHERE maTaiKhoan = ${auth.maTaiKhoan} FOR UPDATE`;
@@ -359,6 +367,7 @@ export async function deleteLandlordAccount(
     if (!tk) {
       throw new AppError(404, 'KHONG_TIM_THAY_TAI_KHOAN', 'Không tìm thấy tài khoản.');
     }
+    assertValidReAuthToken(auth, input.reAuthToken, tk.matKhau);
     if (!tk.laChuTro) {
       throw new AppError(403, 'KHONG_CO_QUYEN', 'Tài khoản này không có quyền Chủ trọ.');
     }

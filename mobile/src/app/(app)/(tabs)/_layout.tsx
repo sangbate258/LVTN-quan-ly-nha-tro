@@ -68,13 +68,13 @@ function TenantHeaderTitle({ houseName }: { houseName: string | null }) {
   }
 
   return (
-    <View style={styles.tenantHouseBadge}>
+    <View style={styles.tenantHouseLabel}>
       <SymbolView
         name={{ ios: 'building.2', android: 'apartment', web: 'apartment' }}
         size={16}
-        tintColor={theme.color.primary}
+        tintColor={theme.color.subtle}
       />
-      <Text numberOfLines={1} style={styles.houseName}>
+      <Text numberOfLines={1} style={styles.tenantHouseName}>
         {houseName}
       </Text>
     </View>
@@ -243,18 +243,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.color.primaryBorder,
   },
-  tenantHouseBadge: {
+  tenantHouseLabel: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 36,
     maxWidth: 260,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.primarySoft,
-    borderWidth: 1,
-    borderColor: theme.color.primaryBorder,
+  },
+  tenantHouseName: {
+    flexShrink: 1,
+    fontSize: 16,
+    fontWeight: '700',
+    color: theme.color.text,
   },
   housePressed: {
     backgroundColor: theme.color.primaryBadgePressed,

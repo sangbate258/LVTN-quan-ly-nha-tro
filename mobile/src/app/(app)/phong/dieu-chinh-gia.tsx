@@ -18,6 +18,7 @@ import { useAuthAction } from '@/hooks/use-auth-action';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { parseSignedInt } from '@/lib/billing-api';
+import { safeBack } from '@/lib/navigation';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   MAX_MONEY_AMOUNT,
@@ -86,7 +87,11 @@ export default function AdjustRentScreen() {
   if (!selectedHouse) {
     return (
       <Screen title="Điều chỉnh giá thuê" hideTitle>
-        <EmptyBox title="Chưa chọn nhà trọ" actionTitle="Quay lại" onAction={() => router.back()} />
+        <EmptyBox
+          title="Chưa chọn nhà trọ"
+          actionTitle="Quay lại"
+          onAction={() => safeBack(router, '/phong')}
+        />
       </Screen>
     );
   }
@@ -188,7 +193,7 @@ export default function AdjustRentScreen() {
             : {}),
         });
         await refreshHouses(selectedHouse.maNhaTro);
-        router.back();
+        safeBack(router, '/phong');
       } finally {
         savingRef.current = false;
       }
@@ -203,7 +208,7 @@ export default function AdjustRentScreen() {
         <EmptyBox
           title="Nhà trọ này chưa có phòng nào"
           actionTitle="Quay lại"
-          onAction={() => router.back()}
+          onAction={() => safeBack(router, '/phong')}
         />
       ) : null}
 
@@ -403,7 +408,12 @@ export default function AdjustRentScreen() {
             disabled={busy || selectedRooms.length === 0}
             onPress={handleSave}
           />
-          <Button title="Hủy" secondary disabled={busy} onPress={() => router.back()} />
+          <Button
+            title="Hủy"
+            secondary
+            disabled={busy}
+            onPress={() => safeBack(router, '/phong')}
+          />
         </>
       ) : null}
     </Screen>

@@ -202,10 +202,18 @@ export function Chip({
         styles.chip,
         selected && styles.chipSelected,
         pressed && (selected ? styles.chipSelectedPressed : styles.pressed),
-        disabled && styles.rowDisabled,
+        disabled && styles.chipDisabled,
       ]}
     >
-      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
+      <Text
+        style={[
+          styles.chipText,
+          selected && styles.chipTextSelected,
+          disabled && !selected && styles.chipTextDisabled,
+        ]}
+      >
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -472,7 +480,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   chip: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: radius.pill,
@@ -489,6 +497,9 @@ const styles = StyleSheet.create({
   chipSelectedPressed: {
     backgroundColor: color.pressed,
   },
+  chipDisabled: {
+    opacity: 0.72,
+  },
   chipText: {
     fontSize: 14,
     fontWeight: '600',
@@ -496,6 +507,9 @@ const styles = StyleSheet.create({
   },
   chipTextSelected: {
     color: color.white,
+  },
+  chipTextDisabled: {
+    color: color.muted,
   },
   kvRow: {
     flexDirection: 'row',

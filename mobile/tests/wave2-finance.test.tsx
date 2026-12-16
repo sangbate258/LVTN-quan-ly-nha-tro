@@ -119,6 +119,7 @@ function makeThongKe(overrides?: Partial<ThongKeResponseDto>): ThongKeResponseDt
       thucThuTienMat: 1_000_000,
       thucThuChuyenKhoan: 2_000_000,
       tienCocDaDung: 0,
+      hoanTienThanhLy: 0,
       thuKhac: 200_000,
       chiKhac: 250_000,
       chiPhiSuCo: 100_000,
@@ -281,7 +282,7 @@ describe('Đợt 2: Bộ lọc kỳ dùng chung, Thống kê nâng cao & Sổ Th
       expect(screen.getByText('Cơ cấu nguồn thu')).toBeTruthy();
     });
     expect(mockGetThongKe).toHaveBeenCalledWith(mockRequest, {
-      maNhaTro: null,
+      maNhaTro: 10,
       tuNgay: '2026-12-01',
       denNgay: '2026-12-31',
     });
@@ -302,7 +303,7 @@ describe('Đợt 2: Bộ lọc kỳ dùng chung, Thống kê nâng cao & Sổ Th
     await fireEvent.press(screen.getByText('Quý'));
     await waitFor(() => {
       expect(mockGetThongKe).toHaveBeenCalledWith(mockRequest, {
-        maNhaTro: null,
+        maNhaTro: 10,
         tuNgay: '2026-10-01',
         denNgay: '2026-12-31',
       });

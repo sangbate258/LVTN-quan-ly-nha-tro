@@ -49,6 +49,7 @@ export interface ReAuthTokenClaims {
   typ: 'reauth';
   maTaiKhoan: number;
   vaiTro: VaiTro;
+  pwv: string;
   jti: string;
 }
 
@@ -149,23 +150,36 @@ export function verifyResetToken(token: string): ResetTokenClaims {
   );
 }
 
-export function signReAuthToken(maTaiKhoan: number, vaiTro: VaiTro): string {
+export function signReAuthToken(
+  maTaiKhoan: number,
+  vaiTro: VaiTro,
+  passwordHash: string,
+): string {
   const payload: ReAuthTokenClaims = {
     typ: 'reauth',
     maTaiKhoan,
     vaiTro,
+    pwv: passwordVersion(passwordHash),
     jti: crypto.randomUUID(),
   };
   return jwt.sign(payload, deriveSecret('reauth'), { expiresIn: TOKEN_TTL.REAUTH_TOKEN_SECONDS });
 }
 
 export function verifyReAuthToken(token: string): ReAuthTokenClaims {
-  return verifyTypedToken<ReAuthTokenClaims>(
+  const claims = verifyTypedToken<ReAuthTokenClaims>(
     token,
     'reauth',
     'REAUTH_TOKEN_KHONG_HOP_LE',
     'Xác thực mật khẩu đã hết hạn, vui lòng xác thực lại.',
   );
+  if (typeof claims.pwv !== 'string' || claims.pwv.length === 0) {
+    throw new AppError(
+      401,
+      'REAUTH_TOKEN_KHONG_HOP_LE',
+      'Xác thực mật khẩu đã hết hạn, vui lòng xác thực lại.',
+    );
+  }
+  return claims;
 }
 
 function verifyTypedToken<T extends { typ: TokenPurpose; jti: string }>(

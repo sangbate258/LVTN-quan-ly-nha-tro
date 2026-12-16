@@ -1,5 +1,4 @@
 import {
-  BenChiuChiPhi,
   CachTinhDichVu,
   LoaiDichVu,
   LoaiDoiTuongNhatKy,
@@ -13,7 +12,6 @@ import {
   TrangThaiHopDong,
   TrangThaiPhong,
   TrangThaiPhieuBaoPhi,
-  TrangThaiSuCo,
   TrangThaiThanhToan,
   findVietQrBankByBin,
   formatTenPhongDisplay,
@@ -43,6 +41,7 @@ import {
   computeRoomRentLine,
   inferLineLoaiDichVu,
   isMeteredInvoiceLine,
+  lockUnbilledTenantIncidentsInTx,
   recalculateDraftMetersInTx,
 } from './phieu-bao-phi.calc.js';
 import type {
@@ -612,20 +611,11 @@ export async function generatePeriodicDraftInTx(
     }
   }
 
-  // 3. Sự cố HOAN_TAT do Khách thuê chịu chưa gắn phiếu
-  const incidents = await tx.suCo.findMany({
-    where: {
-      maHopDong,
-      trangThai: TrangThaiSuCo.HOAN_TAT,
-      benChiuChiPhi: BenChiuChiPhi.KHACH_THUE,
-      chiPhi: { not: null },
-      chiTietPhieu: null,
-    },
-    orderBy: [{ maSuCo: 'asc' }],
-  });
+  // 3. Sự cố HOAN_TAT do Khách thuê chịu chưa gắn phiếu (khóa FOR UPDATE chống race đổi chi phí)
+  const incidents = await lockUnbilledTenantIncidentsInTx(tx, maHopDong);
 
   for (const sc of incidents) {
-    const cost = toVnd(sc.chiPhi!);
+    const cost = toVnd(sc.chiPhi);
     await tx.chiTietPhieu.create({
       data: {
         maPhieu: phieu.maPhieu,
@@ -750,6 +740,95 @@ export async function listPhieuByHopDong(maHopDong: number, maTaiKhoan: number) 
   };
 }
 
+export interface KyTruocConSotItem {
+  kyThang: string;
+  soChuaLap: number;
+  soNhap: number;
+  tongCanXuLy: number;
+}
+
+async function computeUnfinishedPastPeriods(
+  maNhaTro: number,
+  todayVN: string,
+): Promise<KyTruocConSotItem[]> {
+  const currentMonthVN = todayVN.slice(0, 7);
+  const lastPastMonth = addMonthsKyThang(currentMonthVN, -1);
+
+  const contracts = await prisma.hopDong.findMany({
+    where: {
+      trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+      phong: { maNhaTro },
+    },
+    select: {
+      ngayBatDau: true,
+      ngayTao: true,
+      ngayChamDut: true,
+      phieuBaoPhi: {
+        where: {
+          OR: [{ loaiPhieu: LoaiPhieu.THANH_LY }, { kyThang: { lt: currentMonthVN } }],
+        },
+        select: {
+          loaiPhieu: true,
+          kyThang: true,
+          trangThai: true,
+        },
+      },
+    },
+  });
+
+  const summaryByMonth = new Map<string, { soChuaLap: number; soNhap: number }>();
+  const bump = (ky: string, field: 'soChuaLap' | 'soNhap') => {
+    const current = summaryByMonth.get(ky) ?? { soChuaLap: 0, soNhap: 0 };
+    current[field] += 1;
+    summaryByMonth.set(ky, current);
+  };
+
+  for (const hd of contracts) {
+    let hasThanhLy = false;
+    const handledPeriodicMonths = new Set<string>();
+
+    for (const p of hd.phieuBaoPhi) {
+      if (p.loaiPhieu === LoaiPhieu.THANH_LY) {
+        hasThanhLy = true;
+      }
+      if (p.kyThang < currentMonthVN) {
+        if (p.loaiPhieu === LoaiPhieu.DINH_KY) {
+          handledPeriodicMonths.add(p.kyThang);
+        }
+        if (p.trangThai === TrangThaiPhieuBaoPhi.NHAP) {
+          bump(p.kyThang, 'soNhap');
+        }
+      }
+    }
+
+    if (hasThanhLy) continue;
+
+    const startMonth = dateToIsoDateOnly(hd.ngayBatDau).slice(0, 7);
+    const entryMonth = todayVietnamDateOnly(hd.ngayTao).slice(0, 7);
+    // Hợp đồng khách ở sẵn bỏ qua tháng nhập liệu khi nhắc tự động để tránh báo động giả
+    const firstEligibleMonth = startMonth < entryMonth ? addMonthsKyThang(entryMonth, 1) : startMonth;
+    const checkoutMonth = hd.ngayChamDut ? dateToIsoDateOnly(hd.ngayChamDut).slice(0, 7) : null;
+    const endMonth =
+      checkoutMonth && checkoutMonth < lastPastMonth ? checkoutMonth : lastPastMonth;
+
+    for (let m = firstEligibleMonth; m <= endMonth; m = addMonthsKyThang(m, 1)) {
+      if (!handledPeriodicMonths.has(m)) {
+        bump(m, 'soChuaLap');
+      }
+    }
+  }
+
+  return [...summaryByMonth.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([ky, counts]) => ({
+      kyThang: ky,
+      soChuaLap: counts.soChuaLap,
+      soNhap: counts.soNhap,
+      tongCanXuLy: counts.soChuaLap + counts.soNhap,
+    }))
+    .filter((item) => item.tongCanXuLy > 0);
+}
+
 export async function listPhieuByNhaTro(
   maNhaTro: number,
   maTaiKhoan: number,
@@ -844,9 +923,13 @@ export async function listPhieuByNhaTro(
   });
 
   const maxAllowedKy = addMonthsKyThang(todayVN.slice(0, 7), 1);
-  const eligibleContracts = activeContracts.filter(
-    (hd) => kyThang <= maxAllowedKy && checkContractBillingPeriodEligibility(hd, kyThang) === null,
-  );
+  const eligibleContracts = activeContracts
+    .filter(
+      (hd) => kyThang <= maxAllowedKy && checkContractBillingPeriodEligibility(hd, kyThang) === null,
+    )
+    .sort((a, b) => a.phong.tenPhong.localeCompare(b.phong.tenPhong, 'vi', { numeric: true }));
+
+  const kyTruocConSot = await computeUnfinishedPastPeriods(maNhaTro, todayVN);
 
   return {
     kyThang,
@@ -858,6 +941,7 @@ export async function listPhieuByNhaTro(
       khuDay: hd.phong.khuDay,
       nguoiDungTen: hd.thanhVien[0]?.hoTen ?? null,
     })),
+    kyTruocConSot,
   };
 }
 
@@ -961,7 +1045,7 @@ export async function lockInvoiceForLandlord(
   return full;
 }
 
-/** Thống nhất thứ tự khóa HOPDONG -> PHIEUBAOPHI cho phát hành và xóa nháp (chống race với thanh lý). */
+/** Thống nhất thứ tự khóa PHONG -> HOPDONG -> PHIEUBAOPHI cho phát hành và xóa nháp (chống deadlock/race với điều chỉnh giá & thanh lý). */
 async function lockContractThenInvoiceForLandlord(
   tx: DbClient,
   maPhieu: number,
@@ -972,7 +1056,12 @@ async function lockContractThenInvoiceForLandlord(
     select: {
       maHopDong: true,
       trangThai: true,
-      hopDong: { select: { phong: { select: { nhaTro: { select: { maTaiKhoan: true } } } } } },
+      hopDong: {
+        select: {
+          maPhong: true,
+          phong: { select: { nhaTro: { select: { maTaiKhoan: true } } } },
+        },
+      },
     },
   });
   if (!meta || meta.trangThai === TrangThaiPhieuBaoPhi.DA_BO) {
@@ -981,6 +1070,9 @@ async function lockContractThenInvoiceForLandlord(
   if (meta.hopDong.phong.nhaTro.maTaiKhoan !== maTaiKhoan) {
     throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền thao tác phiếu báo phí này.');
   }
+  await tx.$queryRaw`
+    SELECT maPhong FROM PHONG WHERE maPhong = ${meta.hopDong.maPhong} FOR UPDATE
+  `;
   await tx.$queryRaw`
     SELECT maHopDong FROM HOPDONG WHERE maHopDong = ${meta.maHopDong} FOR UPDATE
   `;
@@ -1291,6 +1383,7 @@ export async function publishPhieu(
           maPhong: invoice.hopDong.maPhong,
           loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
           trangThai: { in: [TrangThaiDuyet.CHO_DUYET, TrangThaiDuyet.TU_CHOI] },
+          OR: [{ maHopDong: invoice.maHopDong }, { maHopDong: null }],
         },
         select: { maChiSo: true, hinhAnhDien: true, hinhAnhNuoc: true },
       });

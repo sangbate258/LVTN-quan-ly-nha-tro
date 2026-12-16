@@ -540,19 +540,31 @@ describe('Chặn bấm đúp đồng bộ trên các modal thanh toán / điều
       coTheSuaDaPhatHanh: true,
     };
 
+    const onCreateManual = jest.fn();
+    const onSelectFilter = jest.fn();
+    const onSelectKyThang = jest.fn();
+    const uncreatedContract = {
+      maHopDong: 99,
+      maPhong: 105,
+      tenPhong: 'P105',
+      khuDay: 'Dãy A',
+      nguoiDungTen: 'Trần Văn B',
+    };
+
     const { rerender } = await render(
       <PhieuPhiTabView
         kyThang="2026-12"
         items={[baseItem]}
-        eligibleCount={0}
+        eligibleContracts={[]}
         filter="ALL"
-        onSelectFilter={jest.fn()}
-        onOpenCreate={jest.fn()}
+        onSelectFilter={onSelectFilter}
+        onCreateManual={onCreateManual}
         onOpenInvoice={jest.fn()}
       />,
     );
 
     expect(screen.getByText('Tất cả (1)')).toBeTruthy();
+    expect(screen.getByText('Chưa lập (0)')).toBeTruthy();
     expect(screen.queryByText(/Thiếu chỉ số/)).toBeNull();
     expect(screen.queryByText(/Thanh lý/)).toBeNull();
 
@@ -568,16 +580,31 @@ describe('Chặn bấm đúp đồng bộ trên các modal thanh toán / điều
             thieuChiSo: true,
           },
         ]}
-        eligibleCount={0}
+        eligibleContracts={[uncreatedContract]}
+        kyTruocConSot={[
+          { kyThang: '2026-11', soChuaLap: 1, soNhap: 0, tongCanXuLy: 1 },
+          { kyThang: '2026-12', soChuaLap: 1, soNhap: 0, tongCanXuLy: 1 },
+        ]}
         filter="ALL"
-        onSelectFilter={jest.fn()}
-        onOpenCreate={jest.fn()}
+        onSelectFilter={onSelectFilter}
+        onSelectKyThang={onSelectKyThang}
+        onCreateManual={onCreateManual}
         onOpenInvoice={jest.fn()}
       />,
     );
 
+    expect(screen.getByText('Tất cả (3)')).toBeTruthy();
+    expect(screen.getByText('Chưa lập (1)')).toBeTruthy();
     expect(screen.getByText('Thiếu chỉ số (1)')).toBeTruthy();
     expect(screen.getByText('Thanh lý (1)')).toBeTruthy();
+    expect(screen.getByText('Tháng 11/2026 (1)')).toBeTruthy();
+    expect(screen.queryByText('Tháng 12/2026 (1)')).toBeNull();
+
+    await fireEvent.press(screen.getByText('Tháng 11/2026 (1)'));
+    expect(onSelectKyThang).toHaveBeenCalledWith('2026-11');
+
+    await fireEvent.press(screen.getByText('Chạm để lập phiếu nháp →'));
+    expect(onCreateManual).toHaveBeenCalledWith(99);
   });
 
   test('BankPickerModal hiển thị danh sách qua FlatList và lọc theo từ khóa', async () => {

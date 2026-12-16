@@ -61,16 +61,24 @@ export function formatMaThamChieu(maPhieu: number): string {
   return `PBP${String(maPhieu).padStart(6, '0')}`;
 }
 
+export function extractAllMaPhieuFromContent(noiDung: string): number[] {
+  const regex = /(?:^|[^A-Z0-9])PBP0*(\d+)(?=$|[^0-9])/gi;
+  const seen = new Set<number>();
+  const result: number[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(noiDung)) !== null) {
+    if (!match[1]) continue;
+    const num = Number(match[1]);
+    if (Number.isSafeInteger(num) && num > 0 && !seen.has(num)) {
+      seen.add(num);
+      result.push(num);
+    }
+  }
+  return result;
+}
+
 export function extractMaPhieuFromContent(noiDung: string): number | null {
-  const match = /(?:^|[^A-Z0-9])PBP0*(\d+)(?:$|[^0-9])/i.exec(noiDung);
-  if (!match || !match[1]) {
-    return null;
-  }
-  const num = Number(match[1]);
-  if (!Number.isSafeInteger(num) || num <= 0) {
-    return null;
-  }
-  return num;
+  return extractAllMaPhieuFromContent(noiDung)[0] ?? null;
 }
 
 export function buildVietQrImageUrl({

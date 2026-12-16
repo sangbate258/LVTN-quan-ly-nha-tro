@@ -75,6 +75,7 @@ export interface ThongKeHouseBreakdownDto {
   tenNhaTro: string;
   thucThuPhieu: number;
   tienCocDaDung: number;
+  hoanTienThanhLy: number;
   thuKhac: number;
   chiKhac: number;
   chiPhiSuCo: number;
@@ -116,6 +117,7 @@ export interface ThongKeResponseDto {
     thucThuTienMat: number;
     thucThuChuyenKhoan: number;
     tienCocDaDung: number;
+    hoanTienThanhLy: number;
     thuKhac: number;
     chiKhac: number;
     chiPhiSuCo: number;

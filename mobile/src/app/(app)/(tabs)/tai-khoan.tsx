@@ -119,6 +119,24 @@ export default function SignedInScreen() {
         </View>
       </Card>
       <FormStatus message={nameStatus} />
+      {laChuTro && laKhachThue ? (
+        <Button
+          title={
+            busy && action === 'switch'
+              ? 'Đang chuyển vai trò…'
+              : `Chuyển sang giao diện ${nextRoleLabel}`
+          }
+          variant="soft"
+          disabled={busy}
+          onPress={() =>
+            void run(async () => {
+              setNameStatus('');
+              setAction('switch');
+              await account.switchRole(nextRole);
+            })
+          }
+        />
+      ) : null}
 
       {isLandlord ? (
         <>
@@ -252,24 +270,6 @@ export default function SignedInScreen() {
         ) : null}
       </SettingGroup>
       <FormError message={error} />
-      {laChuTro && laKhachThue ? (
-        <Button
-          title={
-            busy && action === 'switch'
-              ? 'Đang chuyển vai trò…'
-              : `Chuyển sang giao diện ${nextRoleLabel}`
-          }
-          variant="soft"
-          disabled={busy}
-          onPress={() =>
-            void run(async () => {
-              setNameStatus('');
-              setAction('switch');
-              await account.switchRole(nextRole);
-            })
-          }
-        />
-      ) : null}
       <Button
         title={busy && action === 'logout' ? 'Đang đăng xuất…' : 'Đăng xuất'}
         secondary
@@ -339,6 +339,11 @@ export default function SignedInScreen() {
       />
       <ReAuthModal
         visible={reAuthDeleteVisible}
+        description={
+          laKhachThue
+            ? 'Nhập mật khẩu hiện tại để xác nhận xóa vai trò và toàn bộ dữ liệu Chủ trọ.'
+            : 'Nhập mật khẩu hiện tại để xác nhận xóa vĩnh viễn tài khoản.'
+        }
         onCancel={() => setReAuthDeleteVisible(false)}
         onVerified={(reAuthToken) => {
           setReAuthDeleteVisible(false);
@@ -386,7 +391,7 @@ const styles = StyleSheet.create({
     gap: space.small,
   },
   name: {
-    flexShrink: 1,
+    flex: 1,
     fontSize: 20,
     fontWeight: '700',
     color: color.text,

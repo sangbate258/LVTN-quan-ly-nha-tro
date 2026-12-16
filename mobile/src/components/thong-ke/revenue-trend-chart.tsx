@@ -41,7 +41,7 @@ export function RevenueTrendChart({ items }: { items: ThongKeMonthlyTrendDto[] }
         right={
           <View style={styles.legendRow}>
             <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: color.primary }]} />
+              <View style={[styles.legendDot, { backgroundColor: color.success }]} />
               <Text style={styles.legendText}>Thu</Text>
             </View>
             <View style={styles.legendItem}>
@@ -181,7 +181,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   barIncome: {
-    backgroundColor: color.primary,
+    backgroundColor: color.success,
   },
   barExpense: {
     backgroundColor: color.warning,

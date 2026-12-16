@@ -48,6 +48,7 @@ export const theme = {
     heroGhostActive: 'rgba(71, 85, 105, 0.9)',
     heroChartIndigo: '#5B6EF5',
     heroChartCoral: '#EA580C',
+    chartWater: '#0284C7',
   },
   gradient: {
     heroIndigoBar: 'linear-gradient(180deg, #7C8CF8 0%, #5B6EF5 55%, #99A6FB 100%)',

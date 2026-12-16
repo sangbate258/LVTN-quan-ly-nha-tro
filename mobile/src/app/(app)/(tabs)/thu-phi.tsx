@@ -7,7 +7,6 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AccessUnavailableView } from '@/components/access-unavailable-view';
 import {
   Button,
-  DialogModal,
   FormError,
   Screen,
   theme,
@@ -18,7 +17,6 @@ import {
   Card,
   EmptyBox,
   ErrorRetryBox,
-  InfoBanner,
   LoadingBox,
 } from '@/components/property-ui';
 import { ReconcileTxModal } from '@/components/reconcile-tx-modal';
@@ -26,7 +24,6 @@ import { ChiSoTabView } from '@/components/thu-phi/chi-so-tab-view';
 import { CongNoTabView } from '@/components/thu-phi/cong-no-tab-view';
 import { DoiSoatTabView } from '@/components/thu-phi/doi-soat-tab-view';
 import { PhieuPhiTabView, type PhieuFilter } from '@/components/thu-phi/phieu-phi-tab-view';
-import { thuPhiViewStyles } from '@/components/thu-phi/styles';
 import { TransferReviewModal } from '@/components/transfer-review-modal';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -51,6 +48,7 @@ import {
   type CongNoItemDto,
   type CongNoResponse,
   type HopDongChuaCoPhieuDto,
+  type KyTruocConSotDto,
   type PendingTransferReportDto,
   type PhieuSummaryDto,
 } from '@/lib/billing-api';
@@ -97,7 +95,7 @@ export default function ThuPhiHubScreen() {
 
 function LandlordBillingHub() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; kyThang?: string }>();
   const { request } = useAuth();
   const {
     selectedHouse,
@@ -109,7 +107,10 @@ function LandlordBillingHub() {
   } = useNhaTro();
 
   const activeTab = normalizeTab(params.tab);
-  const [kyThang, setKyThang] = useState(currentKyThangVN);
+  const [kyState, setKyState] = useState<{ manualKy: string; dismissedParam: string }>({
+    manualKy: currentKyThangVN(),
+    dismissedParam: '',
+  });
   const [phieuFilter, setPhieuFilter] = useState<PhieuFilter>('ALL');
   const [doiChieuFilter, setDoiChieuFilter] = useState<TrangThaiDoiChieu>(
     TrangThaiDoiChieu.CAN_DOI_CHIEU,
@@ -124,6 +125,7 @@ function LandlordBillingHub() {
   const [chiSoItems, setChiSoItems] = useState<ChiSoListItemDto[]>([]);
   const [phieuItems, setPhieuItems] = useState<PhieuSummaryDto[]>([]);
   const [eligibleContracts, setEligibleContracts] = useState<HopDongChuaCoPhieuDto[]>([]);
+  const [kyTruocConSot, setKyTruocConSot] = useState<KyTruocConSotDto[]>([]);
   const [congNoData, setCongNoData] = useState<CongNoResponse | null>(null);
   const [congNoHouseId, setCongNoHouseId] = useState<number | null>(null);
   const [pendingReports, setPendingReports] = useState<PendingTransferReportDto[]>([]);
@@ -143,10 +145,8 @@ function LandlordBillingHub() {
   const remindingRef = useRef(false);
 
   // Modals
-  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [creatingContractId, setCreatingContractId] = useState<number | null>(null);
   const [creatingBatch, setCreatingBatch] = useState(false);
-  const [createError, setCreateError] = useState('');
 
   const [publishBatchOpen, setPublishBatchOpen] = useState(false);
   const [publishingBatch, setPublishingBatch] = useState(false);
@@ -163,6 +163,10 @@ function LandlordBillingHub() {
 
   const currentKy = currentKyThangVN();
   const maxKy = activeTab === 'chi-so' ? currentKy : shiftKyThang(currentKy, 1);
+  const rawKyParam = typeof params.kyThang === 'string' ? params.kyThang.trim() : '';
+  const validKyParam = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawKyParam) ? rawKyParam : '';
+  const kyThang =
+    validKyParam && validKyParam !== kyState.dismissedParam ? validKyParam : kyState.manualKy;
   const effectiveKyThang = kyThang > maxKy ? maxKy : kyThang;
   const chiSoKyThang = effectiveKyThang > currentKy ? currentKy : effectiveKyThang;
   const chiSoBadgeScope = `${selectedHouseId ?? 'none'}:${chiSoKyThang}`;
@@ -184,6 +188,7 @@ function LandlordBillingHub() {
   const visibleChiSoItems = isStale ? [] : chiSoItems;
   const visiblePhieuItems = isStale ? [] : phieuItems;
   const visibleEligibleContracts = isStale ? [] : eligibleContracts;
+  const visibleKyTruocConSot = isStale ? [] : kyTruocConSot;
   const visiblePendingReports = isStale ? [] : pendingReports;
   const visibleBankTxData = isStale ? null : bankTxData;
 
@@ -261,6 +266,7 @@ function LandlordBillingHub() {
         tab: 'phieu-phi' as const,
         phieu: res.danhSach,
         hopDongChuaCoPhieu: res.hopDongChuaCoPhieu,
+        kyTruocConSot: res.kyTruocConSot ?? [],
         congNo,
         chiSoCount: nextChiSoCount,
         chiSoBadgeScope,
@@ -345,6 +351,7 @@ function LandlordBillingHub() {
         } else if (res.tab === 'phieu-phi') {
           setPhieuItems(res.phieu);
           setEligibleContracts(res.hopDongChuaCoPhieu);
+          setKyTruocConSot(res.kyTruocConSot);
         } else if (res.tab === 'cong-no') {
           setCongNoData(res.congNo);
           setCongNoHouseId(res.houseId);
@@ -402,7 +409,6 @@ function LandlordBillingHub() {
     selectedHouseId !== null &&
       !loading &&
       !refreshing &&
-      !createModalOpen &&
       !publishBatchOpen &&
       cashTarget === null &&
       remindTarget === null &&
@@ -411,13 +417,29 @@ function LandlordBillingHub() {
       reconcileTarget === null,
   );
 
+  function updateKyThang(updater: string | ((prev: string) => string)) {
+    setKyState((prev) => {
+      const base =
+        validKyParam && validKyParam !== prev.dismissedParam ? validKyParam : prev.manualKy;
+      const clamped = base > maxKy ? maxKy : base;
+      const resolved = typeof updater === 'function' ? updater(clamped) : updater;
+      return {
+        manualKy: resolved > maxKy ? maxKy : resolved,
+        dismissedParam: validKyParam,
+      };
+    });
+    if (params.kyThang !== undefined) {
+      router.setParams({ kyThang: undefined });
+    }
+  }
+
   function switchTab(nextTab: ThuPhiTab) {
     if (nextTab === activeTab) return;
     setStatusMessage('');
     setError('');
     setActionError('');
     if (nextTab === 'chi-so' && kyThang > currentKy) {
-      setKyThang(currentKy);
+      updateKyThang(currentKy);
     }
     router.setParams({ tab: nextTab });
   }
@@ -434,8 +456,7 @@ function LandlordBillingHub() {
     setStatusMessage('');
     setError('');
     setActionError('');
-    setKyThang((prev) => {
-      const clamped = prev > maxKy ? maxKy : prev;
+    updateKyThang((clamped) => {
       const next = shiftKyThang(clamped, delta);
       return next > maxKy ? clamped : next;
     });
@@ -451,14 +472,13 @@ function LandlordBillingHub() {
       return;
     }
     creatingManualRef.current = true;
-    setCreateError('');
+    setActionError('');
     setCreatingContractId(maHopDong);
     try {
       const created = await createManualPhieu(request, maHopDong, effectiveKyThang);
-      setCreateModalOpen(false);
       router.push(`/thu-phi/phieu/${created.maPhieu}`);
     } catch (err) {
-      setCreateError(errorMessage(err));
+      setActionError(errorMessage(err));
     } finally {
       creatingManualRef.current = false;
       setCreatingContractId(null);
@@ -476,18 +496,18 @@ function LandlordBillingHub() {
       return;
     }
     creatingBatchRef.current = true;
-    setCreateError('');
+    setActionError('');
     setCreatingBatch(true);
     try {
       const res = await createPhieuBatch(request, selectedHouseId, { kyThang: effectiveKyThang });
-      setCreateModalOpen(false);
+      setPhieuFilter((prev) => (prev === 'CHUA_LAP' ? 'ALL' : prev));
       triggerRefresh(
         res.soDaTao > 0
           ? `Đã lập nháp ${res.soDaTao} phiếu báo phí.`
           : 'Không có phòng mới nào cần lập phiếu kỳ này.',
       );
     } catch (err) {
-      setCreateError(errorMessage(err));
+      setActionError(errorMessage(err));
     } finally {
       creatingBatchRef.current = false;
       setCreatingBatch(false);
@@ -725,7 +745,7 @@ function LandlordBillingHub() {
                   setStatusMessage('');
                   setError('');
                   setActionError('');
-                  setKyThang(currentKy);
+                  updateKyThang(currentKy);
                 }}
               />
             </View>
@@ -767,20 +787,28 @@ function LandlordBillingHub() {
         <PhieuPhiTabView
           kyThang={effectiveKyThang}
           items={visiblePhieuItems}
-          eligibleCount={visibleEligibleContracts.length}
+          eligibleContracts={visibleEligibleContracts}
+          kyTruocConSot={visibleKyTruocConSot}
           filter={phieuFilter}
           onSelectFilter={setPhieuFilter}
-          onOpenCreate={() => {
-            setCreateError('');
-            setCreateModalOpen(true);
+          onSelectKyThang={(targetKy) => {
+            setStatusMessage('');
+            setError('');
+            setActionError('');
+            setPhieuFilter('ALL');
+            updateKyThang(targetKy);
           }}
+          onCreateManual={(maHopDong) => void handleCreateManualPhieu(maHopDong)}
+          creatingContractId={creatingContractId}
+          onCreateBatch={() => void handleCreateBatchPhieu()}
+          creatingBatch={creatingBatch}
           onOpenInvoice={(maPhieu) => router.push(`/thu-phi/phieu/${maPhieu}`)}
           onPressPublishBatch={() => setPublishBatchOpen(true)}
           onOpenMissingMeterPeriod={() => {
             setStatusMessage('');
             setError('');
             setActionError('');
-            setKyThang(shiftKyThang(effectiveKyThang, -1));
+            updateKyThang(shiftKyThang(effectiveKyThang, -1));
             switchTab('chi-so');
           }}
           publishingBatch={publishingBatch}
@@ -810,73 +838,6 @@ function LandlordBillingHub() {
           onReconcileTx={setReconcileTarget}
         />
       ) : null}
-
-      {/* Modal lập phiếu báo phí thủ công */}
-      <DialogModal
-        visible={createModalOpen}
-        maxWidth={460}
-        scrollable={false}
-        avoidKeyboard={false}
-        fixedLayout
-        dialogStyle={styles.modalDialog}
-        onRequestClose={() => {
-          if (creatingContractId === null && !creatingBatch) setCreateModalOpen(false);
-        }}
-      >
-        <Text accessibilityRole="header" style={styles.modalTitle}>
-          Lập phiếu báo phí ({formatKyThangVi(effectiveKyThang)})
-        </Text>
-        <FormError message={createError} />
-
-        {visibleEligibleContracts.length >= 2 ? (
-          <Button
-            title={
-              creatingBatch
-                ? 'Đang lập nháp hàng loạt…'
-                : `Lập nháp tất cả (${visibleEligibleContracts.length} phòng)`
-            }
-            disabled={creatingBatch || creatingContractId !== null}
-            onPress={() => void handleCreateBatchPhieu()}
-          />
-        ) : null}
-
-        <ScrollView
-          style={styles.modalList}
-          contentContainerStyle={thuPhiViewStyles.sectionStack}
-          keyboardShouldPersistTaps="handled"
-        >
-          {visibleEligibleContracts.length === 0 ? (
-            <InfoBanner message="Tất cả hợp đồng đủ điều kiện đều đã có phiếu nháp hoặc đã phát hành trong kỳ này." />
-          ) : (
-            visibleEligibleContracts.map((hd) => (
-              <Card
-                key={hd.maHopDong}
-                onPress={
-                  creatingContractId === null && !creatingBatch
-                    ? () => handleCreateManualPhieu(hd.maHopDong)
-                    : undefined
-                }
-              >
-                <Text style={thuPhiViewStyles.cardTitle}>
-                  {formatTenPhongDisplay(hd.tenPhong)}
-                  {hd.khuDay ? ` (${hd.khuDay})` : ''}
-                </Text>
-                <Text style={thuPhiViewStyles.cardSub}>
-                  {hd.nguoiDungTen ?? 'Khách thuê'} ·{' '}
-                  {creatingContractId === hd.maHopDong ? 'Đang lập nháp…' : 'Nhấn để lập nháp'}
-                </Text>
-              </Card>
-            ))
-          )}
-        </ScrollView>
-
-        <Button
-          title="Đóng"
-          secondary
-          disabled={creatingContractId !== null || creatingBatch}
-          onPress={() => setCreateModalOpen(false)}
-        />
-      </DialogModal>
 
       <ConfirmDialog
         visible={publishBatchOpen}
@@ -1030,10 +991,4 @@ const styles = StyleSheet.create({
   monthBtnText: { fontSize: 13, fontWeight: '700', color: color.primary },
   monthBtnTextDisabled: { color: color.subtle },
   monthText: { fontSize: 16, fontWeight: '700', color: color.text },
-  modalDialog: {
-    maxHeight: '85%',
-    gap: theme.space.small,
-  },
-  modalTitle: { fontSize: 21, fontWeight: '700', color: color.text },
-  modalList: { flexGrow: 0, maxHeight: 360 },
 });

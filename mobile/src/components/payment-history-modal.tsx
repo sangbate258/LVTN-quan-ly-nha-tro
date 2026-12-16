@@ -19,8 +19,10 @@ import { useAuth } from '@/lib/auth';
 import {
   formatKyThangVi,
   formatVnd,
+  getInvoiceRefundAmount,
   getPaymentStatusMeta,
   getPhieuDetail,
+  isLiquidationRefundInvoice,
   type PhieuDetailDto,
 } from '@/lib/billing-api';
 import { formatDateTimeVi } from '@/lib/contract-api';
@@ -106,7 +108,14 @@ function PaymentHistoryContent({
                       label="Phiếu"
                       value={`${formatTenPhongDisplay(detail.tenPhong)} · ${formatKyThangVi(detail.kyThang)}`}
                     />
-                    <KeyValueRow label="Tổng tiền phiếu" value={formatVnd(detail.tongTien)} />
+                    {isLiquidationRefundInvoice(detail) ? (
+                      <KeyValueRow
+                        label="Chủ trọ cần hoàn"
+                        value={formatVnd(getInvoiceRefundAmount(detail))}
+                      />
+                    ) : (
+                      <KeyValueRow label="Tổng tiền phiếu" value={formatVnd(detail.tongTien)} />
+                    )}
                     <KeyValueRow label="Đã xác nhận" value={formatVnd(detail.soDaTra)} />
                     <KeyValueRow label="Còn thiếu" value={formatVnd(detail.soConThieu)} />
                     {detail.soTienDu > 0 ? (

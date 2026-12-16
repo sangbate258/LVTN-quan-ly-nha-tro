@@ -47,7 +47,7 @@ export async function issueOtp(
   const maBam = await hashPassword(maOtp);
   const lockKey = `otp:${soDienThoai}:${prismaMucDich}`;
 
-  const created = await withOtpIssueLock(lockKey, () =>
+  const { activeIds, created } = await withOtpIssueLock(lockKey, () =>
     prisma.$transaction(
       async (tx) => {
         const latest = await tx.maOtp.findFirst({
@@ -79,14 +79,7 @@ export async function issueOtp(
           })
         ).map((row) => row.maOTP);
 
-        if (activeIds.length > 0) {
-          await tx.maOtp.updateMany({
-            where: { maOTP: { in: activeIds } },
-            data: { daSuDung: true },
-          });
-        }
-
-        return tx.maOtp.create({
+        const created = await tx.maOtp.create({
           data: {
             soDienThoai,
             maBam,
@@ -97,6 +90,7 @@ export async function issueOtp(
           },
           select: { maOTP: true },
         });
+        return { activeIds, created };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     ),
@@ -107,6 +101,15 @@ export async function issueOtp(
   } catch (error) {
     await prisma.maOtp.delete({ where: { maOTP: created.maOTP } }).catch(() => undefined);
     throw error;
+  }
+
+  if (activeIds.length > 0) {
+    await prisma.maOtp
+      .updateMany({
+        where: { maOTP: { in: activeIds } },
+        data: { daSuDung: true },
+      })
+      .catch(() => undefined);
   }
 
   return {

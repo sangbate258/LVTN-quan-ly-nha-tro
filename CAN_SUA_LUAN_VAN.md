@@ -106,3 +106,32 @@ App đã làm khác với bản nghiệp vụ trong luận văn ở các mục d
   - Bổ sung nút `"Xem / Chia sẻ mã VietQR"` cho Chủ trọ trên `SCR-34` dẫn tới `SCR-56` để lưu/gửi ảnh mã QR có sẵn số tiền & mã tham chiếu `PBP...` cho khách quét trực tiếp (ẩn nút `"Tôi đã chuyển khoản"` khi xem dưới vai trò Chủ trọ).
   - Bổ sung nút điền nhanh `"Phạt mất cọc"` trên phiếu thanh lý nháp (`SCR-34` & `SCR-35`), tự chèn dòng điều chỉnh dương `+tienCoc` kèm lý do để triệt tiêu dòng hệ thống `-tienCoc` mà không làm thay đổi công thức quyết toán backend.
 
+## Đồng bộ nghiệp vụ & UI (15/12/2026)
+
+- **Thiết kế lại màn `Phiếu phí` (`SCR-33`) đưa phòng `Chưa lập` lên màn chính & nhắc kỳ quá khứ còn sót (giữ nguyên `schema.prisma`):**
+  - Bỏ nút và popup `"+ Lập phiếu báo phí"`: đưa bộ lọc **`Chưa lập (N)`** ra ngang hàng với `Tất cả`, `Nháp`, `Đã phát hành`, hiển thị trực tiếp thẻ các hợp đồng đủ điều kiện chưa lập phiếu ngay trên danh sách (chạm thẻ là gọi lập nháp và mở chi tiết phiếu, đặt `"Lập nháp tất cả (N phòng)"` trực tiếp trên màn hình đồng bộ với `SCR-31`).
+  - Huy hiệu tab `Phiếu phí (N)` tiếp tục đếm đúng số cần xử lý của **kỳ tháng đang chọn** (`Nháp + Chưa lập`) để nhất quán với `Chỉ số (N)`. Đồng thời `GET /api/nha-tro/:maNhaTro/phieu-bao-phi` bổ sung trường `kyTruocConSot` quét các kỳ quá khứ (`< tháng hiện tại`, từ `max(tháng bắt đầu, tháng nhập liệu)` đến tháng trước hiện tại, loại trừ `DA_BO`) còn phiếu `Chưa lập` hoặc `Nháp`, hiển thị banner cảnh báo kèm chip tháng bấm nhảy thẳng về kỳ còn sót trên `SCR-33`.
+
+## Đồng bộ nghiệp vụ & khắc phục lỗi P0 (16/12/2026)
+
+- **Phạm vi chỉ số `DINH_KY` theo hợp đồng (`3.1.3` bảng `CHISODIENNUOC`, `2.3.1.17`, migration `20261216143500_chiso_unique_by_contract`):** Cột `CHISODIENNUOC.maHopDong` nay được lưu cho cả bản ghi `DINH_KY` (thay vì để `NULL`), và ràng buộc duy nhất đổi từ `(maPhong, kyThang)` sang `(maPhong, maHopDong, kyThang)` để hai hợp đồng thuê kế tiếp nhau trong cùng một tháng dương lịch đều chốt được chỉ số `DINH_KY` độc lập và cô lập hoàn toàn khi hiển thị/tính hóa đơn kỳ kế tiếp (trong báo cáo `3.1.3`, cập nhật ghi chú khóa duy nhất của `CHISODIENNUOC` thành `(maPhong, maHopDong, kyThang)` và bỏ ràng buộc "định kỳ để trống `maHopDong`").
+- **Tổng hợp kỳ quá khứ `kyTruocConSot` & lập bù kỳ trước (`2.3.1.18`, `2.3.1.19`):**
+  - Với hợp đồng khách ở sẵn (`tháng bắt đầu < tháng nhập liệu`), danh sách `kyTruocConSot` bỏ qua không báo thiếu `Chưa lập` ngay ở chính tháng nhập liệu (chỉ tự động nhắc `Chưa lập` từ `tháng nhập liệu + 1`; vẫn hiển thị nếu Chủ trọ tự lập tay phiếu `NHAP` trong tháng nhập liệu).
+  - Khi Chủ trọ lập bù và phát hành phiếu kỳ `M` muộn sau khi kỳ mới hơn (`> M`) của cùng hợp đồng đã phát hành và tính chỉ số điện/nước bao phủ tới mức `>=` kỳ `M`, hệ thống tự chốt dòng điện/nước của kỳ `M` về `0 đ` với ghi chú `(đã tính ở kỳ sau)` (`chiSoCu = chiSoMoi`) thay vì báo kẹt lỗi `chiSoCu > chiSoMoi`.
+- **Webhook SePay `description` fallback & tách giao dịch chứa nhiều mã `PBP` (`2.3.1.24`, `SCR-40`, `SCR-41`):** Bổ sung fallback sang trường `description` khi webhook SePay gửi `content` rỗng (`""`), đồng thời nếu nội dung chuyển khoản chứa từ `2` mã tham chiếu `PBP...` **khác nhau** trở lên thì không tự khớp bừa vào mã đầu tiên mà lưu giao dịch ở trạng thái `CAN_DOI_CHIEU` và gửi `THONGBAO` nhắc Chủ trọ đối chiếu thủ công (trường hợp lặp lại cùng một mã `PBP` vẫn tự khớp bình thường).
+- **Đối chiếu thủ công `KHOP_DA_XAC_NHAN` bắt buộc khớp đúng số tiền (`2.3.1.25`, `SCR-41`):** Danh sách gợi ý và thao tác khớp giao dịch `CAN_DOI_CHIEU` với khoản chuyển khoản đã xác nhận trước đó yêu cầu `THANHTOAN.soTien` bằng đúng `GIAODICHNGANHANG.soTien` (trả `400 SO_TIEN_KHONG_KHOP` nếu lệch).
+- **Chặn thanh lý thiếu chỉ số ban đầu (`2.3.1.32`, `SCR-43`):** Khi hợp đồng sử dụng dịch vụ điện/nước tính theo công tơ nhưng chưa có chỉ số `BAN_DAU` tương ứng (vd. chuyển dịch vụ sang công tơ giữa chừng), `POST /api/hop-dong/:maHopDong/thanh-ly` trả `400 THIEU_CHI_SO_BAN_DAU` yêu cầu bổ sung thay vì tự lấy `chiSoCu = chiSoMoi` và tính âm thầm `0 đ`.
+
+## Đồng bộ nghiệp vụ & gia cố Backend Đợt 2 (16/12/2026)
+
+- **Thống nhất số liệu `Tổng quan` và `Dòng tiền` trên màn Thống kê (`2.3.1.34`, `SCR-47`):** Giữ nguyên giá trị có dấu tham khảo `tienCocDaDung` (`= tienCoc − phần hoàn lại`), nhưng khi tính tổng thu/chi ở `GET /api/thong-ke` tách riêng theo từng phiếu thanh lý đã phát hành: phần dương (`Math.max(0, tienCocDaDung)`) cộng vào `tongThu` và `coCauThu.tienCocDaDung` (Tiền cọc giữ lại thanh lý); phần âm (`Math.max(0, -tienCocDaDung)`, tức hoàn thêm tiền vượt cọc) đưa sang khoản `hoanTienThanhLy` và cộng vào `tongChi`. Nhờ đó `tongThu`, `tongChi`, `chenhLech` và biểu đồ `xuHuong6Thang` (không còn cột Thu âm) khớp **100%** với `GET /api/thong-ke/dong-tien`.
+- **Bảo toàn vòng đời token nhạy cảm & thông báo đẩy (`2.3.1.2`, `2.3.1.3`, `2.3.1.5`):**
+  - Gắn dấu vân tay mật khẩu (`pwv`) vào `reAuthToken` để đổi mật khẩu hoặc đặt lại mật khẩu lập tức vô hiệu hóa mọi `reAuthToken` đã cấp trước đó (`401 REAUTH_TOKEN_KHONG_HOP_LE`).
+  - Đặt lại mật khẩu (`resetForgotPassword`) tự xóa `maThietBiNhanThongBao = NULL`; `POST /api/auth/logout` hỗ trợ đối chiếu đúng `maThietBiNhanThongBao` của thiết bị đang đăng xuất để không xóa nhầm token đẩy của thiết bị khác; ứng dụng mobile khi đăng xuất với `accessToken` hết hạn (15 phút) tự làm mới 1 lần trước khi gọi `/api/auth/logout` rồi vẫn xóa phiên cục bộ ngay cả khi mất mạng.
+  - Gửi thông báo đẩy qua Expo Push (`backend/src/lib/push.ts`) cách ly lỗi từng lô 100 token (một thiết bị lỗi không làm rớt các lô sau) và tự xóa token `DeviceNotRegistered`.
+- **Ràng buộc sự cố & yêu cầu thành viên nâng cao (`2.3.1.28`, `2.3.1.29`, `2.3.1.30`, `SCR-46`, `SCR-59`, `SCR-60`):**
+  - Không cho phép gán `benChiuChiPhi = KHACH_THUE` hoặc hoàn tất sự cố khách chịu khi hợp đồng đã có phiếu thanh lý (`409 DA_CO_PHIEU_THANH_LY`) để tránh kẹt chi phí không thể đưa vào hóa đơn.
+  - Cựu Khách thuê (hợp đồng đã `DA_THANH_LY`) không được hủy yêu cầu sự cố `MOI` cũ (`409 HOP_DONG_DA_THANH_LY`), giữ bất biến lịch sử chỉ đọc sau thanh lý.
+  - Yêu cầu sửa thành viên (`SUA`) trước khi thành viên mục tiêu có tài khoản bị từ chối `409 THANH_VIEN_DA_CO_TAI_KHOAN` khi duyệt nếu mục tiêu đã được liên kết tài khoản bởi người khác, và tự chuyển `TU_CHOI` khi Chủ trọ liên kết SĐT trực tiếp trên hợp đồng.
+
+

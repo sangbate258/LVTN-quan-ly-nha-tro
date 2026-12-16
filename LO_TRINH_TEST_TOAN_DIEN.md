@@ -103,7 +103,7 @@ Mở **Danh sách phòng** của `Khu Trọ QA Chính`:
    - Bấm Lưu → **Đạt khi:** hiện hộp thoại cảnh báo vượt số người tối đa → bấm tiếp tục lưu thành công; `P106` tự xóa ghi chú giữ chỗ; `0988000002` giữ nguyên mật khẩu `123123123` và giờ đang thuê **2 phòng** (`B101` + `P106`).
 2. **Trên `P109` (Trống) — Test `E3` (Khách ở sẵn trước khi dùng app):**
    - Lập hợp đồng hôm nay nhưng chọn `Ngày bắt đầu` = **ngày `01` tháng trước**, khách mới `0988000011`, giá `2.000 đ`, nhập chỉ số ban đầu kỳ trước → Lưu.
-   - **Đạt khi:** Lịch tự động (Cron) bỏ qua tháng nhập liệu không tự tạo phiếu cho `P109`; nhưng khi Chủ trọ chủ động vào `Thu phí → Chỉ số` kỳ tháng trước để chốt số và bấm `+ Lập phiếu báo phí` tháng hiện tại thì vẫn lập được phiếu thủ công bình thường (chỉ chặn lập ngược tháng trước nữa).
+   - **Đạt khi:** Lịch tự động (Cron) bỏ qua tháng nhập liệu không tự tạo phiếu cho `P109`; nhưng khi Chủ trọ chủ động vào `Thu phí → Chỉ số` kỳ tháng trước để chốt số rồi sang `Thu phí → Phiếu phí` bấm trực tiếp thẻ `P109 (Chưa lập)` tháng hiện tại thì vẫn lập được phiếu thủ công bình thường (chỉ chặn lập ngược tháng trước nữa).
 3. **Trên `K01` (Trống) — Test `G1` (Tiền phòng kỳ lẻ) & `M4` (Upload ảnh):**
    - Lập hợp đồng chọn `Ngày bắt đầu` = **ngày `16` tháng hiện tại**, giá `5.000 đ`, khách `0988000012`.
    - Thử tải ảnh sai định dạng/quá nặng (nếu thử trên Web) hoặc chọn tối đa 5 ảnh công tơ (`M4`) → Lưu.
@@ -156,7 +156,7 @@ Mở **Danh sách phòng** của `Khu Trọ QA Chính`:
 Vào `Thu phí → Phiếu phí` (Tháng hiện tại `M`):
 1. **Thiếu chỉ số chặn phát hành → nút nhảy chốt xong tự tính lại (`G2`):** Mở **`P103`** (`Nháp thiếu chỉ số`), thấy nút Phát hành bị khóa và có sẵn nút **`Chốt chỉ số cho phiếu này (Tháng ...)`** → bấm nút đó nhảy thẳng về đúng kỳ `M-1` của `P103` → chốt `160 / 17` → quay lại thấy phiếu nháp `P103` tự tính đủ tiền điện/nước.
 2. **Sửa phiếu Nháp (`G3`):** Mở phiếu Nháp **`P104`** → **Điều chỉnh**: sửa `Wifi + Rác` về `0 đ` (không bắt buộc gõ lý do trên bản nháp), thêm dòng cộng `+1.000 đ` và dòng trừ `-500 đ` (kèm lý do cho dòng điều chỉnh mới) → Lưu.
-3. **Xóa phiếu Nháp → `DA_BO` → Cron bỏ qua → Khôi phục tay (`G4`):** Bấm **Xóa phiếu nháp** trên `P103` → chạy `npm run qa --workspace backend -- cron today` (**đạt khi không tự tạo lại `P103`**) → bấm **+ Lập phiếu báo phí** chọn `P103` → khôi phục thành công.
+3. **Xóa phiếu Nháp → `DA_BO` → Cron bỏ qua → Khôi phục tay (`G4`):** Bấm **Xóa phiếu nháp** trên `P103` → chạy `npm run qa --workspace backend -- cron today` (**đạt khi không tự tạo lại `P103`**) → thấy `P103` quay lại mục **`Chưa lập`** trên màn `Phiếu phí` → bấm trực tiếp thẻ `P103` để khôi phục thành công.
 4. **Phát hành nhanh hàng loạt (`G5`):** Lúc này `P101`, `P103`, `P104` đã đủ chỉ số, còn `P105` vẫn thiếu chỉ số `M-1` → bấm **Phát hành nhanh** → **Đạt khi:** các phiếu đủ chỉ số phát hành thành công, `P105` bị bỏ qua và báo rõ lý do.
 5. **Xem VietQR Chủ trọ & Sửa phiếu đã phát hành trước / sau thanh toán (`G6`):** Mở phiếu `P101` vừa phát hành (chưa trả đồng nào) → bấm thử **`Xem / Chia sẻ mã VietQR`** ngay trên máy Chủ trọ thấy lên ảnh QR điền sẵn số tiền + mã `PBP...` → quay lại bấm **Điều chỉnh** (nhập lý do bắt buộc) → lưu thành công, hiện dấu **Đã điều chỉnh**, giữ nguyên mã `PBP...`, xem được Nhật ký thay đổi ở cả Chủ trọ lẫn Khách `0988000003`. Sau đó bấm **Thu tiền mặt `1.000 đ`** trên `P101` → **Đạt khi:** nút Điều chỉnh bị khóa vĩnh viễn!
 

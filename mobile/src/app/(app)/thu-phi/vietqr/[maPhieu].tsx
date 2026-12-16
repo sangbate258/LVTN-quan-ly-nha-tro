@@ -31,6 +31,7 @@ import {
   type VietQrDto,
 } from '@/lib/billing-api';
 import { saveOrOpenQrImage, shareTextMessage } from '@/lib/contact-actions';
+import { safeBack } from '@/lib/navigation';
 
 export default function VietQrPaymentScreen() {
   const router = useRouter();
@@ -277,9 +278,7 @@ export default function VietQrPaymentScreen() {
         </Card>
         <Button
           title="Xem chi tiết phiếu"
-          onPress={() =>
-            router.canGoBack() ? router.back() : router.replace(`/thu-phi/phieu/${maPhieu}`)
-          }
+          onPress={() => safeBack(router, `/thu-phi/phieu/${maPhieu}`)}
         />
       </Screen>
     );
@@ -321,9 +320,7 @@ export default function VietQrPaymentScreen() {
             <Button
               title="Quay lại phiếu báo phí"
               secondary={isLandlord && isMissingBankAccount}
-              onPress={() =>
-                router.canGoBack() ? router.back() : router.replace(`/thu-phi/phieu/${maPhieu}`)
-              }
+              onPress={() => safeBack(router, `/thu-phi/phieu/${maPhieu}`)}
             />
           </View>
         ) : (
@@ -368,10 +365,14 @@ export default function VietQrPaymentScreen() {
           <Text style={styles.amountHighlight}>{formatVnd(qr.soConThieu)}</Text>
         </View>
         <Text style={styles.autoPollHint}>
-          Tự động cập nhật khi ngân hàng xác nhận thanh toán…
+          {isLandlord
+            ? 'Nếu đã kết nối biến động số dư, phiếu sẽ tự cập nhật khi tiền về tài khoản.'
+            : 'Nếu Chủ trọ đã kết nối đối soát tự động, phiếu sẽ cập nhật sau khi chuyển khoản; nếu chưa, hãy bấm "Tôi đã chuyển khoản" bên dưới.'}
         </Text>
         <Body>
-          Hệ thống điền sẵn số tài khoản, số tiền và mã tham chiếu {qr.maThamChieu} để bạn kiểm tra lại trước khi chuyển.
+          {isLandlord
+            ? `Mã QR đã điền sẵn số tài khoản, số tiền và mã tham chiếu ${qr.maThamChieu} để gửi Khách thuê quét chuyển khoản.`
+            : `Hệ thống điền sẵn số tài khoản, số tiền và mã tham chiếu ${qr.maThamChieu} để bạn kiểm tra lại trước khi chuyển.`}
         </Body>
         <View style={styles.qrActionsRow}>
           <Pressable
@@ -496,9 +497,7 @@ export default function VietQrPaymentScreen() {
         <Button
           title="Quay lại chi tiết phiếu"
           secondary
-          onPress={() =>
-            router.canGoBack() ? router.back() : router.replace(`/thu-phi/phieu/${maPhieu}`)
-          }
+          onPress={() => safeBack(router, `/thu-phi/phieu/${maPhieu}`)}
         />
       </View>
 
@@ -510,11 +509,7 @@ export default function VietQrPaymentScreen() {
         onClose={() => setReportOpen(false)}
         onSaved={() => {
           setReportOpen(false);
-          if (router.canGoBack()) {
-            router.back();
-          } else {
-            router.replace(`/thu-phi/phieu/${maPhieu}`);
-          }
+          safeBack(router, `/thu-phi/phieu/${maPhieu}`);
         }}
       />
     </Screen>

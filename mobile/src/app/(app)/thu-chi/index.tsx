@@ -94,6 +94,7 @@ function LandlordThuChiList() {
   const [editingItem, setEditingItem] = useState<KhoanThuChiDto | null>(null);
   const [itemToDelete, setItemToDelete] = useState<KhoanThuChiDto | null>(null);
   const reqIdRef = useRef(0);
+  const deletingRef = useRef(false);
 
   const bounds = resolvePeriodBounds(period);
   const scopeKey = `${selectedHouseId ?? 'none'}:${loaiFilter}:${bounds.tuNgay ?? ''}:${bounds.denNgay ?? ''}`;
@@ -195,7 +196,8 @@ function LandlordThuChiList() {
   );
 
   async function handleConfirmDelete() {
-    if (!itemToDelete || busy) return;
+    if (!itemToDelete || deletingRef.current || busy) return;
+    deletingRef.current = true;
     const targetId = itemToDelete.maKhoanThuChi;
     setActionError('');
     setBusy(true);
@@ -207,6 +209,7 @@ function LandlordThuChiList() {
       setItemToDelete(null);
       setActionError(errorMessage(err));
     } finally {
+      deletingRef.current = false;
       setBusy(false);
     }
   }

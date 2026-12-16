@@ -195,6 +195,7 @@ export default function WebhookScreen() {
               {config.daKetNoi && config.webhookUrl ? (
                 <View style={styles.gap}>
                   <KeyValueRow label="URL nhận Webhook" value={config.webhookUrl} selectable />
+                  <WebhookCopyButton label="URL nhận Webhook" value={config.webhookUrl} />
                   <Body>
                     API key Webhook chỉ hiển thị khi tạo khóa. Nếu làm mất khóa, hãy tạo lại khóa mới.
                   </Body>
@@ -286,13 +287,20 @@ export default function WebhookScreen() {
           Cài đặt webhook trên SePay
         </Link>
         <Body>
-          Trong SePay, chọn Tiền vào, định dạng JSON và xác thực bằng API Key. Dán URL nhận Webhook
-          và API key Webhook do app cấp.
+          1. Trong SePay, chọn Tiền vào, định dạng JSON và xác thực bằng API Key. Dán URL nhận
+          Webhook và API key Webhook do ứng dụng cấp.
         </Body>
-        <Body>
-          Sau khi lưu webhook trên SePay, mở menu ⋮ và chọn Gửi thử. Khi SePay báo thành công,
-          quay lại đây và bấm Hoàn tất.
-        </Body>
+        {createdSecret ? (
+          <Body>
+            2. Sau khi lưu trên SePay, mở menu ⋮ và chọn Gửi thử. Khi SePay báo thành công, quay
+            lại đây và bấm Hoàn tất.
+          </Body>
+        ) : (
+          <Body>
+            2. Nếu cần kiểm tra lại trên SePay, bạn có thể sao chép URL nhận Webhook ở trên hoặc tạo
+            lại khóa xác thực mới.
+          </Body>
+        )}
       </Card>
 
       <ConfirmDialog
@@ -309,6 +317,11 @@ export default function WebhookScreen() {
 
       <ReAuthModal
         visible={reAuthMode !== null}
+        description={
+          reAuthMode === 'disconnect'
+            ? 'Nhập mật khẩu hiện tại để ngắt kết nối thông báo biến động số dư.'
+            : 'Nhập mật khẩu hiện tại để tạo khóa xác thực Webhook mới.'
+        }
         onCancel={() => setReAuthMode(null)}
         onVerified={handleReAuthVerified}
       />
@@ -322,7 +335,8 @@ const styles = StyleSheet.create({
     color: theme.color.primary,
     fontSize: theme.font.body,
     fontWeight: '600',
-    paddingVertical: theme.space.small,
+    minHeight: 44,
+    paddingVertical: 11,
     textDecorationLine: 'underline',
   },
 });

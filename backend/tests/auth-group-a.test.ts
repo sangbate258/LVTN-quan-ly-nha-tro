@@ -1502,4 +1502,126 @@ describe('Nhóm A API tích hợp trên quan_ly_nha_tro_test', () => {
     );
     assert.equal(okChange.status, 200);
   });
+
+  it('W2-3 & W2-4 (#6-F2, #6-F9, #6-F17): reAuthToken vô hiệu sau đổi/đặt lại MK, reset xóa push token, logout giữ máy khác & 413 JSON > 1MB', async () => {
+    const tk = await prisma.taiKhoan.create({
+      data: {
+        soDienThoai: '0922220001',
+        hoTen: 'Chủ Trọ W2',
+        matKhau: await hashPassword('MatKhau123'),
+        laChuTro: true,
+        daXacMinhSoDienThoai: true,
+        maThietBiNhanThongBao: 'ExponentPushToken[device-two-keep]',
+      },
+    });
+
+    const loginRes = await apiJson(baseUrl, 'POST', '/api/auth/login', {
+      soDienThoai: '0922220001',
+      matKhau: 'MatKhau123',
+    });
+    assert.equal(loginRes.status, 200);
+    const token = String(loginRes.data.accessToken);
+
+    // 1. Lấy reAuthToken rồi đổi mật khẩu -> reAuthToken cũ phải bị 401 REAUTH_TOKEN_KHONG_HOP_LE
+    const oldReauth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'MatKhau123' },
+      token,
+    );
+    assert.equal(oldReauth.status, 200);
+    const staleReAuthToken = String(oldReauth.data.reAuthToken);
+
+    const changed = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/change-password',
+      { matKhauHienTai: 'MatKhau123', matKhauMoi: 'MatKhauMoi2', xacNhanMatKhauMoi: 'MatKhauMoi2' },
+      token,
+    );
+    assert.equal(changed.status, 200);
+    const freshToken = String(changed.data.accessToken);
+
+    const bankWithStale = await apiJson(
+      baseUrl,
+      'PUT',
+      '/api/account/bank',
+      {
+        reAuthToken: staleReAuthToken,
+        maNganHang: '970436',
+        soTaiKhoan: '0123456789',
+        tenChuTaiKhoan: 'NGUYEN VAN A',
+      },
+      freshToken,
+    );
+    assert.equal(bankWithStale.status, 401);
+    assert.equal((bankWithStale.data.error as Record<string, unknown>).code, 'REAUTH_TOKEN_KHONG_HOP_LE');
+
+    // 2. Đăng xuất gửi token thiết bị 1 không xóa token của thiết bị 2; gửi trùng token thiết bị 2 mới xóa
+    const logoutDev1 = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/auth/logout',
+      { maThietBiNhanThongBao: 'ExponentPushToken[device-one-old]' },
+      freshToken,
+    );
+    assert.equal(logoutDev1.status, 200);
+    const afterDev1 = await prisma.taiKhoan.findUnique({ where: { maTaiKhoan: tk.maTaiKhoan } });
+    assert.equal(afterDev1?.maThietBiNhanThongBao, 'ExponentPushToken[device-two-keep]');
+
+    // 3. Quên mật khẩu đặt lại: xóa maThietBiNhanThongBao và vô hiệu reAuthToken trước đó
+    const newReauth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/re-auth',
+      { matKhauHienTai: 'MatKhauMoi2' },
+      freshToken,
+    );
+    assert.equal(newReauth.status, 200);
+
+    const forgotReq = await apiJson(baseUrl, 'POST', '/api/auth/forgot-password/request-otp', {
+      soDienThoai: '0922220001',
+    });
+    assert.equal(forgotReq.status, 200);
+    const forgotVerify = await apiJson(baseUrl, 'POST', '/api/auth/otp/verify', {
+      otpToken: String(forgotReq.data.otpToken),
+      maOtp: lastOtp,
+    });
+    assert.equal(forgotVerify.status, 200);
+
+    const resetRes = await apiJson(baseUrl, 'POST', '/api/auth/forgot-password/reset', {
+      resetToken: String(forgotVerify.data.resetToken),
+      matKhauMoi: 'MatKhauMoi3',
+      xacNhanMatKhauMoi: 'MatKhauMoi3',
+    });
+    assert.equal(resetRes.status, 200);
+
+    const afterReset = await prisma.taiKhoan.findUnique({ where: { maTaiKhoan: tk.maTaiKhoan } });
+    assert.equal(afterReset?.maThietBiNhanThongBao, null);
+
+    const delWithPreResetReauth = await apiJson(
+      baseUrl,
+      'POST',
+      '/api/account/delete',
+      { reAuthToken: String(newReauth.data.reAuthToken) },
+      freshToken,
+    );
+    assert.equal(delWithPreResetReauth.status, 401);
+    assert.equal(
+      (delWithPreResetReauth.data.error as Record<string, unknown>).code,
+      'REAUTH_TOKEN_KHONG_HOP_LE',
+    );
+
+    // 4. Body JSON > 1 MB trả 413 PAYLOAD_QUA_LON thay vì 500
+    const oversized = await apiJson(
+      baseUrl,
+      'PATCH',
+      '/api/account/profile',
+      { hoTen: 'A'.repeat(1_200_000) },
+      freshToken,
+    );
+    assert.equal(oversized.status, 413);
+    assert.equal((oversized.data.error as Record<string, unknown>).code, 'PAYLOAD_QUA_LON');
+  });
 });

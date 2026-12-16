@@ -207,6 +207,14 @@ export async function createNhaTro(
 
   try {
     const created = await prisma.$transaction(async (tx) => {
+      const accountRows = await tx.$queryRaw<Array<{ laChuTro: number | boolean }>>`
+        SELECT laChuTro FROM TAIKHOAN WHERE maTaiKhoan = ${maTaiKhoan} FOR SHARE
+      `;
+      const acc = accountRows[0];
+      if (!acc || !Number(acc.laChuTro)) {
+        throw new AppError(403, 'KHONG_CO_QUYEN', 'Tài khoản này không có quyền Chủ trọ.');
+      }
+
       const nhaTro = await tx.nhaTro.create({
         data: {
           maTaiKhoan,

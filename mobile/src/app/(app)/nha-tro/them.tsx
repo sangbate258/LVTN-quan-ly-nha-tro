@@ -7,6 +7,7 @@ import { Screen } from '@/components/auth-ui';
 import { NhaTroForm, type NhaTroFormValues } from '@/components/nha-tro-form';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { useAuth } from '@/lib/auth';
+import { safeBack } from '@/lib/navigation';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import { createNhaTro } from '@/lib/property-api';
 
@@ -53,7 +54,7 @@ export default function AddNhaTroScreen() {
           if (isFirstHouse) {
             router.replace('/trang-chu');
           } else {
-            router.back();
+            safeBack(router, '/nha-tro');
           }
         }}
       />

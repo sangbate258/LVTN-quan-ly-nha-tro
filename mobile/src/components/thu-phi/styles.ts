@@ -11,6 +11,24 @@ export const thuPhiViewStyles = StyleSheet.create({
     gap: 8,
     paddingVertical: 2,
   },
+  filterWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  compactEmptyStrip: {
+    borderWidth: 1,
+    borderColor: color.cardBorder,
+    borderRadius: theme.radius.md,
+    backgroundColor: color.surface,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  compactEmptyText: {
+    fontSize: 14,
+    color: color.subtle,
+  },
   sectionStack: { gap: space.small },
   rowBetween: {
     flexDirection: 'row',
@@ -76,4 +94,46 @@ export const thuPhiViewStyles = StyleSheet.create({
   debtActionWrap: { flex: 1 },
   txMemo: { fontSize: 14, color: color.text },
   primaryAction: { fontSize: 14, fontWeight: '700', color: color.primary, marginTop: 2 },
+  missedBanner: {
+    backgroundColor: color.warningSoft,
+    borderWidth: 1,
+    borderColor: color.warningBorder,
+    borderRadius: theme.radius.md,
+    padding: 12,
+    gap: 8,
+  },
+  missedTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: color.warningStrong,
+  },
+  missedSub: {
+    fontSize: 13,
+    color: color.warningStrong,
+  },
+  missedChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  missedChip: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: theme.radius.pill,
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.warningBorder,
+    justifyContent: 'center',
+  },
+  missedChipPressed: {
+    backgroundColor: color.warningBorder,
+  },
+  missedChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: color.warningStrong,
+    fontVariant: ['tabular-nums'],
+  },
 });

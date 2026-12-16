@@ -12,7 +12,7 @@ import {
 } from '@lvtn/shared';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -47,12 +47,13 @@ import {
 import { TenantAccountsModal } from '@/components/tenant-accounts-modal';
 import { TenantMemberRequestModal } from '@/components/tenant-member-request-modal';
 import { TenantMeterSubmitModal } from '@/components/tenant-meter-submit-modal';
-import { ApiError, errorMessage } from '@/lib/api';
+import { errorMessage, isApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   currentKyThangVN,
   formatKyThangVi,
   listChiSoByHopDong,
+  shiftKyThang,
   type ChiSoHistoryItemDto,
 } from '@/lib/billing-api';
 import { callPhoneNumber } from '@/lib/contact-actions';
@@ -114,6 +115,7 @@ export default function HopDongDetailScreen() {
   const [rejectReqError, setRejectReqError] = useState('');
   const [rejectingReq, setRejectingReq] = useState(false);
   const [createdAccountItems, setCreatedAccountItems] = useState<KetQuaTaiKhoanKhachThue[]>([]);
+  const [showAllMeters, setShowAllMeters] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const autoActionHandledRef = useRef(false);
@@ -123,6 +125,16 @@ export default function HopDongDetailScreen() {
   const cancellingCheckoutRef = useRef(false);
 
   const invalidId = !Number.isInteger(maHopDong) || maHopDong <= 0;
+  const reqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqIdRef.current += 1;
+    };
+  }, []);
 
   const fetchDetail = useCallback(async () => {
     const [detailRes, meterRes, memberReqRes] = await Promise.allSettled([
@@ -152,9 +164,10 @@ export default function HopDongDetailScreen() {
     useCallback(() => {
       if (invalidId) return;
       let active = true;
+      const reqId = ++reqIdRef.current;
       void fetchDetail()
         .then((res) => {
-          if (!active) return;
+          if (!active || !mountedRef.current || reqId !== reqIdRef.current) return;
           setContract(res.contract);
           setMeterHistory(res.meterHistory);
           setMeterError(res.meterError);
@@ -182,25 +195,28 @@ export default function HopDongDetailScreen() {
           }
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || !mountedRef.current || reqId !== reqIdRef.current) return;
           const denied = isAccessUnavailableError(err);
           setAccessDenied(denied);
           if (denied) setContract(null);
           setLoadError(errorMessage(err));
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && mountedRef.current && reqId === reqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
+        reqIdRef.current += 1;
       };
     }, [fetchDetail, invalidId, params.action, session?.vaiTro]),
   );
 
   useLiveRefresh(
-    () =>
-      fetchDetail()
+    () => {
+      const reqId = ++reqIdRef.current;
+      return fetchDetail()
         .then((res) => {
+          if (!mountedRef.current || reqId !== reqIdRef.current) return;
           setContract(res.contract);
           setMeterHistory(res.meterHistory);
           setMeterError(res.meterError);
@@ -209,7 +225,8 @@ export default function HopDongDetailScreen() {
           setLoadError('');
           setAccessDenied(false);
         })
-        .catch(() => undefined),
+        .catch(() => undefined);
+    },
     !invalidId &&
       !loading &&
       !auditVisible &&
@@ -229,6 +246,7 @@ export default function HopDongDetailScreen() {
 
   function retry() {
     if (invalidId) return;
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setLoadError('');
     setMeterError('');
@@ -236,6 +254,7 @@ export default function HopDongDetailScreen() {
     setAccessDenied(false);
     void fetchDetail()
       .then((res) => {
+        if (!mountedRef.current || reqId !== reqIdRef.current) return;
         setContract(res.contract);
         setMeterHistory(res.meterHistory);
         setMeterError(res.meterError);
@@ -244,12 +263,15 @@ export default function HopDongDetailScreen() {
         setAccessDenied(false);
       })
       .catch((err) => {
+        if (!mountedRef.current || reqId !== reqIdRef.current) return;
         const denied = isAccessUnavailableError(err);
         setAccessDenied(denied);
         if (denied) setContract(null);
         setLoadError(errorMessage(err));
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (mountedRef.current && reqId === reqIdRef.current) setLoading(false);
+      });
   }
 
   async function handleCallPhone(phone: string) {
@@ -325,30 +347,26 @@ export default function HopDongDetailScreen() {
       (item) => item.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && item.kyThang === currentKy,
     ) ?? null;
 
-  const prevOfficialDien =
-    currentMonthMeter?.chiSoDienTruoc ??
+  const prevKy = shiftKyThang(currentKy, -1);
+  const canSubmitPrevKy = contract.ngayBatDau.slice(0, 7) <= prevKy;
+  const availablePeriods = canSubmitPrevKy ? [prevKy, currentKy] : [currentKy];
+  const prevMonthMeter =
     meterHistory.find(
-      (item) =>
-        (item.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET &&
-        item.kyThang !== currentKy &&
-        item.chiSoDien !== null,
-    )?.chiSoDien ??
-    contract.chiSoBanDau?.chiSoDien ??
-    null;
-  const prevOfficialNuoc =
-    currentMonthMeter?.chiSoNuocTruoc ??
-    meterHistory.find(
-      (item) =>
-        (item.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET &&
-        item.kyThang !== currentKy &&
-        item.chiSoNuoc !== null,
-    )?.chiSoNuoc ??
-    contract.chiSoBanDau?.chiSoNuoc ??
-    null;
+      (item) => item.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && item.kyThang === prevKy,
+    ) ?? null;
+  const prevMonthApproved =
+    prevMonthMeter !== null &&
+    (prevMonthMeter.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET;
+  const initialMeterKy = canSubmitPrevKy && !prevMonthApproved ? prevKy : currentKy;
+  const hasPendingTenantMeter =
+    (canSubmitPrevKy && prevMonthMeter?.trangThai === TrangThaiDuyet.CHO_DUYET) ||
+    currentMonthMeter?.trangThai === TrangThaiDuyet.CHO_DUYET;
 
   async function refreshQuietly() {
+    const reqId = ++reqIdRef.current;
     try {
       const res = await fetchDetail();
+      if (!mountedRef.current || reqId !== reqIdRef.current) return;
       setContract(res.contract);
       setMeterHistory(res.meterHistory);
       setMeterError(res.meterError);
@@ -383,7 +401,7 @@ export default function HopDongDetailScreen() {
     } catch (err) {
       if (
         !xacNhanVuotSoNguoi &&
-        err instanceof ApiError &&
+        isApiError(err) &&
         (err.code === 'VUOT_SO_NGUOI_TOI_DA' || err.code === 'CANH_BAO_VUOT_SO_NGUOI')
       ) {
         setOverLimitReqTarget({ req: reqItem, message: err.message });
@@ -449,6 +467,7 @@ export default function HopDongDetailScreen() {
     setStatusMessage('');
     try {
       const updated = await cancelCheckoutNotice(request, contract.maHopDong);
+      reqIdRef.current += 1;
       setContract(updated);
       setCancelConfirmOpen(false);
       setStatusMessage(
@@ -564,41 +583,45 @@ export default function HopDongDetailScreen() {
         {activeMembers.map((tv) => (
           <Card key={tv.maThanhVien}>
             <View style={styles.memberRow}>
-              <Text style={styles.memberName}>{tv.hoTen}</Text>
-              {canTenantSelfService && (tv.laBanThan || tv.maTaiKhoan === null) ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Đề xuất sửa ${tv.hoTen}`}
-                  onPress={() => {
-                    setActionError('');
-                    setStatusMessage('');
-                    setMemberReqModal({ mode: 'SUA', targetMember: tv });
-                  }}
-                  style={({ pressed }) => [styles.editMemberPill, pressed && styles.callPillPressed]}
-                >
-                  <Text style={styles.editMemberPillText}>Đề xuất sửa</Text>
-                </Pressable>
-              ) : null}
-              {isLandlord && tv.soDienThoai ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Gọi ${tv.hoTen}`}
-                  onPress={() => void handleCallPhone(tv.soDienThoai!)}
-                  style={({ pressed }) => [styles.callPill, pressed && styles.callPillPressed]}
-                >
-                  <SymbolView
-                    name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
-                    size={13}
-                    tintColor={color.primary}
-                  />
-                  <Text style={styles.callPillText}>Gọi</Text>
-                </Pressable>
-              ) : null}
-              {tv.laNguoiDungTen ? (
-                <View style={styles.signerBadge}>
-                  <Text style={styles.signerBadgeText}>Người đứng tên</Text>
-                </View>
-              ) : null}
+              <View style={styles.memberIdentityCol}>
+                <Text style={styles.memberName}>{tv.hoTen}</Text>
+                {tv.laNguoiDungTen ? (
+                  <View style={styles.signerBadge}>
+                    <Text style={styles.signerBadgeText}>Người đứng tên</Text>
+                  </View>
+                ) : null}
+              </View>
+              <View style={styles.memberActionsCol}>
+                {canTenantSelfService && (tv.laBanThan || tv.maTaiKhoan === null) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Đề xuất sửa ${tv.hoTen}`}
+                    onPress={() => {
+                      setActionError('');
+                      setStatusMessage('');
+                      setMemberReqModal({ mode: 'SUA', targetMember: tv });
+                    }}
+                    style={({ pressed }) => [styles.editMemberPill, pressed && styles.callPillPressed]}
+                  >
+                    <Text style={styles.editMemberPillText}>Đề xuất sửa</Text>
+                  </Pressable>
+                ) : null}
+                {isLandlord && tv.soDienThoai ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Gọi ${tv.hoTen}`}
+                    onPress={() => void handleCallPhone(tv.soDienThoai!)}
+                    style={({ pressed }) => [styles.callPill, pressed && styles.callPillPressed]}
+                  >
+                    <SymbolView
+                      name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
+                      size={13}
+                      tintColor={color.primary}
+                    />
+                    <Text style={styles.callPillText}>Gọi</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
             <KeyValueRow
               label="Tài khoản"
@@ -795,11 +818,7 @@ export default function HopDongDetailScreen() {
             right={
               canTenantSelfService && (hasMeteredDien || hasMeteredNuoc) ? (
                 <Button
-                  title={
-                    currentMonthMeter?.trangThai === TrangThaiDuyet.CHO_DUYET
-                      ? 'Sửa chỉ số đã gửi'
-                      : 'Gửi chỉ số'
-                  }
+                  title={hasPendingTenantMeter ? 'Sửa chỉ số đã gửi' : 'Gửi chỉ số'}
                   variant="soft"
                   compact
                   onPress={() => {
@@ -817,18 +836,36 @@ export default function HopDongDetailScreen() {
               <Button title="Thử lại" secondary compact onPress={retry} />
             </View>
           ) : (
-            <MeterHistoryList
-              items={meterHistory}
-              emptyText="Hợp đồng này chưa có bản ghi chỉ số điện nước nào."
-              onPressPeriodicItem={
-                isLandlord
-                  ? (item) =>
-                      router.push(
-                        `/thu-phi/chi-so/${contract.maPhong}?kyThang=${item.kyThang}&maChiSo=${item.maChiSo}`,
-                      )
-                  : undefined
-              }
-            />
+            <View style={styles.stack}>
+              <MeterHistoryList
+                items={
+                  showAllMeters || meterHistory.length <= 3
+                    ? meterHistory
+                    : meterHistory.slice(0, 3)
+                }
+                emptyText="Hợp đồng này chưa có bản ghi chỉ số điện nước nào."
+                onPressPeriodicItem={
+                  isLandlord
+                    ? (item) =>
+                        router.push(
+                          `/thu-phi/chi-so/${contract.maPhong}?kyThang=${item.kyThang}&maChiSo=${item.maChiSo}`,
+                        )
+                    : undefined
+                }
+              />
+              {meterHistory.length > 3 ? (
+                <Button
+                  title={
+                    showAllMeters
+                      ? 'Thu gọn lịch sử chỉ số'
+                      : `Xem tất cả lịch sử chỉ số (${meterHistory.length})`
+                  }
+                  secondary
+                  compact
+                  onPress={() => setShowAllMeters((prev) => !prev)}
+                />
+              ) : null}
+            </View>
           )}
         </>
       ) : null}
@@ -1120,6 +1157,7 @@ export default function HopDongDetailScreen() {
         ngayChamDut={contract.ngayChamDut}
         onClose={() => setCheckoutModalMode(null)}
         onSaved={(updated) => {
+          reqIdRef.current += 1;
           setCheckoutModalMode(null);
           setContract(updated);
           setStatusMessage(
@@ -1148,12 +1186,12 @@ export default function HopDongDetailScreen() {
       <TenantMeterSubmitModal
         visible={meterModalOpen}
         maHopDong={contract.maHopDong}
-        kyThang={currentKy}
+        availablePeriods={availablePeriods}
+        initialKyThang={initialMeterKy}
         canDien={hasMeteredDien}
         canNuoc={hasMeteredNuoc}
-        prevDien={prevOfficialDien}
-        prevNuoc={prevOfficialNuoc}
-        existingReading={currentMonthMeter}
+        meterHistory={meterHistory}
+        initialMeters={contract.chiSoBanDau}
         onClose={() => setMeterModalOpen(false)}
         onSubmitted={() => {
           setMeterModalOpen(false);
@@ -1269,19 +1307,29 @@ const styles = StyleSheet.create({
   memberRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: space.small,
+  },
+  memberIdentityCol: {
+    flex: 1,
+    gap: 6,
+  },
+  memberActionsCol: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: space.small,
   },
-  memberName: { flex: 1, fontSize: 17, fontWeight: '700', color: color.text },
+  memberName: { fontSize: 17, fontWeight: '700', color: color.text },
   signerBadge: {
+    alignSelf: 'flex-start',
     borderRadius: 999,
-    backgroundColor: color.primaryBadgePressed,
+    backgroundColor: color.divider,
     borderWidth: 1,
-    borderColor: color.primary,
+    borderColor: color.border,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  signerBadgeText: { fontSize: 12, fontWeight: '700', color: color.primary },
+  signerBadgeText: { fontSize: 12, fontWeight: '600', color: color.secondaryText },
   contactRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1307,8 +1355,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 38,
-    paddingHorizontal: 12,
+    minHeight: 44,
+    paddingHorizontal: 14,
     borderRadius: 999,
     backgroundColor: color.primarySoft,
     borderWidth: 1,
@@ -1323,8 +1371,10 @@ const styles = StyleSheet.create({
     color: color.primary,
   },
   editMemberPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: color.primarySoft,
     borderWidth: 1,

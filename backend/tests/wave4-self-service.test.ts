@@ -811,6 +811,7 @@ describe('Đợt 4 — Khách thuê tự gửi chỉ số & yêu cầu thành vi
     const extMeter = await prisma.chiSoDienNuoc.create({
       data: {
         maPhong: extRoom.maPhong,
+        maHopDong: extContract.maHopDong,
         loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
         kyThang: f.currentMonth,
         ngayGhi: isoDateOnlyToDate(today),
@@ -820,7 +821,7 @@ describe('Đợt 4 — Khách thuê tự gửi chỉ số & yêu cầu thành vi
       },
     });
 
-    const reAuthToken = signReAuthToken(f.landlord.maTaiKhoan, VaiTro.CHU_TRO);
+    const reAuthToken = signReAuthToken(f.landlord.maTaiKhoan, VaiTro.CHU_TRO, f.landlord.matKhau);
     const delAccount = await api<{ ok: boolean; hanhDong: string }>('/api/account/delete', {
       method: 'POST',
       token: f.landlordToken,
@@ -1017,7 +1018,7 @@ describe('Đợt 4 — Khách thuê tự gửi chỉ số & yêu cầu thành vi
     assert.equal(maskedRow?.soGiayTo, null);
     assert.equal(maskedRow?.queQuan, null);
 
-    // 4. Đề xuất SUA roommate B chưa TK, sau đó roommate B được liên kết TK trước khi duyệt -> vẫn giữ nguyên soGiayTo/queQuan gốc
+    // 4. Đề xuất SUA roommate B chưa TK, sau đó roommate B được liên kết TK trước khi duyệt -> chặn 409 THANH_VIEN_DA_CO_TAI_KHOAN, và PATCH /hop-dong liên kết SĐT cũng tự từ chối yêu cầu SUA cũ
     const editBReq = await api<{ yeuCau: { maYeuCau: number } }>(
       `/api/hop-dong/${f.hopDong.maHopDong}/yeu-cau-thanh-vien`,
       {
@@ -1046,17 +1047,58 @@ describe('Đợt 4 — Khách thuê tự gửi chỉ số & yêu cầu thành vi
       data: { maTaiKhoan: lateAccB.maTaiKhoan },
     });
 
-    const approveLateLinkedB = await api<{
-      thanhVien: { hoTen: string; soGiayTo: string | null; queQuan: string | null };
-    }>(`/api/yeu-cau-thanh-vien/${editBReq.data.yeuCau.maYeuCau}/duyet`, {
-      method: 'POST',
-      token: f.landlordToken,
-      body: {},
+    const approveLateLinkedB = await api<{ error?: { code?: string } }>(
+      `/api/yeu-cau-thanh-vien/${editBReq.data.yeuCau.maYeuCau}/duyet`,
+      {
+        method: 'POST',
+        token: f.landlordToken,
+        body: {},
+      },
+    );
+    assert.equal(approveLateLinkedB.status, 409);
+    assert.equal(approveLateLinkedB.data.error?.code, 'THANH_VIEN_DA_CO_TAI_KHOAN');
+
+    const unlinkedC = await prisma.thanhVienHopDong.create({
+      data: {
+        maHopDong: f.hopDong.maHopDong,
+        hoTen: 'Bạn Phòng C',
+        laNguoiDungTen: false,
+        ngayRoi: null,
+      },
     });
-    assert.equal(approveLateLinkedB.status, 200);
-    assert.equal(approveLateLinkedB.data.thanhVien.hoTen, 'Bạn Phòng B Sửa');
-    assert.equal(approveLateLinkedB.data.thanhVien.soGiayTo, '079099887766');
-    assert.equal(approveLateLinkedB.data.thanhVien.queQuan, 'Cần Thơ');
+    const staleEditC = await api<{ yeuCau: { maYeuCau: number } }>(
+      `/api/hop-dong/${f.hopDong.maHopDong}/yeu-cau-thanh-vien`,
+      {
+        method: 'POST',
+        token: f.tenantToken,
+        body: {
+          loaiYeuCau: LoaiYeuCauThanhVien.SUA,
+          maThanhVienMucTieu: unlinkedC.maThanhVien,
+          hoTen: 'Bạn Phòng C Sửa Lệch',
+        },
+      },
+    );
+    assert.equal(staleEditC.status, 201);
+
+    const linkCViaPatch = await api(`/api/hop-dong/${f.hopDong.maHopDong}`, {
+      method: 'PATCH',
+      token: f.landlordToken,
+      body: {
+        thanhVienCapNhat: [{ maThanhVien: unlinkedC.maThanhVien, soDienThoai: TEST_PHONES[6]! }],
+        lyDo: 'Bổ sung SĐT bạn phòng C',
+      },
+    });
+    assert.equal(linkCViaPatch.status, 200);
+    const staleReqCAfter = await prisma.yeuCauThanhVien.findUnique({
+      where: { maYeuCau: staleEditC.data.yeuCau.maYeuCau },
+    });
+    assert.equal(staleReqCAfter?.trangThai, TrangThaiDuyet.TU_CHOI);
+    assert.equal(
+      staleReqCAfter?.lyDoTuChoi,
+      'Thành viên mục tiêu đã được liên kết tài khoản riêng',
+    );
+    await prisma.yeuCauThanhVien.delete({ where: { maYeuCau: staleEditC.data.yeuCau.maYeuCau } });
+    await prisma.thanhVienHopDong.delete({ where: { maThanhVien: unlinkedC.maThanhVien } });
 
     // 5. Đánh dấu thành viên rời -> tự động từ chối yêu cầu CHO_DUYET liên quan & chặn cựu thành viên hủy yêu cầu (403)
     const pendingFromA = await api<{ yeuCau: { maYeuCau: number } }>(

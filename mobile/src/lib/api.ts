@@ -467,16 +467,26 @@ export function createSessionClient(persist: (session: Session | null) => Promis
         vaiTro, refreshToken: current.refreshToken,
       }, current.accessToken));
     },
-    async signOut() {
+    async signOut(maThietBiNhanThongBao?: string | null) {
       const current = session;
       generation++;
       refreshInFlight = undefined;
       await save(null);
       if (current) {
+        const body = maThietBiNhanThongBao ? { maThietBiNhanThongBao } : {};
         try {
-          await apiRequest('/api/auth/logout', {}, current.accessToken);
-        } catch {
-          // Luôn đăng xuất được trên thiết bị ngay cả khi mất mạng hoặc phiên đã hết hạn.
+          await apiRequest('/api/auth/logout', body, current.accessToken);
+        } catch (error) {
+          if (isApiError(error) && error.status === 401 && current.refreshToken) {
+            try {
+              const refreshed = await apiRequest<Session>('/api/auth/refresh', {
+                refreshToken: current.refreshToken,
+              });
+              await apiRequest('/api/auth/logout', body, refreshed.accessToken);
+            } catch {
+              // Luôn đăng xuất được trên thiết bị ngay cả khi mất mạng hoặc phiên làm mới hết hạn.
+            }
+          }
         }
       }
     },

@@ -39,7 +39,6 @@ export function useLiveSyncEngine(options?: {
   const intervalMs = options?.intervalMs ?? 4000;
 
   const lastFingerprintRef = useRef('');
-  const inFlightRef = useRef(false);
   const lastFocusAtRef = useRef(0);
 
   useEffect(() => {
@@ -47,10 +46,11 @@ export function useLiveSyncEngine(options?: {
     if (!enabled || userId === null || vaiTro === null) return undefined;
 
     let active = true;
+    let inFlight = false;
 
     async function pollNotifications(forceEmit = false) {
-      if (!active || inFlightRef.current || !isForegroundVisible()) return;
-      inFlightRef.current = true;
+      if (!active || inFlight || !isForegroundVisible()) return;
+      inFlight = true;
       try {
         const res = await listThongBao(request, { limit: 1 });
         if (!active) return;
@@ -65,7 +65,7 @@ export function useLiveSyncEngine(options?: {
       } catch {
         // Bỏ qua lỗi mạng thoáng qua khi đồng bộ nền.
       } finally {
-        inFlightRef.current = false;
+        inFlight = false;
       }
     }
 

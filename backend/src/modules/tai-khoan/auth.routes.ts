@@ -4,6 +4,7 @@ import {
   forgotPasswordRequestOtpSchema,
   forgotPasswordResetSchema,
   loginSchema,
+  logoutSchema,
   refreshSchema,
   registerRequestOtpSchema,
   resendOtpSchema,
@@ -58,7 +59,8 @@ authRouter.post('/switch-role', requireAuth, async (req, res) => {
 });
 
 authRouter.post('/logout', requireAuth, async (req, res) => {
-  const result = await authService.logout(req.auth!.maTaiKhoan);
+  const input = logoutSchema.parse(req.body ?? {});
+  const result = await authService.logout(req.auth!.maTaiKhoan, input.maThietBiNhanThongBao);
   res.json(result);
 });
 

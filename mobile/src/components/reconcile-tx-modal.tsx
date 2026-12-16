@@ -233,7 +233,7 @@ function ReconcileTxContent({
                       {suggestions.thanhToanHopLe.length === 0 ? (
                         <EmptyBox
                           title="Không có khoản chờ khớp"
-                          description="Chưa có khoản chuyển khoản đã xác nhận nào chưa gắn giao dịch ngân hàng."
+                          description="Chưa có khoản chuyển khoản đã xác nhận nào cùng số tiền chưa gắn giao dịch ngân hàng."
                         />
                       ) : (
                         suggestions.thanhToanHopLe.map((item) => {

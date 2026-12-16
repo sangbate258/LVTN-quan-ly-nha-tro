@@ -1,6 +1,7 @@
 // SCR-60
 import { TrangThaiHopDong } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -88,7 +89,14 @@ export default function KhachThueHopDongListScreen() {
             </Text>
             <Text style={styles.houseSub}>{hd.tenNhaTro}</Text>
           </View>
-          <StatusBadge meta={HOP_DONG_STATUS_META[hd.trangThai]} />
+          <View style={styles.headerRight}>
+            <StatusBadge meta={HOP_DONG_STATUS_META[hd.trangThai]} />
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              size={16}
+              tintColor={color.subtle}
+            />
+          </View>
         </View>
         <KeyValueRow
           label="Thời hạn"
@@ -145,6 +153,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: space.small,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   flexOne: { flex: 1 },
   roomTitle: { fontSize: 17, fontWeight: '700', color: color.text },

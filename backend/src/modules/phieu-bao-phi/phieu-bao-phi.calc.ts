@@ -1,10 +1,12 @@
 import {
+  BenChiuChiPhi,
   LoaiDichVu,
   LoaiGhiNhanChiSo,
   LoaiKhoan,
   LoaiPhieu,
   TrangThaiDuyet,
   TrangThaiPhieuBaoPhi,
+  TrangThaiSuCo,
   TrangThaiThanhToan,
   formatMaThamChieu,
 } from '@lvtn/shared';
@@ -177,6 +179,7 @@ export async function resolveContractOldMeterReadingInTx(
   maHopDong: number,
   loaiDichVu: LoaiDichVu,
   excludeMaPhieu?: number,
+  beforeKyThang?: string,
 ): Promise<number | null> {
   const candidateLines = await tx.chiTietPhieu.findMany({
     where: {
@@ -185,6 +188,7 @@ export async function resolveContractOldMeterReadingInTx(
       phieuBaoPhi: {
         maHopDong,
         ...(excludeMaPhieu ? { maPhieu: { not: excludeMaPhieu } } : {}),
+        ...(beforeKyThang ? { kyThang: { lt: beforeKyThang } } : {}),
         trangThai: {
           in: [
             TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
@@ -216,6 +220,43 @@ export async function resolveContractOldMeterReadingInTx(
   }
 
   return loaiDichVu === LoaiDichVu.DIEN ? banDau.chiSoDien : banDau.chiSoNuoc;
+}
+
+async function hasNewerIssuedMeterCoverageInTx(
+  tx: DbClient,
+  maHopDong: number,
+  loaiDichVu: LoaiDichVu,
+  afterKyThang: string,
+  coveredReadingValue: number | null,
+): Promise<boolean> {
+  const newerLines = await tx.chiTietPhieu.findMany({
+    where: {
+      loaiKhoan: LoaiKhoan.DICH_VU,
+      chiSoMoi: { not: null },
+      phieuBaoPhi: {
+        maHopDong,
+        kyThang: { gt: afterKyThang },
+        trangThai: {
+          in: [
+            TrangThaiPhieuBaoPhi.DA_PHAT_HANH,
+            TrangThaiPhieuBaoPhi.DA_CHUYEN_THANH_LY,
+          ],
+        },
+      },
+    },
+    include: {
+      dichVu: { select: { loaiDichVu: true } },
+      chiSoDienNuoc: { select: { chiSoDien: true, chiSoNuoc: true } },
+    },
+    orderBy: [{ phieuBaoPhi: { kyThang: 'desc' } }, { maChiTiet: 'desc' }],
+  });
+
+  return newerLines.some((line) => {
+    if (inferLineLoaiDichVu(line) !== loaiDichVu || line.chiSoMoi === null) {
+      return false;
+    }
+    return coveredReadingValue === null || line.chiSoMoi >= coveredReadingValue;
+  });
 }
 
 /** Tính lại các dòng điện/nước công tơ của phiếu NHAP theo chỉ số đã chốt hiện tại (giữ nguyên donGia đã lưu). */
@@ -317,6 +358,7 @@ export async function recalculateDraftMetersInTx(
       phieu.maHopDong,
       loaiDichVu,
       maPhieu,
+      phieu.kyThang,
     );
     const newVal = verifiedClosed
       ? isDien
@@ -324,7 +366,59 @@ export async function recalculateDraftMetersInTx(
         : verifiedClosed.chiSoNuoc
       : null;
 
-    if (oldVal === null || newVal === null || !verifiedClosed || newVal < oldVal) {
+    const coveredByNewer = await hasNewerIssuedMeterCoverageInTx(
+      tx,
+      phieu.maHopDong,
+      loaiDichVu,
+      phieu.kyThang,
+      newVal,
+    );
+
+    if (coveredByNewer) {
+      const refVal = newVal ?? oldVal ?? 0;
+      const nextMaChiSo = verifiedClosed?.maChiSo ?? null;
+      const baseNoiDung = line.noiDung.replace(/ \(đã tính ở kỳ sau\)$/, '');
+      const nextNoiDung = `${baseNoiDung} (đã tính ở kỳ sau)`;
+      if (
+        line.maChiSo === nextMaChiSo &&
+        line.chiSoCu === refVal &&
+        line.chiSoMoi === refVal &&
+        Number(line.soLuong) === 0 &&
+        toVnd(line.soTien) === 0 &&
+        line.noiDung === nextNoiDung
+      ) {
+        continue;
+      }
+      await tx.chiTietPhieu.update({
+        where: { maChiTiet: line.maChiTiet },
+        data: {
+          maChiSo: nextMaChiSo,
+          chiSoCu: refVal,
+          chiSoMoi: refVal,
+          noiDung: nextNoiDung,
+          soLuong: 0,
+          soTien: 0,
+        },
+      });
+      continue;
+    }
+
+    if (oldVal === null) {
+      missingLabels.push(`${line.dichVu.tenDichVu} (chưa có chỉ số ban đầu trên hợp đồng)`);
+      await tx.chiTietPhieu.update({
+        where: { maChiTiet: line.maChiTiet },
+        data: {
+          maChiSo: null,
+          chiSoCu: null,
+          chiSoMoi: null,
+          soLuong: 0,
+          soTien: 0,
+        },
+      });
+      continue;
+    }
+
+    if (newVal === null || !verifiedClosed || newVal < oldVal) {
       missingLabels.push(line.dichVu.tenDichVu);
       await tx.chiTietPhieu.update({
         where: { maChiTiet: line.maChiTiet },
@@ -428,4 +522,22 @@ export function computeInvoiceAmounts(
     daQuaHan,
     maThamChieu: formatMaThamChieu(phieu.maPhieu),
   };
+}
+
+/** Khóa và lấy các sự cố HOAN_TAT do Khách thuê chịu chưa gắn vào CHITIETPHIEU của hợp đồng. */
+export async function lockUnbilledTenantIncidentsInTx(
+  tx: DbClient,
+  maHopDong: number,
+): Promise<Array<{ maSuCo: number; moTa: string; chiPhi: Prisma.Decimal }>> {
+  return tx.$queryRaw<Array<{ maSuCo: number; moTa: string; chiPhi: Prisma.Decimal }>>`
+    SELECT sc.maSuCo, sc.moTa, sc.chiPhi
+    FROM SUCO sc
+    WHERE sc.maHopDong = ${maHopDong}
+      AND sc.trangThai = ${TrangThaiSuCo.HOAN_TAT}
+      AND sc.benChiuChiPhi = ${BenChiuChiPhi.KHACH_THUE}
+      AND sc.chiPhi IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM CHITIETPHIEU ct WHERE ct.maSuCo = sc.maSuCo)
+    ORDER BY sc.maSuCo ASC
+    FOR UPDATE
+  `;
 }

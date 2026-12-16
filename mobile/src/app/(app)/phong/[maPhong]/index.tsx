@@ -1,8 +1,15 @@
 // SCR-22, SCR-64
-import { LoaiPhieu, TrangThaiHopDong, TrangThaiPhieuBaoPhi, TrangThaiPhong } from '@lvtn/shared';
+import {
+  LoaiGhiNhanChiSo,
+  LoaiPhieu,
+  TrangThaiDuyet,
+  TrangThaiHopDong,
+  TrangThaiPhieuBaoPhi,
+  TrangThaiPhong,
+} from '@lvtn/shared';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -46,6 +53,7 @@ import {
   type HopDongSummaryDto,
 } from '@/lib/contract-api';
 import { useLiveRefresh } from '@/lib/live-sync';
+import { safeBack } from '@/lib/navigation';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   BEN_CHIU_LABEL,
@@ -108,6 +116,16 @@ export default function PhongDetailScreen() {
   >(null);
 
   const invalidId = !Number.isInteger(maPhong) || maPhong <= 0;
+  const reqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqIdRef.current += 1;
+    };
+  }, []);
 
   const fetchDetail = useCallback(async () => {
     const detail = await getPhongDetail(request, maPhong);
@@ -151,10 +169,11 @@ export default function PhongDetailScreen() {
     useCallback(() => {
       if (invalidId) return;
       let active = true;
+      const reqId = ++reqIdRef.current;
       setStatusMessage('');
       void fetchDetail()
         .then((res) => {
-          if (!active) return;
+          if (!active || !mountedRef.current || reqId !== reqIdRef.current) return;
           setRoom(res.detail);
           setPastContracts(res.pastContracts);
           setRoomBilling(res.roomBilling);
@@ -168,25 +187,28 @@ export default function PhongDetailScreen() {
           setAccessDenied(false);
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || !mountedRef.current || reqId !== reqIdRef.current) return;
           const denied = isAccessUnavailableError(err);
           if (denied) setRoom(null);
           setLoadError(errorMessage(err));
           setAccessDenied(denied);
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && mountedRef.current && reqId === reqIdRef.current) setLoading(false);
         });
       return () => {
         active = false;
+        reqIdRef.current += 1;
       };
     }, [fetchDetail, invalidId]),
   );
 
   useLiveRefresh(
-    () =>
-      fetchDetail()
+    () => {
+      const reqId = ++reqIdRef.current;
+      return fetchDetail()
         .then((res) => {
+          if (!mountedRef.current || reqId !== reqIdRef.current) return;
           setRoom(res.detail);
           setPastContracts(res.pastContracts);
           setRoomBilling(res.roomBilling);
@@ -199,12 +221,14 @@ export default function PhongDetailScreen() {
           setLoadError('');
           setAccessDenied(false);
         })
-        .catch(() => undefined),
+        .catch(() => undefined);
+    },
     !invalidId && !loading && !busy && holdMode === null && confirmAction === null,
   );
 
   function retry() {
     if (invalidId) return;
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setLoadError('');
     setHistoryError('');
@@ -214,6 +238,7 @@ export default function PhongDetailScreen() {
     setAccessDenied(false);
     void fetchDetail()
       .then((res) => {
+        if (!mountedRef.current || reqId !== reqIdRef.current) return;
         setRoom(res.detail);
         setPastContracts(res.pastContracts);
         setRoomBilling(res.roomBilling);
@@ -226,12 +251,15 @@ export default function PhongDetailScreen() {
         setAccessDenied(false);
       })
       .catch((err) => {
+        if (!mountedRef.current || reqId !== reqIdRef.current) return;
         const denied = isAccessUnavailableError(err);
         if (denied) setRoom(null);
         setLoadError(errorMessage(err));
         setAccessDenied(denied);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (mountedRef.current && reqId === reqIdRef.current) setLoading(false);
+      });
   }
 
   async function handleCallTenant(phone: string) {
@@ -264,17 +292,20 @@ export default function PhongDetailScreen() {
       if (mode === 'xoaPhong') {
         await deletePhong(request, room.maPhong);
         await refreshHouses(room.maNhaTro);
-        router.back();
+        safeBack(router, '/phong');
       } else if (mode === 'boGiuCho') {
         const updated = await boGiuChoPhong(request, room.maPhong);
+        reqIdRef.current += 1;
         setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
         setStatusMessage('Đã bỏ giữ chỗ; phòng đã trở về trạng thái Trống.');
       } else if (mode === 'tamNgung') {
         const updated = await tamNgungPhong(request, room.maPhong);
+        reqIdRef.current += 1;
         setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
         setStatusMessage('Đã chuyển phòng sang trạng thái Tạm ngừng sử dụng.');
       } else {
         const updated = await moLaiPhong(request, room.maPhong);
+        reqIdRef.current += 1;
         setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
         setStatusMessage('Đã mở lại phòng về trạng thái Trống.');
       }
@@ -342,10 +373,9 @@ export default function PhongDetailScreen() {
         {room.dienTich !== null ? (
           <KeyValueRow label="Diện tích" value={`${room.dienTich} m²`} />
         ) : null}
-        <KeyValueRow
-          label="Ghi chú đặc điểm phòng"
-          value={room.ghiChu ?? 'Không có'}
-        />
+        {room.ghiChu?.trim() ? (
+          <KeyValueRow label="Ghi chú đặc điểm phòng" value={room.ghiChu.trim()} />
+        ) : null}
       </Card>
 
       <View style={styles.tabRow}>
@@ -552,12 +582,25 @@ export default function PhongDetailScreen() {
                 roomBilling?.danhSach.find(
                   (p) => p.loaiPhieu === LoaiPhieu.DINH_KY && p.kyThang === kyThangHienTai,
                 ) ?? null;
+              const prevKy = shiftKyThang(kyThangHienTai, -1);
+              const contractStartMonth = room.hopDongHienTai.ngayBatDau.slice(0, 7);
+              const prevMonthApproved = meterHistory.some(
+                (m) =>
+                  m.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY &&
+                  m.kyThang === prevKy &&
+                  (m.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET,
+              );
               const meterKyThang =
                 currentMonthInvoice &&
                 currentMonthInvoice.trangThai === TrangThaiPhieuBaoPhi.NHAP &&
                 currentMonthInvoice.thieuChiSo
                   ? shiftKyThang(currentMonthInvoice.kyThang, -1)
-                  : kyThangHienTai;
+                  : !currentMonthInvoice &&
+                      roomBilling?.coTheLapPhieuKyHienTai &&
+                      prevKy >= contractStartMonth &&
+                      !prevMonthApproved
+                    ? prevKy
+                    : kyThangHienTai;
 
               return (
                 <Card>
@@ -580,6 +623,22 @@ export default function PhongDetailScreen() {
                       disabled={busy}
                       onPress={() => router.push(`/thu-phi/phieu/${currentMonthInvoice.maPhieu}`)}
                     />
+                  ) : roomBilling?.coTheLapPhieuKyHienTai && roomBilling.canChotChiSo ? (
+                    <>
+                      <Button
+                        title={`Chốt chỉ số điện nước (${formatKyThangVi(meterKyThang)})`}
+                        disabled={busy}
+                        onPress={() =>
+                          router.push(`/thu-phi/chi-so/${room.maPhong}?kyThang=${meterKyThang}`)
+                        }
+                      />
+                      <Button
+                        title={`Lập phiếu báo phí ${formatKyThangVi(kyThangHienTai)}`}
+                        variant="soft"
+                        disabled={busy}
+                        onPress={() => handleCreateCurrentInvoice(kyThangHienTai)}
+                      />
+                    </>
                   ) : roomBilling?.coTheLapPhieuKyHienTai ? (
                     <Button
                       title={`Lập phiếu báo phí ${formatKyThangVi(kyThangHienTai)}`}
@@ -593,7 +652,10 @@ export default function PhongDetailScreen() {
                     </Body>
                   ) : null}
 
-                  {roomBilling?.canChotChiSo ? (
+                  {roomBilling?.canChotChiSo &&
+                  (draftLiquidation ||
+                    currentMonthInvoice ||
+                    !roomBilling.coTheLapPhieuKyHienTai) ? (
                     <Button
                       title={
                         currentMonthInvoice?.thieuChiSo
@@ -749,6 +811,7 @@ export default function PhongDetailScreen() {
         onCancel={() => setHoldMode(null)}
         onSaved={(updated) => {
           const isEdit = holdMode === 'edit';
+          reqIdRef.current += 1;
           setHoldMode(null);
           setRoom((prev) => (prev ? mergeRoomUpdate(prev, updated) : prev));
           setStatusMessage(
@@ -920,7 +983,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 14,
     borderRadius: theme.radius.pill,
     backgroundColor: theme.color.primarySoft,

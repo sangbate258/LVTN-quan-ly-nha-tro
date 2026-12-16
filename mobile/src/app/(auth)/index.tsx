@@ -722,12 +722,4 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: color.primary,
   },
-  tenantNote: {
-    marginTop: 4,
-    fontSize: 12.5,
-    lineHeight: 19,
-    color: color.subtle,
-    textAlign: 'center',
-    paddingHorizontal: space.small,
-  },
 });

@@ -42,6 +42,21 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'type' in err &&
+    (err as { type?: unknown }).type === 'entity.too.large'
+  ) {
+    res.status(413).json({
+      error: {
+        code: 'PAYLOAD_QUA_LON',
+        message: 'Dữ liệu gửi lên vượt quá kích thước cho phép (1 MB).',
+      },
+    });
+    return;
+  }
+
   if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
     res.status(400).json({
       error: {

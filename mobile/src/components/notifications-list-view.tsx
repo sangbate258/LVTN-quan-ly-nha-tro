@@ -1,5 +1,5 @@
 // SCR-50, SCR-51
-import { LoaiThongBao, VaiTro } from '@lvtn/shared';
+import { VaiTro } from '@lvtn/shared';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
@@ -27,6 +27,7 @@ import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateTimeVi } from '@/lib/contract-api';
 import { useLiveRefresh } from '@/lib/live-sync';
+import { navigateFromNotificationDetail } from '@/lib/notification-routing';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   LOAI_THONG_BAO_LABEL,
@@ -40,41 +41,6 @@ import {
   type ThongBaoDetailDto,
   type ThongBaoItemDto,
 } from '@/lib/operations-api';
-
-function buildTargetRoute(
-  loai: LoaiThongBao,
-  maDoiTuong: number | null,
-  tieuDe: string,
-):
-  | `/thu-phi/phieu/${number}`
-  | '/thu-phi?tab=phieu-phi'
-  | '/thu-phi?tab=doi-soat'
-  | `/su-co/${number}`
-  | `/hop-dong/${number}`
-  | null {
-  const lowerTitle = tieuDe.toLowerCase();
-  if (loai === LoaiThongBao.THANH_TOAN && lowerTitle.includes('đối chiếu')) {
-    return '/thu-phi?tab=doi-soat';
-  }
-  if (loai === LoaiThongBao.PHIEU_BAO_PHI && lowerTitle.includes('phiếu báo phí nháp')) {
-    return '/thu-phi?tab=phieu-phi';
-  }
-  if (maDoiTuong === null) return null;
-  if (
-    loai === LoaiThongBao.PHIEU_BAO_PHI ||
-    loai === LoaiThongBao.THANH_TOAN ||
-    loai === LoaiThongBao.NHAC_NO
-  ) {
-    return `/thu-phi/phieu/${maDoiTuong}`;
-  }
-  if (loai === LoaiThongBao.SU_CO) {
-    return `/su-co/${maDoiTuong}`;
-  }
-  if (loai === LoaiThongBao.HOP_DONG) {
-    return `/hop-dong/${maDoiTuong}`;
-  }
-  return null;
-}
 
 export function NotificationsListView({
   isLandlord,
@@ -121,6 +87,7 @@ export function NotificationsListView({
 
   const inboxReqIdRef = useRef(0);
   const sentReqIdRef = useRef(0);
+  const busyRef = useRef(false);
 
   const inboxScope = String(unreadOnly);
   const isInboxStale = settledInboxScope !== inboxScope;
@@ -260,7 +227,8 @@ export function NotificationsListView({
   );
 
   async function handleOpenItem(item: ThongBaoItemDto) {
-    if (busy) return;
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setActionError('');
     setBusy(true);
     try {
@@ -277,32 +245,27 @@ export function NotificationsListView({
       }
 
       const detail = await getThongBaoDetail(request, item.maThongBao);
-      const targetRoute = buildTargetRoute(detail.loaiThongBao, detail.maDoiTuong, detail.tieuDe);
-      const roleMatches =
-        detail.doiTuongVaiTro === null || detail.doiTuongVaiTro === session?.vaiTro;
-
-      if (detail.coQuyenDieuHuong && roleMatches && targetRoute) {
-        if (
-          targetRoute === '/thu-phi?tab=phieu-phi' &&
-          detail.maNhaTro !== selectedHouseId &&
-          selectHouse
-        ) {
-          await selectHouse(detail.maNhaTro);
-        }
-        router.push(targetRoute);
-        return;
-      }
+      const navigated = await navigateFromNotificationDetail({
+        detail,
+        currentRole: session?.vaiTro,
+        selectedHouseId,
+        selectHouse,
+        router,
+      });
+      if (navigated) return;
 
       setDetailModal(detail);
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function handleMarkAllRead() {
-    if (busy || soChuaDoc === 0) return;
+    if (busyRef.current || busy || soChuaDoc === 0) return;
+    busyRef.current = true;
     setActionError('');
     setBusy(true);
     try {
@@ -317,6 +280,7 @@ export function NotificationsListView({
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -618,7 +582,7 @@ const styles = StyleSheet.create({
   itemTitle: {
     flex: 1,
     fontSize: font.body,
-    fontWeight: '400',
+    fontWeight: '600',
     color: color.secondaryText,
   },
   itemTitleUnread: { fontWeight: '700', color: color.text },

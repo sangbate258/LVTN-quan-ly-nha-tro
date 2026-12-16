@@ -369,7 +369,7 @@ async function syncServiceContractsInTx(
   maTaiKhoan: number,
   requestedHopDongIds: number[],
   removedLabel?: string,
-): Promise<string[]> {
+): Promise<{ missingInitialMeterRooms: string[]; addedContractIds: number[] }> {
   const uniqueTargetIds = Array.from(new Set(requestedHopDongIds));
 
   if (uniqueTargetIds.length > 0) {
@@ -553,7 +553,8 @@ async function syncServiceContractsInTx(
     }
   }
 
-  return computeMissingInitialMeterRoomsInTx(tx, service, uniqueTargetIds);
+  const missingInitialMeterRooms = await computeMissingInitialMeterRoomsInTx(tx, service, uniqueTargetIds);
+  return { missingInitialMeterRooms, addedContractIds: toAddIds };
 }
 
 function replaceDraftLineNamePrefix(noiDung: string, oldTen: string, nextTen: string): string {
@@ -687,12 +688,12 @@ export async function createDichVu(
 
       let missingInitialMeterRooms: string[] = [];
       if (input.apDungMaHopDong && input.apDungMaHopDong.length > 0) {
-        missingInitialMeterRooms = await syncServiceContractsInTx(
+        ({ missingInitialMeterRooms } = await syncServiceContractsInTx(
           tx,
           created,
           maTaiKhoan,
           input.apDungMaHopDong,
-        );
+        ));
       }
 
       const meta = await getSingleDichVuMeta(created.maDichVu, tx);
@@ -793,14 +794,18 @@ export async function updateDichVu(
       }
 
       let missingInitialMeterRooms: string[] = [];
+      let newlyAddedContractIds: number[] = [];
       if (input.apDungMaHopDong !== undefined) {
-        missingInitialMeterRooms = await syncServiceContractsInTx(
+        ({
+          missingInitialMeterRooms,
+          addedContractIds: newlyAddedContractIds,
+        } = await syncServiceContractsInTx(
           tx,
           updated,
           maTaiKhoan,
           input.apDungMaHopDong,
           current.tenDichVu,
-        );
+        ));
       } else if (
         nextCachTinh === CachTinhDichVu.THEO_CHI_SO &&
         current.cachTinh !== CachTinhDichVu.THEO_CHI_SO
@@ -817,6 +822,9 @@ export async function updateDichVu(
         const affectedContracts = await tx.hopDong.findMany({
           where: {
             trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+            ...(newlyAddedContractIds.length > 0
+              ? { maHopDong: { notIn: newlyAddedContractIds } }
+              : {}),
             dichVuHopDong: { some: { maDichVu } },
             phieuBaoPhi: { none: { loaiPhieu: LoaiPhieu.THANH_LY } },
           },
@@ -868,7 +876,10 @@ export async function deleteDichVu(
     const activeLinks = await tx.dichVuHopDong.findMany({
       where: {
         maDichVu,
-        hopDong: { trangThai: TrangThaiHopDong.DANG_HIEU_LUC },
+        hopDong: {
+          trangThai: TrangThaiHopDong.DANG_HIEU_LUC,
+          phieuBaoPhi: { none: { loaiPhieu: LoaiPhieu.THANH_LY } },
+        },
       },
       include: {
         hopDong: {

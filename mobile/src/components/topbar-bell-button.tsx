@@ -37,11 +37,11 @@ export function TopbarBellButton({
 const styles = StyleSheet.create({
   button: {
     marginRight: 12,
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 20,
+    borderRadius: 22,
     backgroundColor: theme.color.divider,
   },
   pressed: { backgroundColor: theme.color.border },

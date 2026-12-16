@@ -7,6 +7,7 @@ import {
   LoaiKhoan,
   LoaiPhieu,
   LoaiThongBao,
+  LoaiYeuCauThanhVien,
   TrangThaiDichVu,
   TrangThaiDuyet,
   TrangThaiHopDong,
@@ -253,12 +254,6 @@ export function assertUniqueContractMembers(
   if (dup) {
     throw new AppError(400, dup.code, dup.message);
   }
-}
-
-export function assertUniquePhones(phones: Array<string | null | undefined>) {
-  assertUniqueContractMembers(
-    phones.map((soDienThoai, i) => ({ hoTen: `__phone_${i}`, soDienThoai })),
-  );
 }
 
 function assertValidBirthDates(
@@ -990,6 +985,18 @@ export async function lockActiveContractForLandlord(
   maHopDong: number,
   maTaiKhoan: number,
 ): Promise<FullContractRow> {
+  // Khóa PHONG trước HOPDONG theo thứ tự toàn cục (tránh deadlock khi updateHopDong ghi CHISODIENNUOC)
+  const ref = await tx.hopDong.findUnique({
+    where: { maHopDong },
+    select: { maPhong: true },
+  });
+  if (!ref) {
+    throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
+  }
+  await tx.$queryRaw`
+    SELECT maPhong FROM PHONG WHERE maPhong = ${ref.maPhong} FOR UPDATE
+  `;
+
   const lockedRows = await tx.$queryRaw<
     Array<{ maHopDong: number; trangThai: string; chuSoHuu: number }>
   >`SELECT hd.maHopDong, hd.trangThai, nt.maTaiKhoan AS chuSoHuu
@@ -1231,6 +1238,7 @@ async function syncContractMembersInTx(
 
   const ketQuaTaiKhoan: KetQuaTaiKhoanKhachThue[] = [];
 
+  const newlyLinkedMembers: Array<{ maThanhVien: number; maTaiKhoan: number }> = [];
   for (const upd of input.thanhVienCapNhat ?? []) {
     if (leavingIds.has(upd.maThanhVien)) {
       throw new AppError(
@@ -1270,6 +1278,12 @@ async function syncContractMembersInTx(
           soDienThoai: upd.soDienThoai,
         });
         nextMaTaiKhoan = resolved.maTaiKhoan;
+        if (resolved.maTaiKhoan !== null) {
+          newlyLinkedMembers.push({
+            maThanhVien: upd.maThanhVien,
+            maTaiKhoan: resolved.maTaiKhoan,
+          });
+        }
         if (resolved.ketQua) {
           ketQuaTaiKhoan.push(resolved.ketQua);
         }
@@ -1287,6 +1301,23 @@ async function syncContractMembersInTx(
         ...(upd.queQuan !== undefined ? { queQuan: upd.queQuan } : {}),
         ...(upd.laNguoiDungTen !== undefined ? { laNguoiDungTen: upd.laNguoiDungTen } : {}),
         maTaiKhoan: nextMaTaiKhoan,
+      },
+    });
+  }
+
+  for (const linked of newlyLinkedMembers) {
+    await tx.yeuCauThanhVien.updateMany({
+      where: {
+        maHopDong,
+        maThanhVienMucTieu: linked.maThanhVien,
+        loaiYeuCau: LoaiYeuCauThanhVien.SUA,
+        trangThai: TrangThaiDuyet.CHO_DUYET,
+        OR: [{ maNguoiGui: null }, { maNguoiGui: { not: linked.maTaiKhoan } }],
+      },
+      data: {
+        trangThai: TrangThaiDuyet.TU_CHOI,
+        lyDoTuChoi: 'Thành viên mục tiêu đã được liên kết tài khoản riêng',
+        thoiDiemXuLy: new Date(),
       },
     });
   }

@@ -9,7 +9,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { OtpForm } from '@/components/otp-form';
 import { Card, InfoBanner } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
-import { ApiError, authRequest, type LoginResult, type OtpRequired } from '@/lib/api';
+import { authRequest, isApiError, type LoginResult, type OtpRequired } from '@/lib/api';
 import { createOtpChallenge, useAuth, type OtpChallenge } from '@/lib/auth';
 
 export default function RegisterScreen() {
@@ -63,13 +63,13 @@ export default function RegisterScreen() {
           await signIn(result, { firstHouseOnboarding: true });
         }
       } catch (error) {
-        if (error instanceof ApiError && error.code === 'TAI_KHOAN_KHACH_THUE_CAN_BO_SUNG_CHU_TRO') {
+        if (isApiError(error) && error.code === 'TAI_KHOAN_KHACH_THUE_CAN_BO_SUNG_CHU_TRO') {
           setPassword('');
           setConfirmation('');
           setUpgradeMessage(error.message);
           return;
         }
-        if (error instanceof ApiError &&
+        if (isApiError(error) &&
           ['SO_DIEN_THOAI_DA_LA_CHU_TRO', 'DA_CO_VAI_TRO_CHU_TRO'].includes(error.code)) {
           setExistingLandlord(true);
         }
@@ -119,6 +119,7 @@ export default function RegisterScreen() {
             <Body>Số điện thoại {soDienThoai}</Body>
             <TextField
               label="Mật khẩu hiện tại"
+              placeholder="Nhập mật khẩu hiện tại"
               autoComplete="current-password"
               secureTextEntry
               value={matKhauHienTai}
@@ -150,6 +151,7 @@ export default function RegisterScreen() {
             />
             <TextField
               label="Mật khẩu"
+              placeholder="Nhập mật khẩu"
               autoComplete="new-password"
               secureTextEntry
               helper={`Mật khẩu từ ${AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến ${AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.`}
@@ -159,6 +161,7 @@ export default function RegisterScreen() {
             />
             <TextField
               label="Nhập lại mật khẩu"
+              placeholder="Nhập lại mật khẩu"
               autoComplete="new-password"
               secureTextEntry
               value={xacNhanMatKhau}
@@ -170,7 +173,7 @@ export default function RegisterScreen() {
         )}
         <FormError message={error} />
         <Button
-          title={busy ? 'Đang xử lý…' : upgradeMessage ? 'Bổ sung vai trò' : 'Đăng ký ngay'}
+          title={busy ? 'Đang xử lý…' : upgradeMessage ? 'Bổ sung vai trò' : 'Tiếp tục nhận mã OTP'}
           disabled={busy || confirming}
           onPress={submit}
         />

@@ -15,6 +15,7 @@ import {
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { safeBack } from '@/lib/navigation';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import { deleteNhaTro, getNhaTro, updateNhaTro, type NhaTroDto } from '@/lib/property-api';
 
@@ -76,7 +77,7 @@ export default function EditNhaTroScreen() {
       upsertHouseCache?.(updated);
       // Giữ nguyên nhà trọ đang làm việc hiện tại khi chỉ sửa thông tin nhà trọ
       void refreshHouses();
-      router.back();
+      safeBack(router, '/nha-tro');
     });
   }
 
@@ -87,11 +88,7 @@ export default function EditNhaTroScreen() {
       await deleteNhaTro(request, maNhaTro);
       removeHouseCache?.(maNhaTro);
       void refreshHouses();
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        router.replace('/nha-tro');
-      }
+      safeBack(router, '/nha-tro');
     });
   }
 

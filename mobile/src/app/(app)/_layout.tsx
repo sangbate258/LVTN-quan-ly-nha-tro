@@ -1,12 +1,85 @@
 import { VaiTro } from '@lvtn/shared';
+import { useRouter } from 'expo-router';
 import { Stack } from 'expo-router/stack';
+import { useEffect, useRef } from 'react';
 
 import { theme } from '@/components/auth-ui';
 import { useAuth } from '@/lib/auth';
 import { useLiveSyncEngine } from '@/lib/live-sync';
-import { NhaTroProvider } from '@/lib/nha-tro-context';
+import {
+  navigateFromNotificationDetail,
+  parsePushNotificationData,
+} from '@/lib/notification-routing';
+import { NhaTroProvider, useNhaTro } from '@/lib/nha-tro-context';
+import {
+  emitUnreadCount,
+  getThongBaoDetail,
+  listThongBao,
+  markThongBaoRead,
+} from '@/lib/operations-api';
+import { subscribeNotificationResponses } from '@/lib/push-notifications';
 
 export const unstable_settings = { initialRouteName: '(tabs)' };
+
+function NotificationTapHandler() {
+  const router = useRouter();
+  const { request, session } = useAuth();
+  const { selectedHouseId, selectHouse } = useNhaTro();
+  const isLandlord = session?.vaiTro === VaiTro.CHU_TRO;
+  const userId = session?.taiKhoan.maTaiKhoan ?? null;
+  const role = session?.vaiTro ?? null;
+
+  const roleRef = useRef(role);
+  const houseIdRef = useRef(selectedHouseId);
+  const selectHouseRef = useRef(selectHouse);
+  const routerRef = useRef(router);
+  const requestRef = useRef(request);
+
+  useEffect(() => {
+    roleRef.current = role;
+    houseIdRef.current = selectedHouseId;
+    selectHouseRef.current = selectHouse;
+    routerRef.current = router;
+    requestRef.current = request;
+  }, [request, role, router, selectHouse, selectedHouseId]);
+
+  useEffect(() => {
+    if (userId === null || role === null) return undefined;
+    let active = true;
+    return subscribeNotificationResponses((rawData) => {
+      void (async () => {
+        const fallbackRoute = isLandlord ? '/thong-bao/danh-sach' : '/thong-bao';
+        const parsed = parsePushNotificationData(rawData);
+        if (parsed.maThongBao !== null) {
+          try {
+            const detail = await getThongBaoDetail(requestRef.current, parsed.maThongBao);
+            if (!active) return;
+            if (!detail.daDoc) {
+              await markThongBaoRead(requestRef.current, parsed.maThongBao).catch(() => undefined);
+              await listThongBao(requestRef.current, { limit: 1 })
+                .then((res) => emitUnreadCount(res.soChuaDoc))
+                .catch(() => undefined);
+            }
+            if (!active) return;
+            const navigated = await navigateFromNotificationDetail({
+              detail,
+              currentRole: roleRef.current,
+              selectedHouseId: houseIdRef.current,
+              selectHouse: selectHouseRef.current,
+              router: routerRef.current,
+            });
+            if (navigated || !active) return;
+          } catch {
+            if (!active) return;
+          }
+        }
+        routerRef.current.push(fallbackRoute);
+      })();
+    });
+  }, [isLandlord, role, userId]);
+
+  return null;
+}
 
 export default function SignedInLayout() {
   const { session } = useAuth();
@@ -15,6 +88,7 @@ export default function SignedInLayout() {
 
   return (
     <NhaTroProvider>
+      <NotificationTapHandler />
       <Stack
         screenOptions={{
           headerBackTitle: 'Quay lại',

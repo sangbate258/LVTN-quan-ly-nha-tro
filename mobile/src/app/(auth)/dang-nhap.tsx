@@ -95,6 +95,9 @@ export default function LoginScreen() {
           disabled={busy}
           onPress={() => router.push('/dang-ky')}
         />
+        <Text style={styles.tenantHint}>
+          Khách thuê đăng nhập bằng số điện thoại và mật khẩu do Chủ trọ cung cấp.
+        </Text>
       </View>
     </Screen>
   );
@@ -126,5 +129,12 @@ const styles = StyleSheet.create({
   },
   footerActions: {
     gap: space.small,
+  },
+  tenantHint: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: color.subtle,
+    textAlign: 'center',
+    paddingHorizontal: space.xs,
   },
 });

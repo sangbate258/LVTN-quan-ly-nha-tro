@@ -127,7 +127,7 @@ describe('DichVuListScreen (SCR-17 & SCR-19)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Nước theo số suất')).toBeTruthy();
-      expect(screen.getByText('Áp dụng: 1 phòng (Phòng A9)')).toBeTruthy();
+      expect(screen.getByText('Áp dụng: 1 phòng (A9)')).toBeTruthy();
       expect(screen.getByText('Wifi')).toBeTruthy();
     });
 

@@ -68,6 +68,12 @@ function assertNotProduction(): void {
   if (env.NODE_ENV === 'production') {
     throw new Error('Từ chối chạy lệnh QA trong môi trường production (NODE_ENV=production).');
   }
+  const host = env.DATABASE_HOST.toLowerCase();
+  if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+    throw new Error(
+      `Từ chối chạy lệnh QA trên CSDL từ xa (DATABASE_HOST=${env.DATABASE_HOST}). Chỉ cho phép máy cục bộ.`,
+    );
+  }
 }
 
 function firstDayOfKyThang(kyThang: string): string {
@@ -577,6 +583,7 @@ async function seedQaScenarios(options: { fresh: boolean; keepUploads: boolean }
     const row = await prisma.chiSoDienNuoc.create({
       data: {
         maPhong: p101.maPhong,
+        maHopDong: hdP101.maHopDong,
         loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
         kyThang: ky,
         ngayGhi: isoDateOnlyToDate(lastDayOfKyThang(ky)),
@@ -779,6 +786,7 @@ async function seedQaScenarios(options: { fresh: boolean; keepUploads: boolean }
   const csP102M2 = await prisma.chiSoDienNuoc.create({
     data: {
       maPhong: p102.maPhong,
+      maHopDong: hdP102.maHopDong,
       loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
       kyThang: p102StartMonth,
       ngayGhi: isoDateOnlyToDate(lastDayOfKyThang(p102StartMonth)),
@@ -791,6 +799,7 @@ async function seedQaScenarios(options: { fresh: boolean; keepUploads: boolean }
   const csP102M1 = await prisma.chiSoDienNuoc.create({
     data: {
       maPhong: p102.maPhong,
+      maHopDong: hdP102.maHopDong,
       loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
       kyThang: p102PrevMonth,
       ngayGhi: isoDateOnlyToDate(lastDayOfKyThang(p102PrevMonth)),
@@ -1086,6 +1095,7 @@ async function seedQaScenarios(options: { fresh: boolean; keepUploads: boolean }
       },
       {
         maPhong: p104.maPhong,
+        maHopDong: hdP104.maHopDong,
         loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
         kyThang: mMinus2,
         ngayGhi: isoDateOnlyToDate(lastDayOfKyThang(mMinus2)),
@@ -1095,6 +1105,7 @@ async function seedQaScenarios(options: { fresh: boolean; keepUploads: boolean }
       },
       {
         maPhong: p104.maPhong,
+        maHopDong: hdP104.maHopDong,
         loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
         kyThang: mMinus1,
         ngayGhi: isoDateOnlyToDate(lastDayOfKyThang(mMinus1)),
@@ -1151,6 +1162,7 @@ async function seedQaScenarios(options: { fresh: boolean; keepUploads: boolean }
       },
       {
         maPhong: p105.maPhong,
+        maHopDong: hdP105.maHopDong,
         loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
         kyThang: currentMonth,
         ngayGhi: isoDateOnlyToDate(today),

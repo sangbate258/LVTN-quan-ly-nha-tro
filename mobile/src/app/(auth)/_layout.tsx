@@ -10,7 +10,6 @@ export default function AuthLayout() {
         headerTintColor: theme.color.text,
         headerStyle: { backgroundColor: theme.color.surface },
         headerShadowVisible: false,
-        headerTitle: 'Quản lý nhà trọ',
       }}
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />

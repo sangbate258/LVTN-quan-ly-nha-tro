@@ -273,7 +273,7 @@ describe('Room Detail (SCR-22) billing shortcuts & Two-way Liquidation Refund UX
       expect(screen.getByText('Chủ trọ cần hoàn cọc')).toBeTruthy();
       expect(screen.getAllByText('1.500.000 đ').length).toBeGreaterThanOrEqual(2);
       expect(screen.getByText(/đã khấu trừ tiền cọc khi thanh lý/)).toBeTruthy();
-      expect(screen.getByText('Hoàn lại cho khách 1.500.000 đ')).toBeTruthy();
+      expect(screen.getByText('Chủ trọ hoàn lại cho bạn 1.500.000 đ')).toBeTruthy();
     });
 
     expect(screen.queryByText('0 đ · Đã đủ')).toBeNull();

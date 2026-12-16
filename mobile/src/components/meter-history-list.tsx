@@ -63,11 +63,8 @@ export function MeterHistoryList({
           onPressPeriodicItem && item.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && item.kyThang,
         );
 
-        return (
-          <Card
-            key={item.maChiSo}
-            onPress={canPress ? () => onPressPeriodicItem?.(item) : undefined}
-          >
+        const bodyContent = (
+          <>
             <View style={styles.headerRow}>
               <Text style={styles.title}>{getReadingTitle(item)}</Text>
               <Text style={styles.dateText}>{formatDateVi(item.ngayGhi)}</Text>
@@ -118,6 +115,22 @@ export function MeterHistoryList({
                 )}
               </Text>
             ) : null}
+          </>
+        );
+
+        return (
+          <Card key={item.maChiSo}>
+            {canPress ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => onPressPeriodicItem?.(item)}
+                style={({ pressed }) => [styles.bodyPress, pressed && styles.bodyPressed]}
+              >
+                {bodyContent}
+              </Pressable>
+            ) : (
+              <View style={styles.bodyPress}>{bodyContent}</View>
+            )}
 
             {photos.length > 0 ? (
               <View style={styles.photoRow}>
@@ -146,21 +159,30 @@ export function MeterHistoryList({
             ) : null}
 
             {canPress && (item.coTheSua || status === TrangThaiDuyet.CHO_DUYET) ? (
-              <Text style={styles.hintText}>
-                {status === TrangThaiDuyet.CHO_DUYET
-                  ? 'Chạm để duyệt hoặc từ chối chỉ số ›'
-                  : 'Chạm để xem / chỉnh sửa chỉ số kỳ này ›'}
-              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => onPressPeriodicItem?.(item)}
+                style={({ pressed }) => pressed && styles.bodyPressed}
+              >
+                <Text style={styles.hintText}>
+                  {status === TrangThaiDuyet.CHO_DUYET
+                    ? 'Chạm để duyệt hoặc từ chối chỉ số ›'
+                    : 'Chạm để xem / chỉnh sửa chỉ số kỳ này ›'}
+                </Text>
+              </Pressable>
             ) : null}
           </Card>
         );
       })}
 
-      <ImageViewerModal
-        uris={preview?.uris ?? []}
-        initialIndex={preview?.index ?? null}
-        onClose={() => setPreview(null)}
-      />
+      {preview ? (
+        <ImageViewerModal
+          key={`${preview.index}-${preview.uris.join('|')}`}
+          uris={preview.uris}
+          initialIndex={preview.index}
+          onClose={() => setPreview(null)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -169,6 +191,12 @@ const { color, space, radius } = theme;
 const styles = StyleSheet.create({
   list: {
     gap: space.small,
+  },
+  bodyPress: {
+    gap: space.small,
+  },
+  bodyPressed: {
+    opacity: 0.78,
   },
   headerRow: {
     flexDirection: 'row',

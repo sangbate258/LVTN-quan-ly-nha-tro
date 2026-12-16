@@ -22,8 +22,9 @@ import {
 } from '@/components/property-ui';
 import { ServiceRoomPicker, type MeterRequirementCheck } from '@/components/service-room-picker';
 import { useAuthAction } from '@/hooks/use-auth-action';
-import { ApiError, errorMessage } from '@/lib/api';
+import { ApiError, errorMessage, isApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { safeBack } from '@/lib/navigation';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   CACH_TINH_LABEL,
@@ -483,7 +484,7 @@ export default function AddDichVuScreen() {
           const detail = errorMessage(err);
           const msg =
             savedNames.length > 0 ? `Lỗi khi lưu "${item.displayName}": ${detail}` : detail;
-          if (err instanceof ApiError) {
+          if (isApiError(err)) {
             throw new ApiError(err.status, err.code, msg, err.details);
           }
           throw err;
@@ -493,7 +494,7 @@ export default function AddDichVuScreen() {
       if (isOnboarding) {
         router.replace('/trang-chu');
       } else {
-        router.back();
+        safeBack(router, '/dich-vu');
       }
     });
   }
@@ -665,7 +666,7 @@ export default function AddDichVuScreen() {
                 onSubmitEditing={handleSubmit}
               />
               <Button
-                title="+ Thêm dịch vụ khác"
+                title="+ Thêm vào danh sách chờ lưu"
                 variant="soft"
                 compact
                 disabled={busy}
@@ -761,7 +762,7 @@ export default function AddDichVuScreen() {
         title={isOnboarding ? 'Để sau' : 'Hủy'}
         secondary
         disabled={busy}
-        onPress={() => (isOnboarding ? router.replace('/trang-chu') : router.back())}
+        onPress={() => (isOnboarding ? router.replace('/trang-chu') : safeBack(router, '/dich-vu'))}
       />
     </Screen>
   );

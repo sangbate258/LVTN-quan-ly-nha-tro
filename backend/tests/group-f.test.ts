@@ -856,12 +856,13 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
     const periodNov = tkAllNov.data!.trongKy as Record<string, number>;
     const snapNov = tkAllNov.data!.hienTai as Record<string, unknown>;
     assert.equal(periodNov.thucThuPhieu, 1600000); // 1.000.000 (Phiếu 1 phần trong cap) + 600.000 (Phiếu 2 lúc 00:30 VN 01/11)
-    assert.equal(periodNov.tienCocDaDung, 500000); // 1.200.000 + (-700.000)
+    assert.equal(periodNov.tienCocDaDung, 500000); // 1.200.000 + (-700.000) (số có dấu tham khảo)
+    assert.equal(periodNov.hoanTienThanhLy, 700000); // phần hoàn vượt cọc của nhà B đưa sang Tổng chi
     assert.equal(periodNov.thuKhac, 200000);
     assert.equal(periodNov.chiKhac, 450000);
     assert.equal(periodNov.chiPhiSuCo, 350000);
-    assert.equal(periodNov.tongThu, 2300000); // 1.600.000 + 500.000 + 200.000
-    assert.equal(periodNov.tongChi, 800000);
+    assert.equal(periodNov.tongThu, 3000000); // 1.600.000 + 1.200.000 + 200.000 (khớp Dòng tiền)
+    assert.equal(periodNov.tongChi, 1500000); // 450.000 + 350.000 + 700.000
     assert.equal(periodNov.chenhLech, 1500000);
 
     assert.equal(snapNov.tongCongNo, 900000);
@@ -883,6 +884,9 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
     assert.equal(tkHouseBNov.status, 200);
     const periodBNov = tkHouseBNov.data!.trongKy as Record<string, number>;
     assert.equal(periodBNov.tienCocDaDung, -700000);
+    assert.equal(periodBNov.hoanTienThanhLy, 700000);
+    assert.equal(periodBNov.tongThu, 0);
+    assert.equal(periodBNov.tongChi, 1150000);
     assert.equal(periodBNov.chiKhac, 450000);
     assert.equal(periodBNov.chenhLech, -1150000);
 
@@ -1733,8 +1737,9 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
 
     assert.equal(trongKy.thucThuPhieu, 1_000_000);
     assert.equal(trongKy.tienCocDaDung, -300_000);
-    assert.equal(trongKy.tongThu, 850_000); // 1.000.000 - 300.000 + 150.000
-    assert.equal(trongKy.tongChi, 300_000); // 220.000 + 80.000
+    assert.equal(trongKy.hoanTienThanhLy, 300_000);
+    assert.equal(trongKy.tongThu, 1_150_000); // 1.000.000 + 150.000 (khớp 100% Dòng tiền)
+    assert.equal(trongKy.tongChi, 600_000); // 220.000 + 80.000 + 300.000 (khớp 100% Dòng tiền)
     assert.equal(trongKy.chenhLech, 550_000);
 
     // Bất biến tổng phân bổ cơ cấu hóa đơn == thucThuPhieu chính xác tới từng đồng
@@ -1747,7 +1752,7 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
     assert.ok(coCauThu.nuoc > 0);
     assert.ok(coCauThu.dichVuKhac >= 0);
     assert.ok(coCauThu.tienPhong > coCauThu.dien);
-    assert.equal(coCauThu.tienCocDaDung, -300_000);
+    assert.equal(coCauThu.tienCocDaDung, 0); // hoàn vượt cọc chuyển sang hoàn tiền thanh lý nên cọc giữ lại = 0
     assert.equal(coCauThu.thuKhac, 150_000);
 
     // Xu hướng 6 tháng kết thúc tại 2026-11 (2026-06..2026-11)
@@ -1756,8 +1761,8 @@ describe('Nhóm F — Sự cố, Thu chi khác, Thống kê & Thông báo', () =
       ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'],
     );
     assert.equal(xuHuong[4]!.tongThu, 1_000_000); // T10
-    assert.equal(xuHuong[5]!.tongThu, 850_000);   // T11 (khớp tongThu kỳ)
-    assert.equal(xuHuong[5]!.tongChi, 300_000);
+    assert.equal(xuHuong[5]!.tongThu, 1_150_000); // T11 (khớp tongThu kỳ & không âm)
+    assert.equal(xuHuong[5]!.tongChi, 600_000);
 
     // 2. Kiểm tra GET /api/thong-ke/dong-tien đủ 4 nguồn, khớp chênh lệch và phân quyền 403
     const ledgerRes = await api(

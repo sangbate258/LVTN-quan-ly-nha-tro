@@ -42,6 +42,7 @@ import {
 import {
   computeProratedRentAmount,
   isExistingTenantInitialSkipMonth,
+  lockUnbilledTenantIncidentsInTx,
   resolveContractOldMeterReadingInTx,
 } from '../phieu-bao-phi/phieu-bao-phi.calc.js';
 import {
@@ -92,7 +93,7 @@ function validateFinalMeterReading(
   errorCodeLimit: 'TIEN_DIEN_VUOT_GIOI_HAN' | 'TIEN_NUOC_VUOT_GIOI_HAN',
   errorLabelLimit: string,
   val: number | null | undefined,
-  oldReading: number | null,
+  oldReading: number,
   latestReading: number | null,
   donGia: Prisma.Decimal,
 ): void {
@@ -103,10 +104,7 @@ function validateFinalMeterReading(
       `Vui lòng nhập chỉ số ${labelLower} cuối kỳ khi trả phòng.`,
     );
   }
-  const minVal =
-    oldReading === null && latestReading === null
-      ? 0
-      : Math.max(oldReading ?? 0, latestReading ?? 0);
+  const minVal = Math.max(oldReading, latestReading ?? 0);
   if (val < minVal) {
     throw new AppError(
       400,
@@ -114,7 +112,7 @@ function validateFinalMeterReading(
       `Chỉ số ${labelLower} cuối kỳ (${val}) không được nhỏ hơn chỉ số gần nhất (${minVal}).`,
     );
   }
-  const consumed = val - (oldReading ?? val);
+  const consumed = val - oldReading;
   if (consumed * toVnd(donGia) > 999_999_999_999) {
     throw new AppError(
       400,
@@ -140,6 +138,18 @@ async function lockContractRowInTx(
   tx: DbClient,
   maHopDong: number,
 ): Promise<LockedContractMeta> {
+  // Khóa PHONG trước HOPDONG theo thứ tự toàn cục (tránh deadlock với adjustRentBatch / publishPhieu)
+  const ref = await tx.hopDong.findUnique({
+    where: { maHopDong },
+    select: { maPhong: true },
+  });
+  if (!ref) {
+    throw new AppError(404, 'KHONG_TIM_THAY_HOP_DONG', 'Không tìm thấy hợp đồng.');
+  }
+  await tx.$queryRaw`
+    SELECT maPhong FROM PHONG WHERE maPhong = ${ref.maPhong} FOR UPDATE
+  `;
+
   const rows = await tx.$queryRaw<LockedContractMeta[]>`
     SELECT hd.maHopDong, hd.maPhong, p.maNhaTro, p.tenPhong, nt.maTaiKhoan AS chuSoHuu,
            hd.trangThai, hd.ngayBatDau, hd.ngayDuKienTra, hd.ngayChamDut
@@ -902,6 +912,13 @@ export async function createThanhLyDraft(
     const latestContractMeters = await resolveLatestContractMetersInTx(tx, hd);
 
     if (billable.dienDv) {
+      if (oldDien === null) {
+        throw new AppError(
+          400,
+          'THIEU_CHI_SO_BAN_DAU',
+          'Hợp đồng chưa có chỉ số điện ban đầu để tính tiêu thụ trả phòng. Vui lòng cập nhật chỉ số ban đầu trên hợp đồng trước khi lập thanh lý.',
+        );
+      }
       validateFinalMeterReading(
         'điện',
         'TIEN_DIEN_VUOT_GIOI_HAN',
@@ -914,6 +931,13 @@ export async function createThanhLyDraft(
     }
 
     if (billable.nuocDv) {
+      if (oldNuoc === null) {
+        throw new AppError(
+          400,
+          'THIEU_CHI_SO_BAN_DAU',
+          'Hợp đồng chưa có chỉ số nước ban đầu để tính tiêu thụ trả phòng. Vui lòng cập nhật chỉ số ban đầu trên hợp đồng trước khi lập thanh lý.',
+        );
+      }
       validateFinalMeterReading(
         'nước',
         'TIEN_NUOC_VUOT_GIOI_HAN',
@@ -1029,9 +1053,9 @@ export async function createThanhLyDraft(
       });
     }
 
-    if (billable.dienDv && traPhongChiSo) {
+    if (billable.dienDv && oldDien !== null && traPhongChiSo) {
       const finalVal = input.chiSoDienCuoi!;
-      const oldVal = oldDien ?? finalVal;
+      const oldVal = oldDien;
       const consumed = finalVal - oldVal;
       const unitPrice = toVnd(billable.dienDv.donGia);
       await tx.chiTietPhieu.create({
@@ -1050,9 +1074,9 @@ export async function createThanhLyDraft(
       });
     }
 
-    if (billable.nuocDv && traPhongChiSo) {
+    if (billable.nuocDv && oldNuoc !== null && traPhongChiSo) {
       const finalVal = input.chiSoNuocCuoi!;
-      const oldVal = oldNuoc ?? finalVal;
+      const oldVal = oldNuoc;
       const consumed = finalVal - oldVal;
       const unitPrice = toVnd(billable.nuocDv.donGia);
       await tx.chiTietPhieu.create({
@@ -1071,8 +1095,9 @@ export async function createThanhLyDraft(
       });
     }
 
-    for (const sc of billable.incidents) {
-      const cost = toVnd(sc.chiPhi!);
+    const lockedIncidents = await lockUnbilledTenantIncidentsInTx(tx, maHopDong);
+    for (const sc of lockedIncidents) {
+      const cost = toVnd(sc.chiPhi);
       await tx.chiTietPhieu.create({
         data: {
           maPhieu: phieu.maPhieu,

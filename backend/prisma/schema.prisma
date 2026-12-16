@@ -334,7 +334,7 @@ model ChiSoDienNuoc {
   nguoiGui     TaiKhoan?      @relation(fields: [maNguoiGui], references: [maTaiKhoan], onDelete: Restrict)
   chiTietPhieu ChiTietPhieu[]
 
-  @@unique([maPhong, kyThang])
+  @@unique([maPhong, maHopDong, kyThang])
   @@index([maPhong, ngayGhi, maChiSo])
   @@index([trangThai, kyThang])
   @@map("CHISODIENNUOC")

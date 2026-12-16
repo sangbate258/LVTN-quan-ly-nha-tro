@@ -5,7 +5,7 @@ import {
   TrangThaiDoiChieu,
   TrangThaiPhieuBaoPhi,
   TrangThaiThanhToan,
-  extractMaPhieuFromContent,
+  extractAllMaPhieuFromContent,
   formatMaThamChieu,
   formatTenPhongDisplay,
 } from '@lvtn/shared';
@@ -51,6 +51,7 @@ interface ParsedWebhookPayload {
   soTien: number;
   thoiDiemGiaoDich: Date;
   noiDungDayDu: string;
+  noiDungTimMa: string;
   noiDungLuu: string;
 }
 
@@ -92,8 +93,11 @@ function parseWebhookBody(rawBody: unknown, now: Date): ParsedWebhookPayload {
     throw new AppError(400, 'SO_TIEN_KHONG_HOP_LE', 'Số tiền giao dịch phải là số nguyên dương.');
   }
 
-  const rawContent = body.noiDungChuyenKhoan ?? body.content ?? body.description ?? '';
-  const noiDungDayDu = typeof rawContent === 'string' ? rawContent.trim() : String(rawContent).trim();
+  const contentCandidates = [body.noiDungChuyenKhoan, body.content, body.description]
+    .map((v) => (v === undefined || v === null ? '' : String(v).trim()))
+    .filter((s) => s.length > 0);
+  const noiDungDayDu = contentCandidates[0] ?? '';
+  const noiDungTimMa = contentCandidates.join(' ');
   const noiDungLuu = (noiDungDayDu || '(Không có nội dung)').slice(0, 255);
 
   const rawDate = body.thoiDiemGiaoDich ?? body.transactionDate;
@@ -104,6 +108,7 @@ function parseWebhookBody(rawBody: unknown, now: Date): ParsedWebhookPayload {
     soTien: amount,
     thoiDiemGiaoDich: parsedDate ?? now,
     noiDungDayDu,
+    noiDungTimMa,
     noiDungLuu,
   };
 }
@@ -151,8 +156,8 @@ export async function handleBankWebhook(
   }
 
   const parsed = parseWebhookBody(rawBody, now);
-  const extractedMaPhieu = extractMaPhieuFromContent(parsed.noiDungDayDu);
-  if (extractedMaPhieu === null) {
+  const extractedIds = extractAllMaPhieuFromContent(parsed.noiDungTimMa);
+  if (extractedIds.length === 0) {
     return {
       ok: true,
       success: true,
@@ -176,6 +181,61 @@ export async function handleBankWebhook(
 
   try {
     return await prisma.$transaction(async (tx) => {
+      if (extractedIds.length >= 2) {
+        const matchedInv = await tx.phieuBaoPhi.findFirst({
+          where: {
+            maPhieu: { in: extractedIds },
+            hopDong: { phong: { nhaTro: { maTaiKhoan } } },
+          },
+          orderBy: { maPhieu: 'asc' },
+          select: {
+            maPhieu: true,
+            hopDong: { select: { phong: { select: { maNhaTro: true } } } },
+          },
+        });
+        const fallbackHouse = matchedInv
+          ? null
+          : await tx.nhaTro.findFirst({
+              where: { maTaiKhoan },
+              orderBy: { maNhaTro: 'asc' },
+              select: { maNhaTro: true },
+            });
+        const maNhaTroForNotif = matchedInv?.hopDong.phong.maNhaTro ?? fallbackHouse?.maNhaTro ?? null;
+        const maListText = extractedIds.map(formatMaThamChieu).join(', ');
+        const lyDo = `Nội dung chuyển khoản chứa nhiều mã tham chiếu phiếu (${maListText}). Vui lòng đối chiếu thủ công.`;
+        const created = await tx.giaoDichNganHang.create({
+          data: {
+            maTaiKhoan,
+            maGiaoDichNganHang: parsed.maGiaoDichNganHang,
+            soTien: parsed.soTien,
+            thoiDiemGiaoDich: parsed.thoiDiemGiaoDich,
+            noiDungChuyenKhoan: parsed.noiDungLuu,
+            trangThaiDoiChieu: TrangThaiDoiChieu.CAN_DOI_CHIEU,
+            lyDo: lyDo.slice(0, 255),
+          },
+        });
+
+        if (maNhaTroForNotif !== null) {
+          await createNotificationInTx(tx, {
+            maNhaTro: maNhaTroForNotif,
+            loaiThongBao: LoaiThongBao.THANH_TOAN,
+            tieuDe: 'Giao dịch ngân hàng cần đối chiếu',
+            noiDung: `Nhận ${formatVndPlain(parsed.soTien)} có nhiều mã phiếu (${maListText}). Vui lòng đối chiếu thủ công.`,
+            maDoiTuong: matchedInv?.maPhieu ?? null,
+            recipientAccountIds: [maTaiKhoan],
+          });
+        }
+
+        return {
+          ok: true,
+          success: true,
+          maGiaoDich: created.maGiaoDich,
+          trangThaiDoiChieu: created.trangThaiDoiChieu,
+          maThanhToan: null,
+        };
+      }
+
+      const extractedMaPhieu = extractedIds[0]!;
       // Khóa bản ghi PHIEUBAOPHI làm truy vấn đầu tiên trong transaction để tuần tự với xác nhận tay
       const locked = await tx.$queryRaw<
         Array<{

@@ -737,6 +737,7 @@ export async function getReconcileSuggestions(maGiaoDich: number, landlordId: nu
       where: {
         hinhThuc: HinhThucThanhToan.CHUYEN_KHOAN,
         trangThai: TrangThaiThanhToan.DA_XAC_NHAN,
+        soTien: txRow.soTien,
         giaoDichNganHang: { is: null },
         phieuBaoPhi: {
           trangThai: { not: TrangThaiPhieuBaoPhi.DA_BO },
@@ -908,9 +909,10 @@ export async function reconcileBankTransaction(
           maThanhToan: number;
           hinhThuc: string;
           trangThai: string;
+          soTien: Prisma.Decimal;
           chuSoHuu: number;
         }>
-      >`SELECT tt.maThanhToan, tt.hinhThuc, tt.trangThai, nt.maTaiKhoan AS chuSoHuu
+      >`SELECT tt.maThanhToan, tt.hinhThuc, tt.trangThai, tt.soTien, nt.maTaiKhoan AS chuSoHuu
         FROM THANHTOAN tt
         INNER JOIN PHIEUBAOPHI pbp ON pbp.maPhieu = tt.maPhieu
         INNER JOIN HOPDONG hd ON hd.maHopDong = pbp.maHopDong
@@ -934,6 +936,13 @@ export async function reconcileBankTransaction(
           400,
           'THANH_TOAN_KHONG_HOP_LE',
           'Chỉ được khớp với khoản chuyển khoản ở trạng thái Đã xác nhận.',
+        );
+      }
+      if (toVnd(ttRow.soTien) !== toVnd(gd.soTien)) {
+        throw new AppError(
+          400,
+          'SO_TIEN_KHONG_KHOP',
+          `Số tiền khoản thanh toán (${formatVndPlain(toVnd(ttRow.soTien))}) không khớp với số tiền giao dịch ngân hàng (${formatVndPlain(toVnd(gd.soTien))}).`,
         );
       }
 

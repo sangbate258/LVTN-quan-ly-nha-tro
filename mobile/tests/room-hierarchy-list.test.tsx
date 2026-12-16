@@ -316,4 +316,46 @@ describe('Hierarchical SCR-20 Room list & filters', () => {
     });
     expect(screen.getByText('Đã xóa Dãy B · Tầng 1 (1 phòng).')).toBeTruthy();
   });
+
+  test('P0-1: mở Quản lý dãy khi đang lọc trạng thái vẫn tải đủ phòng chưa lọc để chặn xóa dãy còn phòng thuê', async () => {
+    mockListPhong.mockImplementation(
+      async (_request: unknown, _houseId: number, params?: { trangThai?: TrangThaiPhong }) => {
+        if (params?.trangThai === TrangThaiPhong.TRONG) {
+          return {
+            ...MULTI_FLOOR_ROOMS,
+            danhSach: MULTI_FLOOR_ROOMS.danhSach.filter(
+              (room) => room.trangThai === TrangThaiPhong.TRONG,
+            ),
+          };
+        }
+        return MULTI_FLOOR_ROOMS;
+      },
+    );
+
+    await render(<RoomsScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Trống (3)')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('Trống (3)'));
+    await fireEvent.press(screen.getByText('Dãy A'));
+    await waitFor(() => {
+      expect(screen.getByText('Quản lý "Dãy A"')).toBeTruthy();
+    });
+
+    mockListPhong.mockClear();
+    await fireEvent.press(screen.getByText('Quản lý "Dãy A"'));
+
+    await waitFor(() => {
+      expect(mockListPhong).toHaveBeenCalledWith(mockRequest, 20, {});
+      expect(screen.getByText('Đổi tên dãy')).toBeTruthy();
+    });
+
+    expect(
+      screen.getByText('Không thể xóa dãy "Dãy A" vì còn 1 phòng đang thuê hoặc giữ chỗ.'),
+    ).toBeTruthy();
+    expect(screen.getByText('Xóa dãy "Dãy A" (2 phòng)')).toBeTruthy();
+    expect(screen.queryByText('Xóa dãy "Dãy A" (1 phòng)')).toBeNull();
+  });
 });

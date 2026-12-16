@@ -2,17 +2,30 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import {
   AndroidImportance,
+  addNotificationResponseReceivedListener,
   getExpoPushTokenAsync,
+  getLastNotificationResponseAsync,
   getPermissionsAsync,
   requestPermissionsAsync,
   setNotificationChannelAsync,
   setNotificationHandler,
+  type NotificationResponse,
 } from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import type { RequestFn } from '@/lib/property-api';
 
 let handlerConfigured = false;
+let lastRegisteredPushToken: string | null = null;
+const handledNotificationIds = new Set<string>();
+
+export function getLastRegisteredPushToken(): string | null {
+  return lastRegisteredPushToken;
+}
+
+export function clearLastRegisteredPushToken(): void {
+  lastRegisteredPushToken = null;
+}
 
 function ensureNotificationHandler() {
   if (handlerConfigured || Platform.OS === 'web') return;
@@ -69,14 +82,51 @@ export async function registerDevicePushToken(request: RequestFn): Promise<strin
       return null;
     }
 
-    await request(
+    const ok = await request(
       '/api/account/device-token',
       { maThietBiNhanThongBao: token },
       'PATCH',
-    ).catch(() => undefined);
+    )
+      .then(() => true)
+      .catch(() => false);
+    if (ok) {
+      lastRegisteredPushToken = token;
+    }
 
-    return token;
+    return ok ? token : null;
   } catch {
     return null;
   }
+}
+
+export function subscribeNotificationResponses(
+  onResponse: (data: unknown, identifier: string) => void,
+): () => void {
+  if (Platform.OS === 'web') {
+    return () => undefined;
+  }
+
+  ensureNotificationHandler();
+  let active = true;
+
+  function dispatch(response: NotificationResponse | null) {
+    if (!active || !response) return;
+    const id = response.notification.request.identifier;
+    if (!id || handledNotificationIds.has(id)) return;
+    if (handledNotificationIds.size >= 200) {
+      handledNotificationIds.clear();
+    }
+    handledNotificationIds.add(id);
+    onResponse(response.notification.request.content.data, id);
+  }
+
+  void getLastNotificationResponseAsync()
+    .then(dispatch)
+    .catch(() => undefined);
+
+  const sub = addNotificationResponseReceivedListener(dispatch);
+  return () => {
+    active = false;
+    sub.remove();
+  };
 }

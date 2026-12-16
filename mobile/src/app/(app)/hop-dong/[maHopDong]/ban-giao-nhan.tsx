@@ -16,6 +16,7 @@ import {
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { safeBack } from '@/lib/navigation';
 import {
   getHopDongDetail,
   updateBanGiaoNhan,
@@ -111,7 +112,11 @@ export default function BanGiaoNhanScreen() {
           tone="warning"
           message="Hợp đồng đã thanh lý nên không thể chỉnh sửa biên bản bàn giao nhận phòng."
         />
-        <Button title="Quay lại" secondary onPress={() => router.back()} />
+        <Button
+          title="Quay lại"
+          secondary
+          onPress={() => safeBack(router, invalidId ? '/phong' : `/hop-dong/${maHopDong}`)}
+        />
       </Screen>
     );
   }
@@ -123,8 +128,8 @@ export default function BanGiaoNhanScreen() {
       <BanGiaoForm
         key={`${contract.maHopDong}-${contract.ngayCapNhat}`}
         contract={contract}
-        onCancel={() => router.back()}
-        onSaved={() => router.back()}
+        onCancel={() => safeBack(router, `/hop-dong/${maHopDong}`)}
+        onSaved={() => safeBack(router, `/hop-dong/${maHopDong}`)}
       />
     </Screen>
   );

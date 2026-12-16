@@ -1,4 +1,5 @@
 // SCR-12
+import { SymbolView } from 'expo-symbols';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -31,9 +32,23 @@ export function HouseSwitcherDrawer({
       <SafeAreaView style={styles.overlay}>
         <View style={styles.backdropRow}>
           <View accessibilityViewIsModal style={styles.drawer}>
-            <Text accessibilityRole="header" style={styles.title}>
-              Chọn nhà trọ đang làm việc
-            </Text>
+            <View style={styles.headerRow}>
+              <Text accessibilityRole="header" style={styles.title}>
+                Chọn nhà trọ đang làm việc
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đóng bộ chọn nhà trọ"
+                onPress={onClose}
+                style={({ pressed }) => [styles.closeBtn, pressed && styles.itemPressed]}
+              >
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={18}
+                  tintColor={color.text}
+                />
+              </Pressable>
+            </View>
             <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
               {houses.map((house) => {
                 const active = house.maNhaTro === selectedHouseId;
@@ -70,10 +85,12 @@ export function HouseSwitcherDrawer({
                 );
               })}
             </ScrollView>
-            {onManageHouses ? (
-              <Button title="Quản lý & thêm nhà trọ" onPress={openManageHouses} />
-            ) : null}
-            <Button title="Đóng" secondary onPress={onClose} />
+            <View style={styles.footerWrap}>
+              {onManageHouses ? (
+                <Button title="Quản lý & thêm nhà trọ" onPress={openManageHouses} />
+              ) : null}
+              <Button title="Đóng" secondary onPress={onClose} />
+            </View>
           </View>
           <Pressable
             accessibilityLabel="Đóng bộ chọn nhà trọ"
@@ -86,7 +103,7 @@ export function HouseSwitcherDrawer({
   );
 }
 
-const { color, font, space, touch, shadow } = theme;
+const { color, font, radius, space, touch, shadow } = theme;
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
@@ -102,23 +119,42 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
     padding: space.large,
     gap: space.medium,
+    borderTopRightRadius: radius.xl,
+    borderBottomRightRadius: radius.xl,
     borderRightWidth: 1,
     borderRightColor: color.border,
     ...shadow.modal,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.small,
   },
   backdrop: {
     flex: 1,
   },
   title: {
+    flex: 1,
     fontSize: 22,
     fontWeight: '700',
     color: color.text,
   },
+  closeBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: color.segmentBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   list: {
-    flexGrow: 0,
-    maxHeight: 380,
+    flex: 1,
   },
   listContent: {
+    gap: space.small,
+  },
+  footerWrap: {
     gap: space.small,
   },
   item: {

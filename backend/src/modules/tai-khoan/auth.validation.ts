@@ -1,13 +1,7 @@
 import { z } from 'zod';
-import { AUTH_LIMITS, VaiTro } from '@lvtn/shared';
+import { AUTH_LIMITS, VaiTro, normalizeMemberPhone } from '@lvtn/shared';
 
-export function normalizePhone(raw: string): string {
-  const cleaned = raw.trim().replace(/[\s.-]/g, '');
-  if (cleaned.startsWith('+84')) {
-    return `0${cleaned.slice(3)}`;
-  }
-  return cleaned;
-}
+export const normalizePhone = normalizeMemberPhone;
 
 export const phoneSchema = z
   .string({ error: 'Vui lòng nhập số điện thoại.' })
@@ -83,6 +77,13 @@ export const switchRoleSchema = z.object({
 export const refreshSchema = z.object({
   refreshToken: z.string({ error: 'Thiếu mã làm mới phiên.' }).min(1, 'Thiếu mã làm mới phiên.'),
 });
+
+export const logoutSchema = z
+  .object({
+    maThietBiNhanThongBao: z.string().trim().min(1).max(255).optional(),
+  })
+  .optional()
+  .default({});
 
 export const forgotPasswordRequestOtpSchema = z.object({
   soDienThoai: phoneSchema,

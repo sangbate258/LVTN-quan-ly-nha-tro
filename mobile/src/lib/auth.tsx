@@ -3,7 +3,7 @@ import { createContext, type Dispatch, type PropsWithChildren, type SetStateActi
 import { createSessionClient, errorMessage, isApiError, type LoginResult, type OtpRequired, type Session } from './api';
 import { persistSession, readRefreshToken } from './auth-storage';
 import { installNativeImageUploader } from './native-upload';
-import { registerDevicePushToken } from './push-notifications';
+import { clearLastRegisteredPushToken, getLastRegisteredPushToken, registerDevicePushToken } from './push-notifications';
 
 installNativeImageUploader();
 
@@ -119,7 +119,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       },
       signOut: async () => {
         setPendingFirstHouseOnboarding(false);
-        await client.signOut();
+        const deviceToken = getLastRegisteredPushToken();
+        clearLastRegisteredPushToken();
+        await client.signOut(deviceToken);
       },
       pendingFirstHouseOnboarding,
       clearFirstHouseOnboarding,

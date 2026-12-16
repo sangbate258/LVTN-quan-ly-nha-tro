@@ -29,6 +29,7 @@ import {
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatKyThangVi } from '@/lib/billing-api';
+import { safeBack } from '@/lib/navigation';
 import {
   formatTenPhongDisplay,
   formatVnd,
@@ -292,7 +293,11 @@ export default function ThanhLyContractScreen() {
               onPress={() => router.replace(`/thu-phi/phieu/${prep.coPhieuThanhLy!.maPhieu}`)}
             />
           ) : (
-            <Button title="Quay lại chi tiết hợp đồng" secondary onPress={() => router.back()} />
+            <Button
+              title="Quay lại chi tiết hợp đồng"
+              secondary
+              onPress={() => safeBack(router, invalidId ? '/phong' : `/hop-dong/${maHopDong}`)}
+            />
           )}
         </View>
       ) : (

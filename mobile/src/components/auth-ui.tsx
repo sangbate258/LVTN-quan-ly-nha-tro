@@ -126,11 +126,8 @@ export function Screen({
 
   useScrollFocusedInputIntoView(scrollRef, contentRef, scrollYRef, scrollable);
 
-  const keyboardBehavior = Platform.OS === 'web' ? undefined : 'padding';
-  const keyboardVerticalOffset =
-    Platform.OS === 'web' || safeTop
-      ? 0
-      : insets.top + (Platform.OS === 'ios' ? 44 : 56);
+  const keyboardBehavior = Platform.OS === 'ios' ? 'padding' : undefined;
+  const keyboardVerticalOffset = Platform.OS === 'ios' && !safeTop ? insets.top + 44 : 0;
   useEffect(() => {
     onDismissRef.current = onDismissStatus;
   }, [onDismissStatus]);
@@ -531,6 +528,7 @@ export function DialogModal({
   fixedLayout = false,
   wrapHost,
   dialogStyle,
+  footer,
   children,
 }: PropsWithChildren<{
   visible?: boolean;
@@ -542,6 +540,7 @@ export function DialogModal({
   fixedLayout?: boolean;
   wrapHost?: (inner: ReactNode) => ReactNode;
   dialogStyle?: StyleProp<ViewStyle>;
+  footer?: ReactNode;
 }>) {
   const dialogScrollRef = useRef<ScrollViewInstance | null>(null);
   const dialogCardRef = useRef<ViewInstance | null>(null);
@@ -550,10 +549,37 @@ export function DialogModal({
     dialogScrollRef,
     dialogCardRef,
     dialogScrollYRef,
-    visible && scrollable && avoidKeyboard,
+    visible && (scrollable || Boolean(footer)) && avoidKeyboard,
   );
 
-  const card = (
+  const card = footer ? (
+    <View
+      ref={dialogCardRef}
+      accessibilityViewIsModal
+      style={[
+        styles.dialogCard,
+        styles.dialogCardWithFooter,
+        { maxWidth },
+        dialogStyle,
+      ]}
+    >
+      <ScrollView
+        ref={dialogScrollRef}
+        style={styles.dialogFooterBodyScroll}
+        contentContainerStyle={styles.dialogFooterBodyContent}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        nestedScrollEnabled
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          dialogScrollYRef.current = e.nativeEvent.contentOffset.y;
+        }}
+      >
+        {children}
+      </ScrollView>
+      <View style={styles.dialogFooter}>{footer}</View>
+    </View>
+  ) : (
     <View
       ref={dialogCardRef}
       accessibilityViewIsModal
@@ -568,7 +594,9 @@ export function DialogModal({
     </View>
   );
 
-  const innerBody = scrollable ? (
+  const innerBody = footer || !scrollable ? (
+    <View style={styles.dialogFixedCenter}>{card}</View>
+  ) : (
     <ScrollView
       ref={dialogScrollRef}
       contentContainerStyle={styles.dialogCenter}
@@ -581,8 +609,6 @@ export function DialogModal({
     >
       {card}
     </ScrollView>
-  ) : (
-    <View style={styles.dialogFixedCenter}>{card}</View>
   );
 
   const keyboardWrapped =
@@ -864,5 +890,22 @@ const styles = StyleSheet.create({
   },
   dialogCardFixed: {
     maxHeight: '90%',
+  },
+  dialogCardWithFooter: {
+    maxHeight: '88%',
+    paddingBottom: space.medium,
+  },
+  dialogFooterBodyScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  dialogFooterBodyContent: {
+    gap: space.medium,
+  },
+  dialogFooter: {
+    borderTopWidth: 1,
+    borderTopColor: color.divider,
+    paddingTop: space.md,
+    gap: space.small,
   },
 });

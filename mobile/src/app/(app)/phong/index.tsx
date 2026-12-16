@@ -220,26 +220,37 @@ export default function RoomsScreen() {
   const matchedParamTrangThai = Object.values(TrangThaiPhong).find(
     (v) => v === rawParamTrangThai,
   );
+  const lastConsumedParamRef = useRef(rawParamTrangThai);
 
   const [filterState, setFilterState] = useState<{
     houseId: number | null;
-    paramKey: string;
     trangThai: TrangThaiPhong | undefined;
     khuDay: string | undefined;
     tuKhoa: string;
   }>({
     houseId: selectedHouseId,
-    paramKey: rawParamTrangThai,
     trangThai: matchedParamTrangThai,
     khuDay: undefined,
     tuKhoa: '',
   });
 
+  useEffect(() => {
+    if (rawParamTrangThai === lastConsumedParamRef.current) return;
+    lastConsumedParamRef.current = rawParamTrangThai;
+    if (!rawParamTrangThai) return;
+    setFilterState((prev) => {
+      const sameHouse = prev.houseId === selectedHouseId;
+      return {
+        houseId: selectedHouseId,
+        trangThai: matchedParamTrangThai,
+        khuDay: sameHouse ? prev.khuDay : undefined,
+        tuKhoa: sameHouse ? prev.tuKhoa : '',
+      };
+    });
+  }, [matchedParamTrangThai, rawParamTrangThai, selectedHouseId]);
+
   const isSameFilterHouse = filterState.houseId === selectedHouseId;
-  const trangThaiFilter =
-    isSameFilterHouse && filterState.paramKey === rawParamTrangThai
-      ? filterState.trangThai
-      : matchedParamTrangThai;
+  const trangThaiFilter = isSameFilterHouse ? filterState.trangThai : matchedParamTrangThai;
   const khuDayFilter = isSameFilterHouse ? filterState.khuDay : undefined;
   const tuKhoa = isSameFilterHouse ? filterState.tuKhoa : '';
 
@@ -274,12 +285,17 @@ export default function RoomsScreen() {
   });
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
   const [deletingBatch, setDeletingBatch] = useState(false);
-  const [zoneModalContext, setZoneModalContext] = useState<{
+  const [zoneModalState, setZoneModalState] = useState<{
+    houseId: number;
     day: string;
     tab: 'day' | 'floor';
     floor: string | null;
+    rooms: PhongDto[];
+    days: string[];
   } | null>(null);
   const reqIdRef = useRef(0);
+  const openingZoneModalRef = useRef(false);
+  const deletingBatchRef = useRef(false);
 
   const isSameSelectionHouse = selectionState.houseId === selectedHouseId;
   const selectionMode = isSameSelectionHouse && selectionState.active;
@@ -369,7 +385,7 @@ export default function RoomsScreen() {
       !selectionMode &&
       !confirmBatchOpen &&
       !deletingBatch &&
-      zoneModalContext === null,
+      zoneModalState === null,
   );
 
   function retry() {
@@ -427,7 +443,6 @@ export default function RoomsScreen() {
     );
     setFilterState({
       houseId: selectedHouseId,
-      paramKey: '',
       trangThai: undefined,
       khuDay: undefined,
       tuKhoa: '',
@@ -479,14 +494,8 @@ export default function RoomsScreen() {
   const hasAnyDeletableStats = (stats?.TRONG ?? 0) + (stats?.TAM_NGUNG ?? 0) > 0;
 
   const hierarchy = buildHierarchyFilters(currentData?.khuDayList ?? [], khuDayFilter);
-  const sampleRoomsByDay: Record<string, string[]> = {};
-  for (const r of visibleRooms) {
-    const day = parseKhuDay(r.khuDay).day;
-    if (!day) continue;
-    const bucket = sampleRoomsByDay[day];
-    if (bucket) bucket.push(r.tenPhong);
-    else sampleRoomsByDay[day] = [r.tenPhong];
-  }
+  const activeZoneModal =
+    zoneModalState && zoneModalState.houseId === activeHouseId ? zoneModalState : null;
   const activeParsedFilter = khuDayFilter ? parseKhuDay(khuDayFilter) : null;
   const visibleStatusChips = (
     [
@@ -507,6 +516,39 @@ export default function RoomsScreen() {
     new Set(collapsedZones),
     selectionMode,
   );
+
+  async function openZoneModal(ctx: {
+    day: string;
+    tab: 'day' | 'floor';
+    floor: string | null;
+  }) {
+    if (!hasFilters && currentData) {
+      setZoneModalState({
+        houseId: activeHouseId,
+        ...ctx,
+        rooms: currentData.danhSach,
+        days: hierarchy.days,
+      });
+      return;
+    }
+    if (openingZoneModalRef.current) return;
+    openingZoneModalRef.current = true;
+    const targetHouseId = activeHouseId;
+    setError('');
+    try {
+      const full = await listPhong(request, targetHouseId, {});
+      setZoneModalState({
+        houseId: targetHouseId,
+        ...ctx,
+        rooms: full.danhSach,
+        days: buildHierarchyFilters(full.khuDayList, undefined).days,
+      });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      openingZoneModalRef.current = false;
+    }
+  }
 
   function toggleZoneCollapse(zoneKey: string) {
     if (selectionMode) return;
@@ -620,7 +662,8 @@ export default function RoomsScreen() {
   }
 
   async function handleConfirmBatchDelete() {
-    if (deletingBatch || selectedRooms.length === 0) return;
+    if (deletingBatchRef.current || deletingBatch || selectedRooms.length === 0) return;
+    deletingBatchRef.current = true;
     const targetIds = selectedRooms.map((r) => r.maPhong);
     setDeletingBatch(true);
     try {
@@ -647,6 +690,7 @@ export default function RoomsScreen() {
       }));
       retry();
     } finally {
+      deletingBatchRef.current = false;
       setDeletingBatch(false);
     }
   }
@@ -659,6 +703,8 @@ export default function RoomsScreen() {
             {stats ? (
               <Text style={styles.houseCount}>
                 {stats.tongSo} phòng · {stats.DANG_THUE} đang thuê · {stats.TRONG} trống
+                {stats.DA_GIU_CHO > 0 ? ` · ${stats.DA_GIU_CHO} giữ chỗ` : ''}
+                {stats.TAM_NGUNG > 0 ? ` · ${stats.TAM_NGUNG} tạm ngừng` : ''}
               </Text>
             ) : null}
           </View>
@@ -708,7 +754,6 @@ export default function RoomsScreen() {
               onChangeText={(text) =>
                 setFilterState({
                   houseId: selectedHouseId,
-                  paramKey: rawParamTrangThai,
                   trangThai: trangThaiFilter,
                   khuDay: khuDayFilter,
                   tuKhoa: text,
@@ -724,7 +769,6 @@ export default function RoomsScreen() {
                 onPress={() => {
                   setFilterState({
                     houseId: selectedHouseId,
-                    paramKey: rawParamTrangThai,
                     trangThai: trangThaiFilter,
                     khuDay: khuDayFilter,
                     tuKhoa: '',
@@ -756,7 +800,6 @@ export default function RoomsScreen() {
                 }
                 setFilterState({
                   houseId: selectedHouseId,
-                  paramKey: '',
                   trangThai: undefined,
                   khuDay: khuDayFilter,
                   tuKhoa,
@@ -774,7 +817,6 @@ export default function RoomsScreen() {
                   }
                   setFilterState({
                     houseId: selectedHouseId,
-                    paramKey: '',
                     trangThai: trangThaiFilter === status ? undefined : status,
                     khuDay: khuDayFilter,
                     tuKhoa,
@@ -796,7 +838,6 @@ export default function RoomsScreen() {
                 onPress={() =>
                   setFilterState({
                     houseId: selectedHouseId,
-                    paramKey: rawParamTrangThai,
                     trangThai: trangThaiFilter,
                     khuDay: undefined,
                     tuKhoa,
@@ -811,7 +852,6 @@ export default function RoomsScreen() {
                   onPress={() =>
                     setFilterState({
                       houseId: selectedHouseId,
-                      paramKey: rawParamTrangThai,
                       trangThai: trangThaiFilter,
                       khuDay:
                         hierarchy.selectedDay === day && khuDayFilter === day ? undefined : day,
@@ -839,7 +879,6 @@ export default function RoomsScreen() {
                 onPress={() =>
                   setFilterState({
                     houseId: selectedHouseId,
-                    paramKey: rawParamTrangThai,
                     trangThai: trangThaiFilter,
                     khuDay: hierarchy.days.length <= 1 ? undefined : hierarchy.selectedDay,
                     tuKhoa,
@@ -856,7 +895,6 @@ export default function RoomsScreen() {
                       hierarchy.days.length <= 1 ? undefined : hierarchy.selectedDay;
                     setFilterState({
                       houseId: selectedHouseId,
-                      paramKey: rawParamTrangThai,
                       trangThai: trangThaiFilter,
                       khuDay: khuDayFilter === floor.value ? fallbackZone : floor.value,
                       tuKhoa,
@@ -878,7 +916,7 @@ export default function RoomsScreen() {
                       activeParsedFilter && activeParsedFilter.day === targetDay
                         ? activeParsedFilter.tang
                         : null;
-                    setZoneModalContext({
+                    void openZoneModal({
                       day: targetDay,
                       tab: targetFloor ? 'floor' : 'day',
                       floor: targetFloor,
@@ -1062,7 +1100,7 @@ export default function RoomsScreen() {
                     accessibilityLabel={`Quản lý ${item.title}`}
                     hitSlop={6}
                     onPress={() => {
-                      setZoneModalContext({
+                      void openZoneModal({
                         day: parsedGroup.day,
                         tab: parsedGroup.tang ? 'floor' : 'day',
                         floor: parsedGroup.tang,
@@ -1182,18 +1220,28 @@ export default function RoomsScreen() {
         }}
       />
 
-      {zoneModalContext !== null && hierarchy.days.length > 0 ? (
+      {activeZoneModal !== null && activeZoneModal.days.length > 0 ? (
         <RenameDayModal
           maNhaTro={activeHouseId}
-          days={hierarchy.days}
-          initialDay={zoneModalContext.day}
-          initialTab={zoneModalContext.tab}
-          initialFloor={zoneModalContext.floor}
-          rooms={visibleRooms}
-          sampleRoomsByDay={sampleRoomsByDay}
-          onCancel={() => setZoneModalContext(null)}
+          days={activeZoneModal.days}
+          initialDay={activeZoneModal.day}
+          initialTab={activeZoneModal.tab}
+          initialFloor={activeZoneModal.floor}
+          rooms={activeZoneModal.rooms}
+          sampleRoomsByDay={(() => {
+            const samples: Record<string, string[]> = {};
+            for (const r of activeZoneModal.rooms) {
+              const day = parseKhuDay(r.khuDay).day;
+              if (!day) continue;
+              const bucket = samples[day];
+              if (bucket) bucket.push(r.tenPhong);
+              else samples[day] = [r.tenPhong];
+            }
+            return samples;
+          })()}
+          onCancel={() => setZoneModalState(null)}
           onSaved={(res) => {
-            setZoneModalContext(null);
+            setZoneModalState(null);
             setCollapsedZonesState((prev) => {
               if (prev.houseId !== activeHouseId) return prev;
               return {
@@ -1233,7 +1281,7 @@ export default function RoomsScreen() {
             }
           }}
           onFloorRenamed={(res) => {
-            setZoneModalContext(null);
+            setZoneModalState(null);
             const oldZone = `${res.tenDay}${KHU_DAY_TANG_SEPARATOR}${res.tenTangCu}`;
             const newZone = `${res.tenDay}${KHU_DAY_TANG_SEPARATOR}${res.tenTangMoi}`;
             setCollapsedZonesState((prev) => {
@@ -1259,7 +1307,7 @@ export default function RoomsScreen() {
             }
           }}
           onDeleted={(res) => {
-            setZoneModalContext(null);
+            setZoneModalState(null);
             const targetLabel =
               res.scope === 'floor' && res.floor
                 ? `${res.day} · ${res.floor}`
@@ -1374,8 +1422,8 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   searchClearBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
@@ -1416,9 +1464,9 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   groupManageBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1505,7 +1553,7 @@ const styles = StyleSheet.create({
     borderTopColor: color.divider,
   },
   renameDayBtn: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,

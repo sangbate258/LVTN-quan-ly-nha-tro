@@ -32,8 +32,9 @@ import {
 } from '@/components/property-ui';
 import { TenantAccountsModal } from '@/components/tenant-accounts-modal';
 import { useAuthAction } from '@/hooks/use-auth-action';
-import { ApiError, errorMessage } from '@/lib/api';
+import { errorMessage, isApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { safeBack } from '@/lib/navigation';
 import {
   addDaysIso,
   addMonthsIso,
@@ -158,7 +159,11 @@ export default function SuaHopDongScreen() {
     return (
       <Screen title="Cập nhật hợp đồng" hideTitle>
         <InfoBanner tone="warning" message="Hợp đồng đã thanh lý nên không thể chỉnh sửa." />
-        <Button title="Quay lại" secondary onPress={() => router.back()} />
+        <Button
+          title="Quay lại"
+          secondary
+          onPress={() => safeBack(router, invalidId ? '/phong' : `/hop-dong/${maHopDong}`)}
+        />
       </Screen>
     );
   }
@@ -171,8 +176,8 @@ export default function SuaHopDongScreen() {
         key={`${contract.maHopDong}-${contract.ngayCapNhat}`}
         contract={contract}
         houseServices={services}
-        onCancel={() => router.back()}
-        onSaved={() => router.back()}
+        onCancel={() => safeBack(router, `/hop-dong/${maHopDong}`)}
+        onSaved={() => safeBack(router, `/hop-dong/${maHopDong}`)}
       />
     </Screen>
   );
@@ -560,7 +565,7 @@ function SuaHopDongForm({
           onSaved();
         }
       } catch (err) {
-        if (err instanceof ApiError && err.code === 'CANH_BAO_VUOT_SO_NGUOI') {
+        if (isApiError(err) && err.code === 'CANH_BAO_VUOT_SO_NGUOI') {
           setOverCapDialog({ message: err.message, payload });
           return;
         }

@@ -229,6 +229,7 @@ export function NhaTroProvider({ children }: PropsWithChildren) {
   const selectHouse = useCallback(
     async (maNhaTro: number) => {
       if (!isLandlord || userId === null) return;
+      seqRef.current += 1;
       selectedIdRef.current = maNhaTro;
       setState((prev) => ({
         ...(prev.ownerId === userId ? prev : INITIAL_STATE),

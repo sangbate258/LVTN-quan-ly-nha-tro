@@ -9,6 +9,7 @@ import { Chip, ErrorRetryBox, InfoBanner, LoadingBox } from '@/components/proper
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { safeBack } from '@/lib/navigation';
 import {
   DEFAULT_KHU_DAY_SUGGESTIONS,
   getPhongDetail,
@@ -116,8 +117,8 @@ export default function EditPhongScreen() {
         room={room}
         existingKhuDays={existingKhuDays}
         existingRoomNames={existingRoomNames}
-        onCancel={() => router.back()}
-        onSaved={() => router.back()}
+        onCancel={() => safeBack(router, `/phong/${maPhong}`)}
+        onSaved={() => safeBack(router, `/phong/${maPhong}`)}
       />
     </Screen>
   );

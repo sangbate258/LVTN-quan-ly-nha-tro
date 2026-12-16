@@ -1,12 +1,13 @@
 import {
   BenChiuChiPhi,
+  LoaiPhieu,
   LoaiThongBao,
   TrangThaiHopDong,
   TrangThaiPhieuBaoPhi,
   TrangThaiSuCo,
   formatTenPhongDisplay,
 } from '@lvtn/shared';
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import { formatVndPlain, toVnd } from '../../lib/money.js';
 import { prisma, type DbClient } from '../../lib/prisma.js';
@@ -508,6 +509,17 @@ export async function updateSuCoAsLandlord(
           'Hợp đồng của sự cố đã thanh lý, không thể gán chi phí cho Khách thuê.',
         );
       }
+      const existingThanhLy = await tx.phieuBaoPhi.findFirst({
+        where: { maHopDong: existing.maHopDong, loaiPhieu: LoaiPhieu.THANH_LY },
+        select: { maPhieu: true },
+      });
+      if (existingThanhLy) {
+        throw new AppError(
+          409,
+          'DA_CO_PHIEU_THANH_LY',
+          'Hợp đồng đang có phiếu thanh lý, không thể gán chi phí sự cố cho Khách thuê. Vui lòng thêm dòng điều chỉnh trực tiếp trên phiếu thanh lý hoặc xóa nháp thanh lý trước.',
+        );
+      }
     }
 
     const updated = await tx.suCo.update({
@@ -561,7 +573,7 @@ export async function updateSuCoAsLandlord(
     }
 
     return serializeSuCo(updated, maTaiKhoan);
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }
 
 export async function cancelSuCoByCreator(
@@ -582,6 +594,16 @@ export async function cancelSuCoByCreator(
         403,
         'KHONG_CO_QUYEN',
         'Chỉ người đã tạo yêu cầu sự cố mới có quyền hủy.',
+      );
+    }
+    if (
+      row.phong.nhaTro.maTaiKhoan !== maTaiKhoan &&
+      row.hopDong?.trangThai !== TrangThaiHopDong.DANG_HIEU_LUC
+    ) {
+      throw new AppError(
+        409,
+        'HOP_DONG_DA_THANH_LY',
+        'Hợp đồng của sự cố đã thanh lý, không thể hủy sự cố cũ.',
       );
     }
     if (row.trangThai !== TrangThaiSuCo.MOI) {

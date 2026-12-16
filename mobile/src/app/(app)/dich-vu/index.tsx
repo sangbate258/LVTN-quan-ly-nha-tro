@@ -32,7 +32,9 @@ import {
 
 function formatAppliedRoomsSummary(rooms: DichVuRoomRefDto[]): string {
   if (rooms.length === 0) return 'Chưa áp dụng phòng đang thuê nào';
-  const preview = rooms.slice(0, 4).map((r) => formatTenPhongDisplay(r.tenPhong, true));
+  const preview = rooms
+    .slice(0, 4)
+    .map((r) => r.tenPhong.trim().replace(/^phòng\s+/i, ''));
   const extra = rooms.length > 4 ? ` +${rooms.length - 4}` : '';
   return `Áp dụng: ${rooms.length} phòng (${preview.join(', ')}${extra})`;
 }
@@ -265,7 +267,7 @@ export default function DichVuListScreen() {
                 <View style={styles.actionEditWrap}>
                   <Button
                     title="Sửa"
-                    variant="soft"
+                    secondary
                     compact
                     disabled={busy}
                     onPress={() => {
@@ -340,7 +342,8 @@ const styles = StyleSheet.create({
   price: {
     fontSize: 18,
     fontWeight: '700',
-    color: theme.color.primary,
+    color: theme.color.text,
+    fontVariant: ['tabular-nums'],
   },
   actionsRow: {
     flexDirection: 'row',

@@ -94,7 +94,7 @@ describe('AddDichVuScreen (SCR-18)', () => {
     await fireEvent.press(screen.getByText('Dịch vụ khác'));
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe'), 'Wifi');
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 100.000'), '100000');
-    await fireEvent.press(screen.getByText('+ Thêm dịch vụ khác'));
+    await fireEvent.press(screen.getByText('+ Thêm vào danh sách chờ lưu'));
 
     expect(screen.getByText('Dịch vụ sẽ lưu (3)')).toBeTruthy();
 
@@ -161,7 +161,7 @@ describe('AddDichVuScreen (SCR-18)', () => {
 
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe'), 'Rác');
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 100.000'), '30000');
-    await fireEvent.press(screen.getByText('+ Thêm dịch vụ khác'));
+    await fireEvent.press(screen.getByText('+ Thêm vào danh sách chờ lưu'));
 
     await waitFor(() => {
       expect(screen.getByText('Dịch vụ sẽ lưu (1)')).toBeTruthy();
@@ -230,14 +230,14 @@ describe('AddDichVuScreen (SCR-18)', () => {
     await fireEvent.press(screen.getByText('Dịch vụ khác'));
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe'), 'Wifi');
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 100.000'), '100000');
-    await fireEvent.press(screen.getByText('+ Thêm dịch vụ khác'));
+    await fireEvent.press(screen.getByText('+ Thêm vào danh sách chờ lưu'));
     expect(
       screen.getByText(/Dịch vụ "Wifi" bị trùng với "Wifi" đã tồn tại trong nhà trọ/),
     ).toBeTruthy();
 
     // Sửa sang tên mới "Rác" và lưu kèm 2 hợp đồng đã chọn
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe'), 'Rác');
-    await fireEvent.press(screen.getByText('+ Thêm dịch vụ khác'));
+    await fireEvent.press(screen.getByText('+ Thêm vào danh sách chờ lưu'));
     await fireEvent.press(screen.getByText('Lưu dịch vụ'));
 
     await waitFor(() => {
@@ -302,7 +302,7 @@ describe('AddDichVuScreen (SCR-18)', () => {
     await fireEvent.press(screen.getByText('Dịch vụ khác'));
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe'), 'Wifi');
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 100.000'), '1000');
-    await fireEvent.press(screen.getByText('+ Thêm dịch vụ khác'));
+    await fireEvent.press(screen.getByText('+ Thêm vào danh sách chờ lưu'));
 
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: Wifi, Rác, Giữ xe'), 'Rác');
     await fireEvent.changeText(screen.getByPlaceholderText('Ví dụ: 100.000'), '500');

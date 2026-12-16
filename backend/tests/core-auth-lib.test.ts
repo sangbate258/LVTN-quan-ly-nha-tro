@@ -19,6 +19,7 @@ import {
   verifyResetToken,
 } from '../src/lib/jwt.js';
 import { AppError, errorHandler } from '../src/lib/errors.js';
+import { parseVietnamDateTime } from '../src/lib/date.js';
 import { requireAuth } from '../src/middlewares/auth.js';
 import { createApp } from '../src/app.js';
 
@@ -42,7 +43,16 @@ describe('Nền tảng bảo mật Nhóm A', () => {
       pendingId: 'pending-123',
     });
     const reset = signResetToken(10, hash);
-    const reAuth = signReAuthToken(10, VaiTro.CHU_TRO);
+    const reAuth = signReAuthToken(10, VaiTro.CHU_TRO, hash);
+
+    assert.equal(verifyReAuthToken(reAuth).pwv, passwordVersion(hash));
+
+    // parseVietnamDateTime giữ +07:00 ngay cả khi chuỗi có mili-giây (#7-F16)
+    const dtNoMs = parseVietnamDateTime('2026-12-15 00:15:00');
+    const dtWithMs = parseVietnamDateTime('2026-12-15 00:15:00.250');
+    assert.ok(dtNoMs && dtWithMs);
+    assert.equal(dtWithMs.toISOString(), '2026-12-14T17:15:00.250Z');
+    assert.equal(dtNoMs.toISOString(), '2026-12-14T17:15:00.000Z');
 
     const accessClaims = verifyAccessToken(access);
     assert.equal(accessClaims.maTaiKhoan, 10);

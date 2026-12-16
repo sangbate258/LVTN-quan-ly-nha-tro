@@ -271,17 +271,22 @@ export async function createPhong(
       });
 
       if (input.laDayMoi) {
-        const targetDayKey = normalizeCompareText(parseKhuDay(zones[0]!).day);
-        const dupDay = existingRooms.find(
-          (r) => normalizeCompareText(parseKhuDay(r.khuDay).day) === targetDayKey,
-        );
-        if (dupDay) {
-          const existingDay = parseKhuDay(dupDay.khuDay).day;
-          throw new AppError(
-            409,
-            'TEN_DAY_DA_TON_TAI',
-            `Dãy "${existingDay}" đã tồn tại trong nhà trọ. Vui lòng chọn dãy đó hoặc đặt tên dãy khác.`,
+        const seenDayKeys = new Set<string>();
+        for (const z of zones) {
+          const targetDayKey = normalizeCompareText(parseKhuDay(z).day);
+          if (seenDayKeys.has(targetDayKey)) continue;
+          seenDayKeys.add(targetDayKey);
+          const dupDay = existingRooms.find(
+            (r) => normalizeCompareText(parseKhuDay(r.khuDay).day) === targetDayKey,
           );
+          if (dupDay) {
+            const existingDay = parseKhuDay(dupDay.khuDay).day;
+            throw new AppError(
+              409,
+              'TEN_DAY_DA_TON_TAI',
+              `Dãy "${existingDay}" đã tồn tại trong nhà trọ. Vui lòng chọn dãy đó hoặc đặt tên dãy khác.`,
+            );
+          }
         }
       }
 
@@ -444,42 +449,67 @@ export async function updatePhong(
   maTaiKhoan: number,
   input: UpdatePhongInput,
 ): Promise<PhongDto> {
-  const current = await assertPhongOwnership(maPhong, maTaiKhoan);
-
   const cleanNextTen = input.tenPhong !== undefined ? collapseSpaces(input.tenPhong) : undefined;
   const cleanNextKhuDay = input.khuDay !== undefined ? collapseSpaces(input.khuDay) : undefined;
 
-  if (cleanNextTen !== undefined && cleanNextTen !== current.tenPhong) {
-    const siblings = await prisma.phong.findMany({
-      where: {
-        maNhaTro: current.maNhaTro,
-        maPhong: { not: maPhong },
-      },
-      select: { tenPhong: true },
-    });
-    const nextTenKey = normalizeCompareText(cleanNextTen);
-    const duplicate = siblings.find((s) => normalizeCompareText(s.tenPhong) === nextTenKey);
-    if (duplicate) {
-      throw new AppError(
-        409,
-        'TEN_PHONG_DA_TON_TAI',
-        `Tên phòng "${duplicate.tenPhong}" đã tồn tại trong nhà trọ.`,
-        { tenPhongTrung: [duplicate.tenPhong] },
-      );
-    }
-  }
-
   try {
-    const updated = await prisma.phong.update({
-      where: { maPhong },
-      data: {
-        ...(cleanNextTen !== undefined ? { tenPhong: cleanNextTen } : {}),
-        ...(cleanNextKhuDay !== undefined ? { khuDay: cleanNextKhuDay } : {}),
-        ...(input.dienTich !== undefined ? { dienTich: input.dienTich } : {}),
-        ...(input.soNguoiToiDa !== undefined ? { soNguoiToiDa: input.soNguoiToiDa } : {}),
-        ...(input.giaThueNiemYet !== undefined ? { giaThueNiemYet: input.giaThueNiemYet } : {}),
-        ...(input.ghiChu !== undefined ? { ghiChu: input.ghiChu } : {}),
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      const meta = await tx.phong.findUnique({
+        where: { maPhong },
+        select: { maNhaTro: true },
+      });
+      if (!meta) {
+        throw new AppError(404, 'KHONG_TIM_THAY_PHONG', 'Không tìm thấy phòng.');
+      }
+
+      // Khóa NHATRO -> PHONG theo đúng thứ tự khóa toàn cục chống xen ngang với renameDay/renameTang
+      const houses = await tx.$queryRaw<Array<{ maNhaTro: number; maTaiKhoan: number }>>`
+        SELECT maNhaTro, maTaiKhoan FROM NHATRO WHERE maNhaTro = ${meta.maNhaTro} FOR UPDATE
+      `;
+      const house = houses[0];
+      if (!house) {
+        throw new AppError(404, 'KHONG_TIM_THAY_PHONG', 'Không tìm thấy phòng.');
+      }
+      if (house.maTaiKhoan !== maTaiKhoan) {
+        throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền truy cập phòng này.');
+      }
+
+      const current = await tx.phong.findUnique({ where: { maPhong } });
+      if (!current) {
+        throw new AppError(404, 'KHONG_TIM_THAY_PHONG', 'Không tìm thấy phòng.');
+      }
+
+      if (cleanNextTen !== undefined && cleanNextTen !== current.tenPhong) {
+        const siblings = await tx.phong.findMany({
+          where: {
+            maNhaTro: current.maNhaTro,
+            maPhong: { not: maPhong },
+          },
+          select: { tenPhong: true },
+        });
+        const nextTenKey = normalizeCompareText(cleanNextTen);
+        const duplicate = siblings.find((s) => normalizeCompareText(s.tenPhong) === nextTenKey);
+        if (duplicate) {
+          throw new AppError(
+            409,
+            'TEN_PHONG_DA_TON_TAI',
+            `Tên phòng "${duplicate.tenPhong}" đã tồn tại trong nhà trọ.`,
+            { tenPhongTrung: [duplicate.tenPhong] },
+          );
+        }
+      }
+
+      return tx.phong.update({
+        where: { maPhong },
+        data: {
+          ...(cleanNextTen !== undefined ? { tenPhong: cleanNextTen } : {}),
+          ...(cleanNextKhuDay !== undefined ? { khuDay: cleanNextKhuDay } : {}),
+          ...(input.dienTich !== undefined ? { dienTich: input.dienTich } : {}),
+          ...(input.soNguoiToiDa !== undefined ? { soNguoiToiDa: input.soNguoiToiDa } : {}),
+          ...(input.giaThueNiemYet !== undefined ? { giaThueNiemYet: input.giaThueNiemYet } : {}),
+          ...(input.ghiChu !== undefined ? { ghiChu: input.ghiChu } : {}),
+        },
+      });
     });
     return serializePhong(updated);
   } catch (error) {
@@ -688,7 +718,25 @@ export async function cascadeDeletePhongsInTx(
 
   const chiSoIds = chiSos.map((cs) => cs.maChiSo);
   const suCoIds = suCos.map((sc) => sc.maSuCo);
-  const phieuIds = phieus.map((p) => p.maPhieu);
+  const phieuIds = [...phieus.map((p) => p.maPhieu)].sort((a, b) => a - b);
+
+  if (phieuIds.length > 0) {
+    // Khóa PHIEUBAOPHI -> THANHTOAN trước khi gỡ liên kết GIAODICHNGANHANG để chống race FK 500 với webhook/đối chiếu
+    await tx.$queryRaw`
+      SELECT maPhieu
+      FROM PHIEUBAOPHI
+      WHERE maPhieu IN (${Prisma.join(phieuIds)})
+      ORDER BY maPhieu ASC
+      FOR UPDATE
+    `;
+    await tx.$queryRaw`
+      SELECT maThanhToan
+      FROM THANHTOAN
+      WHERE maPhieu IN (${Prisma.join(phieuIds)})
+      ORDER BY maThanhToan ASC
+      FOR UPDATE
+    `;
+  }
 
   const [hinhAnhSuCos, thanhToans] = await Promise.all([
     suCoIds.length > 0
@@ -912,8 +960,9 @@ export async function renameDay(
   soPhongCapNhat: number;
   soPhongDoiTen: number;
 }> {
-  const { tenDayCu, tienToPhongMoi } = input;
+  const { tenDayCu } = input;
   const tenDayMoi = collapseSpaces(input.tenDayMoi);
+  const tienToPhongMoi = input.tienToPhongMoi ? collapseSpaces(input.tienToPhongMoi) : undefined;
 
   return prisma.$transaction(async (tx) => {
     const houses = await tx.$queryRaw<Array<{ maNhaTro: number; maTaiKhoan: number }>>`
@@ -963,7 +1012,7 @@ export async function renameDay(
     const outsideNames = new Set(
       allRooms
         .filter((r) => !targetIdSet.has(r.maPhong))
-        .map((r) => r.tenPhong.trim().toLowerCase()),
+        .map((r) => normalizeCompareText(r.tenPhong)),
     );
 
     const plans = targetRooms.map((room) => {
@@ -1004,7 +1053,7 @@ export async function renameDay(
     const seenBatch = new Set<string>();
     const duplicates: string[] = [];
     for (const plan of plans) {
-      const key = plan.nextTenPhong.trim().toLowerCase();
+      const key = normalizeCompareText(plan.nextTenPhong);
       if (outsideNames.has(key) || seenBatch.has(key)) {
         if (!duplicates.includes(plan.nextTenPhong)) {
           duplicates.push(plan.nextTenPhong);
@@ -1022,10 +1071,10 @@ export async function renameDay(
     }
 
     const nameChanged = plans.filter((p) => p.nextTenPhong !== p.currentTenPhong);
-    const targetOldNames = new Set(plans.map((p) => p.currentTenPhong.trim().toLowerCase()));
+    const targetOldNames = new Set(plans.map((p) => normalizeCompareText(p.currentTenPhong)));
     const needsTwoPass = nameChanged.some((p) => {
-      const nextKey = p.nextTenPhong.trim().toLowerCase();
-      return targetOldNames.has(nextKey) && nextKey !== p.currentTenPhong.trim().toLowerCase();
+      const nextKey = normalizeCompareText(p.nextTenPhong);
+      return targetOldNames.has(nextKey) && nextKey !== normalizeCompareText(p.currentTenPhong);
     });
 
     if (needsTwoPass) {

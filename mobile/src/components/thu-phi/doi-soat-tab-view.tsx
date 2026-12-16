@@ -38,7 +38,9 @@ export function DoiSoatTabView({
       <SectionHeader title={`Báo chuyển khoản chờ duyệt (${pendingReports.length})`} />
 
       {pendingReports.length === 0 ? (
-        <EmptyBox title="Không có báo chuyển khoản chờ duyệt" />
+        <View style={styles.compactEmptyStrip}>
+          <Text style={styles.compactEmptyText}>Không có báo chuyển khoản chờ duyệt</Text>
+        </View>
       ) : (
         pendingReports.map((rep) => (
           <Card key={rep.maThanhToan} onPress={() => onReviewReport(rep)}>

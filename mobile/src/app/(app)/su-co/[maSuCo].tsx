@@ -66,9 +66,11 @@ export default function SuCoDetailScreen() {
   const [statusMessage, setStatusMessage] = useState('');
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false);
+  const [editingCompleted, setEditingCompleted] = useState(false);
 
   const hydratedForIdRef = useRef<number | null>(null);
   const reqIdRef = useRef(0);
+  const actingRef = useRef(false);
 
   const isWrongItem = !invalidId && loadedId !== maSuCo;
   const visibleDetail = isWrongItem ? null : detail;
@@ -103,6 +105,7 @@ export default function SuCoDetailScreen() {
         setDetail(row);
         setLoadedId(targetId);
         hydrateForm(row);
+        setEditingCompleted(false);
         hydratedForIdRef.current = row.maSuCo;
         setAccessDenied(false);
       })
@@ -131,10 +134,12 @@ export default function SuCoDetailScreen() {
           setDetail(row);
           if (hydratedForIdRef.current !== row.maSuCo) {
             hydrateForm(row);
+            setEditingCompleted(false);
             hydratedForIdRef.current = row.maSuCo;
             setActionError('');
             setStatusMessage('');
             setCancelConfirmOpen(false);
+            setCompleteConfirmOpen(false);
           }
           setLoadedId(targetId);
           setLoadError('');
@@ -179,7 +184,7 @@ export default function SuCoDetailScreen() {
   );
 
   async function handleSave(targetStatus?: TrangThaiSuCo) {
-    if (!visibleDetail || busy) return;
+    if (!visibleDetail || actingRef.current || busy) return;
     setActionError('');
     setStatusMessage('');
 
@@ -210,11 +215,13 @@ export default function SuCoDetailScreen() {
       }
     }
 
+    actingRef.current = true;
     setBusy(true);
     try {
       const updated = await updateSuCo(request, visibleDetail.maSuCo, body);
       setDetail(updated);
       hydrateForm(updated);
+      setEditingCompleted(false);
       hydratedForIdRef.current = updated.maSuCo;
       setStatusMessage(
         targetStatus === TrangThaiSuCo.HOAN_TAT
@@ -226,12 +233,14 @@ export default function SuCoDetailScreen() {
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
+      actingRef.current = false;
       setBusy(false);
     }
   }
 
   async function handleCancel() {
-    if (!visibleDetail || busy) return;
+    if (!visibleDetail || actingRef.current || busy) return;
+    actingRef.current = true;
     setActionError('');
     setStatusMessage('');
     setBusy(true);
@@ -246,6 +255,7 @@ export default function SuCoDetailScreen() {
       setCancelConfirmOpen(false);
       setActionError(errorMessage(err));
     } finally {
+      actingRef.current = false;
       setBusy(false);
     }
   }
@@ -343,7 +353,17 @@ export default function SuCoDetailScreen() {
           <FormStatus message={visibleStatusMessage} />
           <FormError message={visibleActionError} />
 
-          {showLandlordForm ? (
+          {showLandlordForm && visibleDetail.trangThai === TrangThaiSuCo.HOAN_TAT && !editingCompleted ? (
+            <Button
+              title="Chỉnh sửa kết quả xử lý"
+              secondary
+              disabled={busy}
+              onPress={() => setEditingCompleted(true)}
+            />
+          ) : null}
+
+          {showLandlordForm &&
+          (visibleDetail.trangThai !== TrangThaiSuCo.HOAN_TAT || editingCompleted) ? (
             <Card>
               <SectionHeader title="Xử lý sự cố (Chủ trọ)" />
 
@@ -447,7 +467,18 @@ export default function SuCoDetailScreen() {
                       }
                     }}
                   />
-                ) : null}
+                ) : (
+                  <Button
+                    title="Hủy chỉnh sửa"
+                    variant="ghost"
+                    disabled={busy}
+                    onPress={() => {
+                      hydrateForm(visibleDetail);
+                      setActionError('');
+                      setEditingCompleted(false);
+                    }}
+                  />
+                )}
               </View>
             </Card>
           ) : null}

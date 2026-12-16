@@ -148,7 +148,23 @@ function UpdatePricePrompt({
   const draftCount = service.soPhieuNhapLienQuan ?? 0;
 
   return (
-    <DialogModal maxWidth={460} onRequestClose={() => { if (!busy) onCancel(); }}>
+    <DialogModal
+      maxWidth={460}
+      onRequestClose={() => {
+        if (!busy) onCancel();
+      }}
+      footer={
+        <>
+          <FormError message={error} />
+          <Button
+            title={busy ? 'Đang lưu…' : 'Lưu thay đổi'}
+            disabled={busy}
+            onPress={handleSave}
+          />
+          <Button title="Hủy" secondary disabled={busy} onPress={onCancel} />
+        </>
+      }
+    >
       <Text accessibilityRole="header" style={styles.title}>
         Chỉnh sửa dịch vụ
       </Text>
@@ -222,6 +238,7 @@ function UpdatePricePrompt({
         selectedHopDongIds={selectedHopDongIds}
         onChange={setSelectedHopDongIds}
         meterRequirements={[{ loaiDichVu: service.loaiDichVu, cachTinh }]}
+        maxListHeight={200}
         disabled={busy}
       />
 
@@ -235,13 +252,6 @@ function UpdatePricePrompt({
       <Body>
         Tên mới tự đồng bộ với hợp đồng và phiếu Nháp; đơn giá và cách tính mới áp dụng cho các phiếu báo phí lập sau thời điểm sửa (phiếu đã lập giữ nguyên).
       </Body>
-      <FormError message={error} />
-      <Button
-        title={busy ? 'Đang lưu…' : 'Lưu thay đổi'}
-        disabled={busy}
-        onPress={handleSave}
-      />
-      <Button title="Hủy" secondary disabled={busy} onPress={onCancel} />
     </DialogModal>
   );
 }

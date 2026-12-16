@@ -41,6 +41,7 @@ export interface ThongKeHouseBreakdownDto {
   tenNhaTro: string;
   thucThuPhieu: number;
   tienCocDaDung: number;
+  hoanTienThanhLy: number;
   thuKhac: number;
   chiKhac: number;
   chiPhiSuCo: number;
@@ -82,6 +83,7 @@ export interface ThongKeResponseDto {
     thucThuTienMat: number;
     thucThuChuyenKhoan: number;
     tienCocDaDung: number;
+    hoanTienThanhLy: number;
     thuKhac: number;
     chiKhac: number;
     chiPhiSuCo: number;
@@ -140,6 +142,7 @@ function emptyBreakdown(maNhaTro: number, tenNhaTro: string): ThongKeHouseBreakd
     tenNhaTro,
     thucThuPhieu: 0,
     tienCocDaDung: 0,
+    hoanTienThanhLy: 0,
     thuKhac: 0,
     chiKhac: 0,
     chiPhiSuCo: 0,
@@ -362,6 +365,7 @@ export async function getThongKe(
         thucThuTienMat: 0,
         thucThuChuyenKhoan: 0,
         tienCocDaDung: 0,
+        hoanTienThanhLy: 0,
         thuKhac: 0,
         chiKhac: 0,
         chiPhiSuCo: 0,
@@ -394,6 +398,7 @@ export async function getThongKe(
   const byHouse = new Map<number, ThongKeHouseBreakdownDto>(
     houses.map((h) => [h.maNhaTro, emptyBreakdown(h.maNhaTro, h.tenNhaTro)]),
   );
+  const thuTuCocByHouse = new Map<number, number>();
 
   const periodStartUtc = tuNgay ? new Date(`${tuNgay}T00:00:00.000+07:00`) : null;
   const periodEndUtc = denNgay ? new Date(`${denNgay}T23:59:59.999+07:00`) : null;
@@ -571,6 +576,8 @@ export async function getThongKe(
   let thucThuTienMat = 0;
   let thucThuChuyenKhoan = 0;
   let tienCocDaDung = 0;
+  let thuTuCocThanhLy = 0;
+  let hoanTienThanhLy = 0;
   let tongCongNo = 0;
   let soPhieuConNo = 0;
   let soPhieuQuaHan = 0;
@@ -612,7 +619,8 @@ export async function getThongKe(
       allocateInvoicePaymentToMix(phieu.chiTietPhieu, invoicePeriodRecognized, coCauThu);
     }
 
-    // Tiền cọc đã dùng trên phiếu thanh lý = tienCoc - phần hoàn lại cho khách (giữ nguyên số âm).
+    // Tiền cọc đã dùng giữ nguyên số có dấu để tham khảo, nhưng phân bổ vào Tổng thu / Tổng chi giống Dòng tiền:
+    // dương (>= 0) -> Thu (khấu trừ cọc), âm (< 0) -> Chi (hoàn tiền thanh lý vượt cọc).
     if (
       phieu.loaiPhieu === LoaiPhieu.THANH_LY &&
       phieu.trangThai === TrangThaiPhieuBaoPhi.DA_PHAT_HANH &&
@@ -620,16 +628,28 @@ export async function getThongKe(
     ) {
       const issuedIso = dateToIsoDateOnly(phieu.ngayPhatHanh);
       const usedDeposit = computeUsedLiquidationDeposit(phieu.hopDong.tienCoc, rawInvoiceTotal);
+      const thuTuCoc = Math.max(0, usedDeposit);
+      const chiHoanThanhLy = Math.max(0, -usedDeposit);
 
       if (inTrendWindow(issuedIso)) {
         const trendBucket = trendByKy.get(issuedIso.slice(0, 7));
-        if (trendBucket) trendBucket.tongThu += usedDeposit;
+        if (trendBucket) {
+          trendBucket.tongThu += thuTuCoc;
+          trendBucket.tongChi += chiHoanThanhLy;
+        }
       }
 
       if (inPeriodDateOnly(issuedIso)) {
         tienCocDaDung += usedDeposit;
+        thuTuCocThanhLy += thuTuCoc;
+        hoanTienThanhLy += chiHoanThanhLy;
         if (houseBucket) {
           houseBucket.tienCocDaDung += usedDeposit;
+          houseBucket.hoanTienThanhLy += chiHoanThanhLy;
+          thuTuCocByHouse.set(
+            houseBucket.maNhaTro,
+            (thuTuCocByHouse.get(houseBucket.maNhaTro) ?? 0) + thuTuCoc,
+          );
         }
       }
     }
@@ -761,17 +781,18 @@ export async function getThongKe(
   for (const h of houses) {
     const item = byHouse.get(h.maNhaTro);
     if (!item) continue;
-    item.tongThu = item.thucThuPhieu + item.tienCocDaDung + item.thuKhac;
-    item.tongChi = item.chiKhac + item.chiPhiSuCo;
+    const houseThuCoc = thuTuCocByHouse.get(h.maNhaTro) ?? 0;
+    item.tongThu = item.thucThuPhieu + houseThuCoc + item.thuKhac;
+    item.tongChi = item.chiKhac + item.chiPhiSuCo + item.hoanTienThanhLy;
     item.chenhLech = item.tongThu - item.tongChi;
     theoNhaTro.push(item);
   }
 
-  coCauThu.tienCocDaDung = tienCocDaDung;
+  coCauThu.tienCocDaDung = thuTuCocThanhLy;
   coCauThu.thuKhac = thuKhac;
 
-  const tongThu = thucThuPhieu + tienCocDaDung + thuKhac;
-  const tongChi = chiKhac + chiPhiSuCo;
+  const tongThu = thucThuPhieu + thuTuCocThanhLy + thuKhac;
+  const tongChi = chiKhac + chiPhiSuCo + hoanTienThanhLy;
 
   return {
     boLoc: {
@@ -785,6 +806,7 @@ export async function getThongKe(
       thucThuTienMat,
       thucThuChuyenKhoan,
       tienCocDaDung,
+      hoanTienThanhLy,
       thuKhac,
       chiKhac,
       chiPhiSuCo,

@@ -64,7 +64,22 @@ async function dispatchContractReminders<T extends ReminderContractItem>(
     }
 
     try {
-      await prisma.$transaction(async (tx) => {
+      const created = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT maHopDong FROM HOPDONG WHERE maHopDong = ${hd.maHopDong} FOR UPDATE
+        `;
+        const dup = await tx.thongBao.findFirst({
+          where: {
+            maNhaTro: hd.phong.maNhaTro,
+            loaiThongBao: LoaiThongBao.HOP_DONG,
+            maDoiTuong: hd.maHopDong,
+            tieuDe,
+          },
+          select: { maThongBao: true },
+        });
+        if (dup) {
+          return false;
+        }
         await createNotificationInTx(tx, {
           maNhaTro: hd.phong.maNhaTro,
           loaiThongBao: LoaiThongBao.HOP_DONG,
@@ -73,9 +88,12 @@ async function dispatchContractReminders<T extends ReminderContractItem>(
           maDoiTuong: hd.maHopDong,
           recipientAccountIds: [hd.phong.nhaTro.maTaiKhoan],
         });
+        return true;
       });
       existingKeys.add(key);
-      createdCount += 1;
+      if (created) {
+        createdCount += 1;
+      }
     } catch (err) {
       console.error(
         `[REMINDER_ERROR] hopDong=${hd.maHopDong}:`,

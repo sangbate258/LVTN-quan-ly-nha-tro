@@ -1,4 +1,4 @@
-import { BILLING_CONFIG, TrangThaiDuyet } from '@lvtn/shared';
+import { BILLING_CONFIG, LoaiGhiNhanChiSo, TrangThaiDuyet } from '@lvtn/shared';
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -11,11 +11,10 @@ import {
   theme,
 } from '@/components/auth-ui';
 import { ImageAttachmentList, ModalOverlayHost } from '@/components/image-attachment-list';
-import { InfoBanner } from '@/components/property-ui';
+import { Chip, InfoBanner } from '@/components/property-ui';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
-  currentKyThangVN,
   formatKyThangVi,
   submitTenantChiSo,
   type ChiSoHistoryItemDto,
@@ -23,39 +22,108 @@ import {
 } from '@/lib/billing-api';
 import { parseStrictNonNegativeInt } from '@/lib/property-api';
 
+interface InitialMeterValues {
+  chiSoDien: number | null;
+  chiSoNuoc: number | null;
+}
+
+function findPeriodicReading(
+  meterHistory: ChiSoHistoryItemDto[],
+  kyThang: string,
+): ChiSoHistoryItemDto | null {
+  return (
+    meterHistory.find(
+      (item) => item.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY && item.kyThang === kyThang,
+    ) ?? null
+  );
+}
+
+function isEditableReading(reading: ChiSoHistoryItemDto | null): reading is ChiSoHistoryItemDto {
+  return (
+    reading !== null &&
+    (reading.trangThai === TrangThaiDuyet.CHO_DUYET ||
+      reading.trangThai === TrangThaiDuyet.TU_CHOI)
+  );
+}
+
+function resolvePrevOfficialValue(
+  meterHistory: ChiSoHistoryItemDto[],
+  initialMeters: InitialMeterValues | null,
+  selectedKy: string,
+  existingReading: ChiSoHistoryItemDto | null,
+  kind: 'dien' | 'nuoc',
+): number | null {
+  const precomputed =
+    kind === 'dien' ? existingReading?.chiSoDienTruoc : existingReading?.chiSoNuocTruoc;
+  if (precomputed !== undefined && precomputed !== null) {
+    return precomputed;
+  }
+
+  const field = kind === 'dien' ? 'chiSoDien' : 'chiSoNuoc';
+  const priorApproved = meterHistory
+    .filter(
+      (item) =>
+        item.loaiGhiNhan === LoaiGhiNhanChiSo.DINH_KY &&
+        (item.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET &&
+        item.kyThang !== null &&
+        item.kyThang < selectedKy &&
+        item[field] !== null,
+    )
+    .sort(
+      (a, b) =>
+        b.kyThang!.localeCompare(a.kyThang!) ||
+        b.ngayGhi.localeCompare(a.ngayGhi) ||
+        b.maChiSo - a.maChiSo,
+    );
+
+  if (priorApproved.length > 0) {
+    return priorApproved[0]![field];
+  }
+
+  const initialReading = meterHistory.find(
+    (item) => item.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU && item[field] !== null,
+  );
+  if (initialReading) {
+    return initialReading[field];
+  }
+
+  return initialMeters?.[field] ?? null;
+}
+
 export function TenantMeterSubmitModal({
   visible,
   maHopDong,
-  kyThang = currentKyThangVN(),
+  availablePeriods,
+  initialKyThang,
   canDien,
   canNuoc,
-  prevDien,
-  prevNuoc,
-  existingReading,
+  meterHistory,
+  initialMeters,
   onClose,
   onSubmitted,
 }: {
   visible: boolean;
   maHopDong: number;
-  kyThang?: string;
+  availablePeriods: string[];
+  initialKyThang: string;
   canDien: boolean;
   canNuoc: boolean;
-  prevDien: number | null;
-  prevNuoc: number | null;
-  existingReading: ChiSoHistoryItemDto | null;
+  meterHistory: ChiSoHistoryItemDto[];
+  initialMeters: InitialMeterValues | null;
   onClose: () => void;
   onSubmitted: (saved: ChiSoRowDto) => void;
 }) {
   if (!visible) return null;
+  const periods = availablePeriods.length > 0 ? availablePeriods : [initialKyThang];
   return (
     <TenantMeterSubmitContent
       maHopDong={maHopDong}
-      kyThang={kyThang}
+      availablePeriods={periods}
+      initialKyThang={initialKyThang}
       canDien={canDien}
       canNuoc={canNuoc}
-      prevDien={prevDien}
-      prevNuoc={prevNuoc}
-      existingReading={existingReading}
+      meterHistory={meterHistory}
+      initialMeters={initialMeters}
       onClose={onClose}
       onSubmitted={onSubmitted}
     />
@@ -64,45 +132,62 @@ export function TenantMeterSubmitModal({
 
 function TenantMeterSubmitContent({
   maHopDong,
-  kyThang,
+  availablePeriods,
+  initialKyThang,
   canDien,
   canNuoc,
-  prevDien,
-  prevNuoc,
-  existingReading,
+  meterHistory,
+  initialMeters,
   onClose,
   onSubmitted,
 }: {
   maHopDong: number;
-  kyThang: string;
+  availablePeriods: string[];
+  initialKyThang: string;
   canDien: boolean;
   canNuoc: boolean;
-  prevDien: number | null;
-  prevNuoc: number | null;
-  existingReading: ChiSoHistoryItemDto | null;
+  meterHistory: ChiSoHistoryItemDto[];
+  initialMeters: InitialMeterValues | null;
   onClose: () => void;
   onSubmitted: (saved: ChiSoRowDto) => void;
 }) {
   const { request } = useAuth();
-  const isResubmit =
-    existingReading !== null &&
-    (existingReading.trangThai === TrangThaiDuyet.CHO_DUYET ||
-      existingReading.trangThai === TrangThaiDuyet.TU_CHOI);
+  const [selectedKy, setSelectedKy] = useState(initialKyThang);
+  const existingReading = findPeriodicReading(meterHistory, selectedKy);
+  const isResubmit = isEditableReading(existingReading);
   const isLockedOfficial =
     existingReading !== null &&
     (existingReading.trangThai ?? TrangThaiDuyet.DA_DUYET) === TrangThaiDuyet.DA_DUYET;
 
+  const prevDien = resolvePrevOfficialValue(
+    meterHistory,
+    initialMeters,
+    selectedKy,
+    existingReading,
+    'dien',
+  );
+  const prevNuoc = resolvePrevOfficialValue(
+    meterHistory,
+    initialMeters,
+    selectedKy,
+    existingReading,
+    'nuoc',
+  );
+
+  const initialExisting = findPeriodicReading(meterHistory, initialKyThang);
+  const initialResubmit = isEditableReading(initialExisting);
+
   const [chiSoDienText, setChiSoDienText] = useState(
-    isResubmit && existingReading.chiSoDien !== null ? String(existingReading.chiSoDien) : '',
+    initialResubmit && initialExisting.chiSoDien !== null ? String(initialExisting.chiSoDien) : '',
   );
   const [chiSoNuocText, setChiSoNuocText] = useState(
-    isResubmit && existingReading.chiSoNuoc !== null ? String(existingReading.chiSoNuoc) : '',
+    initialResubmit && initialExisting.chiSoNuoc !== null ? String(initialExisting.chiSoNuoc) : '',
   );
   const [hinhAnhDien, setHinhAnhDien] = useState<string[]>(
-    isResubmit ? existingReading.hinhAnhDien : [],
+    initialResubmit ? initialExisting.hinhAnhDien : [],
   );
   const [hinhAnhNuoc, setHinhAnhNuoc] = useState<string[]>(
-    isResubmit ? existingReading.hinhAnhNuoc : [],
+    initialResubmit ? initialExisting.hinhAnhNuoc : [],
   );
   const [uploadingDien, setUploadingDien] = useState(false);
   const [uploadingNuoc, setUploadingNuoc] = useState(false);
@@ -110,6 +195,22 @@ function TenantMeterSubmitContent({
   const [error, setError] = useState('');
   const savingRef = useRef(false);
   const dismissOverlayRef = useRef<() => boolean>(() => false);
+
+  function selectPeriod(nextKy: string) {
+    if (saving || uploadingDien || uploadingNuoc || nextKy === selectedKy) return;
+    const nextExisting = findPeriodicReading(meterHistory, nextKy);
+    const nextResubmit = isEditableReading(nextExisting);
+    setSelectedKy(nextKy);
+    setChiSoDienText(
+      nextResubmit && nextExisting.chiSoDien !== null ? String(nextExisting.chiSoDien) : '',
+    );
+    setChiSoNuocText(
+      nextResubmit && nextExisting.chiSoNuoc !== null ? String(nextExisting.chiSoNuoc) : '',
+    );
+    setHinhAnhDien(nextResubmit ? nextExisting.hinhAnhDien : []);
+    setHinhAnhNuoc(nextResubmit ? nextExisting.hinhAnhNuoc : []);
+    setError('');
+  }
 
   const uploadingImage = uploadingDien || uploadingNuoc;
   const parsedDien = chiSoDienText.trim() ? parseStrictNonNegativeInt(chiSoDienText) : null;
@@ -157,7 +258,7 @@ function TenantMeterSubmitContent({
     setSaving(true);
     try {
       const saved = await submitTenantChiSo(request, maHopDong, {
-        kyThang,
+        kyThang: selectedKy,
         ...(canDien ? { chiSoDien: nextDien, hinhAnhDien } : {}),
         ...(canNuoc ? { chiSoNuoc: nextNuoc, hinhAnhNuoc } : {}),
       });
@@ -183,16 +284,36 @@ function TenantMeterSubmitContent({
     >
       <View style={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>
-          Gửi chỉ số · {formatKyThangVi(kyThang)}
+          Gửi chỉ số · {formatKyThangVi(selectedKy)}
         </Text>
         <Body>
           Chủ trọ sẽ kiểm tra và bấm duyệt để chốt chỉ số chính thức trước khi tính hóa đơn.
         </Body>
 
+        {availablePeriods.length > 1 ? (
+          <View style={styles.periodGroup}>
+            <Body>Chọn kỳ chốt chỉ số</Body>
+            <View style={styles.periodRow}>
+              {availablePeriods.map((period, idx) => (
+                <Chip
+                  key={period}
+                  label={
+                    availablePeriods.length === 2 && idx === 0
+                      ? `${formatKyThangVi(period)} (kỳ trước)`
+                      : formatKyThangVi(period)
+                  }
+                  selected={selectedKy === period}
+                  onPress={() => selectPeriod(period)}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
+
         {isLockedOfficial ? (
           <InfoBanner
             tone="warning"
-            message={`Chỉ số ${formatKyThangVi(kyThang)} đã được Chủ trọ chốt chính thức nên không thể gửi lại.`}
+            message={`Chỉ số ${formatKyThangVi(selectedKy)} đã được Chủ trọ chốt chính thức nên không thể gửi lại.`}
           />
         ) : existingReading?.trangThai === TrangThaiDuyet.TU_CHOI ? (
           <InfoBanner
@@ -310,6 +431,14 @@ const styles = StyleSheet.create({
     color: color.text,
   },
   actions: {
+    gap: space.small,
+  },
+  periodGroup: {
+    gap: 6,
+  },
+  periodRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: space.small,
   },
 });

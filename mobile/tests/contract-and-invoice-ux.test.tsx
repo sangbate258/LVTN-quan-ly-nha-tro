@@ -340,10 +340,10 @@ describe('SCR-27 room label & SCR-34 first-month metered service banner', () => 
     await render(<InvoiceDetailScreen />);
 
     await waitFor(() => {
-      expect(screen.getByText('Còn thiếu')).toBeTruthy();
+      expect(screen.getAllByText('Còn thiếu').length).toBeGreaterThanOrEqual(1);
     });
     expect(screen.queryByText('Mã tham chiếu VietQR')).toBeNull();
-    expect(screen.getByText('5.000 đ')).toBeTruthy();
+    expect(screen.getAllByText('5.000 đ').length).toBeGreaterThanOrEqual(1);
 
     mockGetPhieuDetail.mockResolvedValueOnce({
       ...buildFirstMonthInvoice([]),
@@ -358,7 +358,7 @@ describe('SCR-27 room label & SCR-34 first-month metered service banner', () => 
       expect(screen.getByText('Mã tham chiếu VietQR')).toBeTruthy();
     });
     expect(screen.getByText('PBP000016')).toBeTruthy();
-    expect(screen.getByText('0 đ · Đã đủ')).toBeTruthy();
+    expect(screen.getAllByText('0 đ · Đã đủ').length).toBeGreaterThanOrEqual(1);
   });
 
   test('SCR-28 bắt buộc nhập lý do cập nhật hợp đồng và chặn trùng thành viên ở giao diện', async () => {

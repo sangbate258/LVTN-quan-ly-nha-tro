@@ -2,12 +2,13 @@
 import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
-import { Button, DialogModal, FormError, TextField, theme } from '@/components/auth-ui';
+import { Body, Button, DialogModal, FormError, TextField, theme } from '@/components/auth-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { useAuth } from '@/lib/auth';
 
 interface ReAuthModalProps {
   visible: boolean;
+  description?: string;
   onCancel: () => void;
   onVerified: (reAuthToken: string) => void;
 }
@@ -16,7 +17,11 @@ export function ReAuthModal({ visible, ...props }: ReAuthModalProps) {
   return visible ? <ReAuthPrompt {...props} /> : null;
 }
 
-function ReAuthPrompt({ onCancel, onVerified }: Omit<ReAuthModalProps, 'visible'>) {
+function ReAuthPrompt({
+  description = 'Nhập mật khẩu hiện tại để xác nhận thao tác bảo mật này.',
+  onCancel,
+  onVerified,
+}: Omit<ReAuthModalProps, 'visible'>) {
   const { account } = useAuth();
   const { busy, error, run } = useAuthAction();
   const [password, setPassword] = useState('');
@@ -32,6 +37,7 @@ function ReAuthPrompt({ onCancel, onVerified }: Omit<ReAuthModalProps, 'visible'
   return (
     <DialogModal onRequestClose={() => { if (!busy) onCancel(); }}>
       <Text accessibilityRole="header" style={styles.title}>Xác thực mật khẩu</Text>
+      {description ? <Body>{description}</Body> : null}
       <TextField label="Mật khẩu hiện tại" autoComplete="current-password" secureTextEntry autoFocus
         value={password} onChangeText={setPassword} editable={!busy} onSubmitEditing={submit} />
       <FormError message={error} />

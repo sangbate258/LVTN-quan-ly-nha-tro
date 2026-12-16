@@ -198,7 +198,7 @@ export default function TenantInvoicesTabScreen() {
           {!loading || invoices.length > 0 ? (
             <Card>
               <KeyValueRow
-                label="Khách cần đóng thêm"
+                label="Còn phải đóng"
                 value={totalDebt > 0 ? formatVnd(totalDebt) : '0 đ'}
               />
               {totalRefund > 0 ? (
@@ -270,12 +270,12 @@ export default function TenantInvoicesTabScreen() {
                       label="Chủ trọ cần hoàn cọc"
                       value={formatVnd(getInvoiceRefundAmount(inv))}
                     />
-                    <KeyValueRow label="Khách cần đóng thêm" value="0 đ" />
+                    <KeyValueRow label="Bạn cần đóng thêm" value="0 đ" />
                   </>
                 ) : isLiquidationZeroSettlement(inv) ? (
                   <>
                     <KeyValueRow label="Tổng quyết toán" value="0 đ (Đã bù trừ cọc)" />
-                    <KeyValueRow label="Khách cần đóng thêm" value="0 đ" />
+                    <KeyValueRow label="Bạn cần đóng thêm" value="0 đ" />
                   </>
                 ) : (
                   <>

@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "prebuild": "npm run build --prefix ../packages/shared",
     "build": "prisma generate && tsc",
     "typecheck": "prisma generate && tsc -p tsconfig.typecheck.json --noEmit",
+    "pretest": "npm run build --prefix ../packages/shared",
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "qa": "tsx scripts/qa.ts"
   },

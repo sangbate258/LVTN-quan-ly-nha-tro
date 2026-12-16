@@ -46,6 +46,7 @@ export default function ForgotPasswordScreen() {
           <>
             <TextField
               label="Mật khẩu mới"
+              placeholder="Nhập mật khẩu mới"
               secureTextEntry
               autoComplete="new-password"
               helper={`Mật khẩu mới từ ${AUTH_LIMITS.PASSWORD_MIN_LENGTH} đến ${AUTH_LIMITS.PASSWORD_MAX_LENGTH} ký tự.`}
@@ -55,6 +56,7 @@ export default function ForgotPasswordScreen() {
             />
             <TextField
               label="Nhập lại mật khẩu mới"
+              placeholder="Nhập lại mật khẩu mới"
               secureTextEntry
               autoComplete="new-password"
               value={xacNhanMatKhauMoi}
@@ -67,6 +69,7 @@ export default function ForgotPasswordScreen() {
           <TextField
             label="Số điện thoại đã đăng ký"
             placeholder="Nhập số điện thoại"
+            helper="Hệ thống sẽ gửi mã OTP qua SMS để xác minh và đặt lại mật khẩu mới."
             autoComplete="tel"
             keyboardType="phone-pad"
             value={soDienThoai}

@@ -23,6 +23,7 @@ import {
   upsertChiSoBatch,
   type ChiSoListItemDto,
 } from '@/lib/billing-api';
+import { safeBack } from '@/lib/navigation';
 import { useNhaTro } from '@/lib/nha-tro-context';
 import {
   compareKhuDayNatural,
@@ -232,7 +233,11 @@ export default function BatchChiSoScreen() {
   if (!selectedHouse) {
     return (
       <Screen title="Chốt chỉ số hàng loạt" hideTitle>
-        <EmptyBox title="Chưa chọn nhà trọ" actionTitle="Quay lại" onAction={() => router.back()} />
+        <EmptyBox
+          title="Chưa chọn nhà trọ"
+          actionTitle="Quay lại"
+          onAction={() => safeBack(router, '/thu-phi?tab=chi-so')}
+        />
       </Screen>
     );
   }
@@ -325,7 +330,7 @@ export default function BatchChiSoScreen() {
           ...(hasEditedApproved && lyDo.trim() ? { lyDo: lyDo.trim() } : {}),
           danhSach: readyPayload,
         });
-        router.back();
+        safeBack(router, '/thu-phi?tab=chi-so');
       } finally {
         savingRef.current = false;
       }
@@ -358,7 +363,7 @@ export default function BatchChiSoScreen() {
           icon={{ ios: 'speedometer', android: 'speed' }}
           title="Không có phòng cần chốt hoặc chỉnh sửa"
           actionTitle="Quay lại"
-          onAction={() => router.back()}
+          onAction={() => safeBack(router, '/thu-phi?tab=chi-so')}
         />
       ) : null}
 
@@ -531,7 +536,12 @@ export default function BatchChiSoScreen() {
             disabled={busy || readyPayload.length === 0}
             onPress={handleSave}
           />
-          <Button title="Hủy" secondary disabled={busy} onPress={() => router.back()} />
+          <Button
+            title="Hủy"
+            secondary
+            disabled={busy}
+            onPress={() => safeBack(router, '/thu-phi?tab=chi-so')}
+          />
         </>
       ) : null}
     </Screen>

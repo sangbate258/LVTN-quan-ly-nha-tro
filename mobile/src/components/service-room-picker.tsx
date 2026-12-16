@@ -1,5 +1,5 @@
 import { CachTinhDichVu, LoaiDichVu } from '@lvtn/shared';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { theme } from '@/components/auth-ui';
 import { InfoBanner } from '@/components/property-ui';
@@ -17,6 +17,7 @@ export function ServiceRoomPicker({
   meterRequirements,
   disabled = false,
   title = 'Áp dụng cho phòng đang thuê',
+  maxListHeight,
 }: {
   rooms: ActiveRoomOptionDto[];
   selectedHopDongIds: number[];
@@ -24,6 +25,7 @@ export function ServiceRoomPicker({
   meterRequirements: MeterRequirementCheck[];
   disabled?: boolean;
   title?: string;
+  maxListHeight?: number;
 }) {
   const selectedSet = new Set(selectedHopDongIds);
   const editableRooms = rooms.filter((r) => !r.dangLapThanhLy);
@@ -100,40 +102,49 @@ export function ServiceRoomPicker({
         </Text>
       ) : (
         <View style={styles.listBox}>
-          {rooms.map((room, index) => {
-            const checked = selectedSet.has(room.maHopDong);
-            const rowDisabled = disabled || room.dangLapThanhLy;
-            return (
-              <Pressable
-                key={room.maHopDong}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked, disabled: rowDisabled }}
-                disabled={rowDisabled}
-                onPress={() => toggleOne(room)}
-                style={({ pressed }) => [
-                  styles.row,
-                  index > 0 && styles.rowBorder,
-                  checked && styles.rowSelected,
-                  rowDisabled && styles.rowDisabled,
-                  pressed && !rowDisabled && styles.rowPressed,
-                ]}
-              >
-                <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
-                  {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
-                </View>
-                <View style={styles.rowTextWrap}>
-                  <Text style={styles.roomName}>
-                    {formatTenPhongDisplay(room.tenPhong)}
-                    {room.khuDay ? ` · ${room.khuDay}` : ''}
-                  </Text>
-                  <Text style={styles.roomMeta}>
-                    {room.nguoiDungTen || 'Chưa có người đứng tên'} · {room.soThanhVien} người
-                    {room.dangLapThanhLy ? ' · Đang lập thanh lý' : ''}
-                  </Text>
-                </View>
-              </Pressable>
+          {(() => {
+            const roomRows = rooms.map((room, index) => {
+              const checked = selectedSet.has(room.maHopDong);
+              const rowDisabled = disabled || room.dangLapThanhLy;
+              return (
+                <Pressable
+                  key={room.maHopDong}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked, disabled: rowDisabled }}
+                  disabled={rowDisabled}
+                  onPress={() => toggleOne(room)}
+                  style={({ pressed }) => [
+                    styles.row,
+                    index > 0 && styles.rowBorder,
+                    checked && styles.rowSelected,
+                    rowDisabled && styles.rowDisabled,
+                    pressed && !rowDisabled && styles.rowPressed,
+                  ]}
+                >
+                  <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
+                    {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
+                  </View>
+                  <View style={styles.rowTextWrap}>
+                    <Text style={styles.roomName}>
+                      {formatTenPhongDisplay(room.tenPhong)}
+                      {room.khuDay ? ` · ${room.khuDay}` : ''}
+                    </Text>
+                    <Text style={styles.roomMeta}>
+                      {room.nguoiDungTen || 'Chưa có người đứng tên'} · {room.soThanhVien} người
+                      {room.dangLapThanhLy ? ' · Đang lập thanh lý' : ''}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            });
+            return maxListHeight ? (
+              <ScrollView nestedScrollEnabled style={{ maxHeight: maxListHeight }}>
+                {roomRows}
+              </ScrollView>
+            ) : (
+              roomRows
             );
-          })}
+          })()}
         </View>
       )}
 

@@ -436,7 +436,11 @@ describe('Đợt 4 Mobile — Khách gửi chỉ số & yêu cầu thành viên'
     mockListBankTransactions.mockResolvedValue({
       demTrangThai: { CAN_DOI_CHIEU: 0, DA_KHOP: 0, KHONG_GHI_NHAN: 0 },
     });
-    mockListChiSo.mockResolvedValue({ kyThang: '2026-12', soChoDuyet: 2, danhSach: [] });
+    mockListChiSo.mockImplementation(async (_req: unknown, _houseId: number, kyThang: string) => ({
+      kyThang,
+      soChoDuyet: kyThang === currentKyThangVN() ? 2 : 0,
+      danhSach: [],
+    }));
     mockListYeuCauThanhVienByNhaTro.mockResolvedValue({
       soChoDuyet: 1,
       danhSach: [{ maYeuCau: 30, maHopDong: 55, tenPhong: '401' }],

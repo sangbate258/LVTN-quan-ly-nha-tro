@@ -80,6 +80,7 @@ export default function MeterRecordScreen() {
   const [createdPendingReloadId, setCreatedPendingReloadId] = useState<number | null>(null);
   const createdPendingReloadIdRef = useRef<number | null>(null);
   const savingRef = useRef(false);
+  const rejectingRef = useRef(false);
   const uploadingImage = uploadingDien || uploadingNuoc;
 
   const setPendingReloadId = useCallback((id: number | null) => {
@@ -295,12 +296,13 @@ export default function MeterRecordScreen() {
   }
 
   async function handleConfirmReject() {
-    if (!detail || rejecting) return;
+    if (!detail || rejectingRef.current || rejecting) return;
     const reason = rejectReason.trim();
     if (!reason) {
       setRejectError('Vui lòng nhập lý do từ chối chỉ số.');
       return;
     }
+    rejectingRef.current = true;
     setRejectError('');
     setRejecting(true);
     try {
@@ -313,6 +315,7 @@ export default function MeterRecordScreen() {
     } catch (err) {
       setRejectError(errorMessage(err));
     } finally {
+      rejectingRef.current = false;
       setRejecting(false);
     }
   }

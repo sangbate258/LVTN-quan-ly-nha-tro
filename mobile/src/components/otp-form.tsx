@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Body, Button, FormError, FormStatus, TextField } from '@/components/auth-ui';
 import { InfoBanner } from '@/components/property-ui';
 import { useAuthAction } from '@/hooks/use-auth-action';
-import { ApiError, authRequest, isOtpSessionError, resendOtp, type OtpResult } from '@/lib/api';
+import { authRequest, isApiError, isOtpSessionError, resendOtp, type OtpResult } from '@/lib/api';
 import { createOtpChallenge, type OtpChallenge } from '@/lib/auth';
 
 export function OtpForm({ challenge, onChallengeChange, onVerified, onChangePhone, submitTitle }: {
@@ -34,7 +34,7 @@ export function OtpForm({ challenge, onChallengeChange, onVerified, onChangePhon
     void run(async () => {
       const result = await authRequest<OtpResult>('/otp/verify', { otpToken: challenge.otpToken, maOtp })
         .catch((error: unknown) => {
-          if (!isOtpSessionError(error) && !(error instanceof ApiError && error.code === 'OTP_HET_HAN')) throw error;
+          if (!isOtpSessionError(error) && !(isApiError(error) && error.code === 'OTP_HET_HAN')) throw error;
           setNotice('');
           setNeedsNewCode(true);
           return null;
@@ -61,7 +61,7 @@ export function OtpForm({ challenge, onChallengeChange, onVerified, onChangePhon
         setCode('');
         setNotice('Đã gửi mã OTP mới.');
       } catch (error) {
-        if (error instanceof ApiError && error.code === 'GUI_OTP_QUA_NHANH') {
+        if (isApiError(error) && error.code === 'GUI_OTP_QUA_NHANH') {
           const details = error.details;
           if (details && typeof details === 'object' && 'guiLaiSauGiay' in details &&
               typeof details.guiLaiSauGiay === 'number') {

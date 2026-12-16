@@ -74,17 +74,15 @@ function SuCoCard({
   return (
     <Card onPress={onPress}>
       <View style={styles.cardHeader}>
-        <Text style={styles.roomTitle}>
-          {formatTenPhongDisplay(item.tenPhong)}
-          {showHouseName ? ` · ${item.tenNhaTro}` : ''}
+        <Text numberOfLines={2} style={styles.roomTitle}>
+          {item.moTa}
         </Text>
         <StatusBadge meta={getSuCoStatusMeta(item.trangThai)} />
       </View>
-      <Text numberOfLines={2} style={styles.descText}>
-        {item.moTa}
-      </Text>
       <Text style={styles.metaText}>
-        Người báo: {item.nguoiBaoHoTen} · {formatDateTimeVi(item.ngayTao)}
+        {formatTenPhongDisplay(item.tenPhong)}
+        {showHouseName ? ` · ${item.tenNhaTro}` : ''} · {item.nguoiBaoHoTen} ·{' '}
+        {formatDateTimeVi(item.ngayTao)}
       </Text>
       {item.chiPhi !== null && item.benChiuChiPhi ? (
         <Text style={styles.costText}>
@@ -459,7 +457,7 @@ export default function SuCoTabScreen() {
   return <TenantSuCoTabScreen />;
 }
 
-const { color, font, space } = theme;
+const { color, space } = theme;
 const styles = StyleSheet.create({
   filterScrollRow: {
     flexDirection: 'row',
@@ -470,11 +468,10 @@ const styles = StyleSheet.create({
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: space.small,
   },
-  roomTitle: { flex: 1, fontSize: 16, fontWeight: '700', color: color.text },
-  descText: { fontSize: font.body, color: color.text, lineHeight: 22 },
+  roomTitle: { flex: 1, fontSize: 16, fontWeight: '700', color: color.text, lineHeight: 22 },
   metaText: { fontSize: 14, color: color.muted },
-  costText: { fontSize: 14, fontWeight: '600', color: color.primary },
+  costText: { fontSize: 14, fontWeight: '600', color: color.text, fontVariant: ['tabular-nums'] },
 });

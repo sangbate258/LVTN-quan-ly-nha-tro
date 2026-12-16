@@ -314,4 +314,61 @@ describe('api session client, OTP recovery & SecureStore safety', () => {
     expect(isApiError(duckTypedApiError)).toBe(true);
     expect(errorMessage(duckTypedApiError)).toBe('Lỗi thử nghiệm');
   });
+
+  test('signOut tự làm mới phiên 1 lần khi access token hết hạn 401 để xóa push token trên server (#8-F5)', async () => {
+    const fetchCalls: { url: string; auth?: string; body?: unknown }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      fetchCalls.push({ url, auth, body });
+
+      if (url.endsWith('/api/auth/logout') && auth === 'Bearer access-expired') {
+        return new Response(
+          JSON.stringify({ error: { code: 'PHIEN_KHONG_HOP_LE', message: 'Hết hạn' } }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/auth/refresh')) {
+        return new Response(JSON.stringify(makeSession('fresh-logout')), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/auth/logout') && auth === 'Bearer access-fresh-logout') {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as typeof fetch;
+
+    const persisted: (Session | null)[] = [];
+    const client = createSessionClient(async (next) => {
+      persisted.push(next);
+    });
+    await client.setSession(makeSession('expired'));
+
+    await client.signOut('ExponentPushToken[dev-abc]');
+
+    expect(persisted).toEqual([makeSession('expired'), null]);
+    expect(fetchCalls).toEqual([
+      {
+        url: 'http://otp.test/api/auth/logout',
+        auth: 'Bearer access-expired',
+        body: { maThietBiNhanThongBao: 'ExponentPushToken[dev-abc]' },
+      },
+      {
+        url: 'http://otp.test/api/auth/refresh',
+        auth: undefined,
+        body: { refreshToken: 'refresh-expired' },
+      },
+      {
+        url: 'http://otp.test/api/auth/logout',
+        auth: 'Bearer access-fresh-logout',
+        body: { maThietBiNhanThongBao: 'ExponentPushToken[dev-abc]' },
+      },
+    ]);
+  });
 });

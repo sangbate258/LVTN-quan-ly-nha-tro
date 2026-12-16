@@ -107,10 +107,18 @@ export interface HopDongChuaCoPhieuDto {
   nguoiDungTen: string | null;
 }
 
+export interface KyTruocConSotDto {
+  kyThang: string;
+  soChuaLap: number;
+  soNhap: number;
+  tongCanXuLy: number;
+}
+
 export interface PhieuListResponse {
   kyThang: string;
   danhSach: PhieuSummaryDto[];
   hopDongChuaCoPhieu: HopDongChuaCoPhieuDto[];
+  kyTruocConSot?: KyTruocConSotDto[];
 }
 
 export interface HopDongPhieuListResponse {

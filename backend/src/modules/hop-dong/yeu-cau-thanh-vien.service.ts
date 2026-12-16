@@ -573,6 +573,13 @@ export async function approveYeuCauThanhVien(
           'Thành viên mục tiêu đã rời hợp đồng hoặc không còn tồn tại.',
         );
       }
+      if (target.maTaiKhoan !== null && target.maTaiKhoan !== reqRow.maNguoiGui) {
+        throw new AppError(
+          409,
+          'THANH_VIEN_DA_CO_TAI_KHOAN',
+          `Thành viên "${target.hoTen}" đã có tài khoản riêng nên yêu cầu sửa trước đó không còn hiệu lực.`,
+        );
+      }
 
       const otherActive = activeMembers.filter((tv) => tv.maThanhVien !== target.maThanhVien);
       let nextMaTaiKhoan = target.maTaiKhoan;

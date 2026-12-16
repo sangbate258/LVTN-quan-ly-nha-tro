@@ -89,7 +89,7 @@ export function formatDateVi(ymd: string): string {
 export function parseVietnamDateTime(raw: string): Date | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const localMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/.exec(trimmed);
+  const localMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)$/.exec(trimmed);
   if (localMatch) {
     const [, ymd, hms] = localMatch;
     if (!ymd || !hms || !isValidIsoDateOnly(ymd)) return null;

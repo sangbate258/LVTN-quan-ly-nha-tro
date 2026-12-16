@@ -6,7 +6,7 @@ import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AccessUnavailableView } from '@/components/access-unavailable-view';
-import { Button, FormError, Screen, theme } from '@/components/auth-ui';
+import { Button, DialogModal, FormError, Screen, theme } from '@/components/auth-ui';
 import {
   PeriodFilterBar,
   createDefaultPeriodState,
@@ -71,7 +71,17 @@ function LandlordThongKeScreen() {
   } = useNhaTro();
 
   const [activeTab, setActiveTab] = useState<StatsTab>('tong-quan');
-  const [filterHouseId, setFilterHouseId] = useState<number | null>(null);
+  const [scopeState, setScopeState] = useState<{
+    syncedTopbarId: number | null;
+    override: 'ALL' | number | null;
+  }>(() => ({
+    syncedTopbarId: selectedHouseId,
+    override: null,
+  }));
+  if (selectedHouseId !== scopeState.syncedTopbarId) {
+    setScopeState({ syncedTopbarId: selectedHouseId, override: null });
+  }
+  const [debtPickerOpen, setDebtPickerOpen] = useState(false);
   const [period, setPeriod] = useState<PeriodState>(() => createDefaultPeriodState());
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('ALL');
 
@@ -90,10 +100,19 @@ function LandlordThongKeScreen() {
   const ledgerReqIdRef = useRef(0);
 
   const bounds = resolvePeriodBounds(period);
+  const hasValidTopbarHouse =
+    selectedHouseId !== null && houses.some((h) => h.maNhaTro === selectedHouseId);
   const effectiveHouseId =
-    filterHouseId !== null && houses.some((h) => h.maNhaTro === filterHouseId)
-      ? filterHouseId
-      : null;
+    scopeState.override === 'ALL'
+      ? null
+      : typeof scopeState.override === 'number' &&
+          houses.some((h) => h.maNhaTro === scopeState.override)
+        ? scopeState.override
+        : hasValidTopbarHouse
+          ? selectedHouseId
+          : houses.length === 1
+            ? houses[0]!.maNhaTro
+            : null;
   const overviewScopeKey = `${effectiveHouseId ?? 'ALL'}:${bounds.tuNgay ?? ''}:${bounds.denNgay ?? ''}`;
   const ledgerScopeKey = `${overviewScopeKey}:${ledgerFilter}`;
 
@@ -241,6 +260,22 @@ function LandlordThongKeScreen() {
     router.push(target);
   }
 
+  function handleOpenDebt() {
+    if (effectiveHouseId === null && houses.length >= 2) {
+      setDebtPickerOpen(true);
+      return;
+    }
+    void navigateInScope({ pathname: '/thu-phi', params: { tab: 'cong-no' } });
+  }
+
+  async function handlePickHouseForDebt(maNhaTro: number) {
+    setDebtPickerOpen(false);
+    if (maNhaTro !== selectedHouseId && selectHouse) {
+      await selectHouse(maNhaTro);
+    }
+    router.push({ pathname: '/thu-phi', params: { tab: 'cong-no' } });
+  }
+
   const periodLabel = formatPeriodLabel(period);
   const todayIso = todayIsoLocal();
   const ledgerGroups = visibleLedger
@@ -283,17 +318,32 @@ function LandlordThongKeScreen() {
             </View>
           ) : null}
 
-          <View style={styles.segmentRow}>
-            <Chip
-              label="Tổng quan"
-              selected={activeTab === 'tong-quan'}
-              onPress={() => setActiveTab('tong-quan')}
-            />
-            <Chip
-              label="Dòng tiền"
-              selected={activeTab === 'dong-tien'}
-              onPress={() => setActiveTab('dong-tien')}
-            />
+          <View style={styles.segmentTrack} accessibilityRole="tablist">
+            {(
+              [
+                { key: 'tong-quan', label: 'Tổng quan' },
+                { key: 'dong-tien', label: 'Dòng tiền' },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.key;
+              return (
+                <Pressable
+                  key={tab.key}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  onPress={() => setActiveTab(tab.key)}
+                  style={({ pressed }) => [
+                    styles.segmentBtn,
+                    selected && styles.segmentBtnActive,
+                    pressed && !selected && styles.segmentBtnPressed,
+                  ]}
+                >
+                  <Text style={[styles.segmentText, selected && styles.segmentTextActive]}>
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           <Card>
@@ -303,14 +353,16 @@ function LandlordThongKeScreen() {
                 <Chip
                   label="Tất cả nhà trọ"
                   selected={effectiveHouseId === null}
-                  onPress={() => setFilterHouseId(null)}
+                  onPress={() => setScopeState({ syncedTopbarId: selectedHouseId, override: 'ALL' })}
                 />
                 {houses.map((house) => (
                   <Chip
                     key={house.maNhaTro}
                     label={house.tenNhaTro}
                     selected={effectiveHouseId === house.maNhaTro}
-                    onPress={() => setFilterHouseId(house.maNhaTro)}
+                    onPress={() =>
+                      setScopeState({ syncedTopbarId: selectedHouseId, override: house.maNhaTro })
+                    }
                   />
                 ))}
               </View>
@@ -358,9 +410,7 @@ function LandlordThongKeScreen() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Xem công nợ phải thu"
-                      onPress={() =>
-                        void navigateInScope({ pathname: '/thu-phi', params: { tab: 'cong-no' } })
-                      }
+                      onPress={handleOpenDebt}
                       style={({ pressed }) => [styles.kpiTile, pressed && styles.tilePressed]}
                     >
                       <View style={styles.kpiTopRow}>
@@ -386,7 +436,10 @@ function LandlordThongKeScreen() {
                   </View>
 
                   <RevenueTrendChart items={visibleData.xuHuong6Thang} />
-                  <RevenueMixCard mix={visibleData.coCauThu} />
+                  <RevenueMixCard
+                    mix={visibleData.coCauThu}
+                    hoanTienThanhLy={visibleData.trongKy.hoanTienThanhLy}
+                  />
 
                   <Card>
                     <SectionHeader
@@ -410,8 +463,8 @@ function LandlordThongKeScreen() {
                       value={`${formatVnd(visibleData.trongKy.thucThuTienMat)} / ${formatVnd(visibleData.trongKy.thucThuChuyenKhoan)}`}
                     />
                     <KeyValueRow
-                      label="Tiền cọc đã dùng (thanh lý)"
-                      value={formatVnd(visibleData.trongKy.tienCocDaDung)}
+                      label="Tiền cọc giữ lại (thanh lý)"
+                      value={formatVnd(visibleData.coCauThu.tienCocDaDung)}
                     />
                     <KeyValueRow label="Thu khác" value={formatVnd(visibleData.trongKy.thuKhac)} />
                     <KeyValueRow label="Chi khác" value={formatVnd(visibleData.trongKy.chiKhac)} />
@@ -419,6 +472,12 @@ function LandlordThongKeScreen() {
                       label="Chi phí sự cố (Chủ trọ chịu)"
                       value={formatVnd(visibleData.trongKy.chiPhiSuCo)}
                     />
+                    {visibleData.trongKy.hoanTienThanhLy > 0 ? (
+                      <KeyValueRow
+                        label="Hoàn tiền thanh lý (vượt cọc)"
+                        value={formatVnd(visibleData.trongKy.hoanTienThanhLy)}
+                      />
+                    ) : null}
                   </Card>
 
                   <Card>
@@ -428,9 +487,7 @@ function LandlordThongKeScreen() {
                     />
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() =>
-                        void navigateInScope({ pathname: '/thu-phi', params: { tab: 'cong-no' } })
-                      }
+                      onPress={handleOpenDebt}
                       style={({ pressed }) => [styles.drillRow, pressed && styles.tilePressed]}
                     >
                       <View style={styles.drillText}>
@@ -633,6 +690,38 @@ function LandlordThongKeScreen() {
               ) : null}
             </>
           )}
+          <DialogModal
+            visible={debtPickerOpen}
+            onRequestClose={() => setDebtPickerOpen(false)}
+          >
+            <Text accessibilityRole="header" style={styles.modalTitle}>
+              Chọn nhà trọ để xem công nợ
+            </Text>
+            <Text style={styles.modalDesc}>
+              Đang xem số liệu gộp tất cả nhà trọ. Chọn một nhà trọ để mở đúng danh sách công nợ:
+            </Text>
+            <View style={styles.modalList}>
+              {houses.map((house) => (
+                <Pressable
+                  key={house.maNhaTro}
+                  accessibilityRole="button"
+                  onPress={() => void handlePickHouseForDebt(house.maNhaTro)}
+                  style={({ pressed }) => [styles.modalItem, pressed && styles.tilePressed]}
+                >
+                  <View style={styles.drillText}>
+                    <Text style={styles.modalItemTitle}>{house.tenNhaTro}</Text>
+                    <Text style={styles.modalItemSub}>{house.diaChi}</Text>
+                  </View>
+                  <SymbolView
+                    name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                    size={16}
+                    tintColor={color.subtle}
+                  />
+                </Pressable>
+              ))}
+            </View>
+            <Button title="Đóng" secondary onPress={() => setDebtPickerOpen(false)} />
+          </DialogModal>
         </>
       ) : null}
     </Screen>
@@ -641,9 +730,71 @@ function LandlordThongKeScreen() {
 
 const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  segmentRow: {
+  segmentTrack: {
     flexDirection: 'row',
+    backgroundColor: color.segmentBg,
+    borderRadius: radius.md,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  segmentBtnActive: {
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.cardBorder,
+  },
+  segmentBtnPressed: {
+    backgroundColor: color.divider,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: color.muted,
+  },
+  segmentTextActive: {
+    color: color.primary,
+    fontWeight: '700',
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: color.text,
+  },
+  modalDesc: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: color.subtle,
+  },
+  modalList: {
     gap: space.small,
+  },
+  modalItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.small,
+    minHeight: 52,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: color.border,
+    backgroundColor: color.surfaceMuted,
+  },
+  modalItemTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: color.text,
+  },
+  modalItemSub: {
+    fontSize: 13,
+    color: color.subtle,
   },
   kpiGrid: {
     flexDirection: 'row',

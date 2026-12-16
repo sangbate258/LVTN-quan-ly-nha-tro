@@ -192,7 +192,9 @@ export function ImageViewerModal({
 }) {
   const host = useContext(ModalOverlayContext);
   const viewerId = useId();
-  const [index, setIndex] = useState(initialIndex ?? 0);
+  const syncKey = `${initialIndex ?? 'none'}:${uris.join('|')}`;
+  const [viewerState, setViewerState] = useState({ syncKey, index: initialIndex ?? 0 });
+  const index = viewerState.syncKey === syncKey ? viewerState.index : (initialIndex ?? 0);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -204,11 +206,17 @@ export function ImageViewerModal({
   const currentUri = active ? resolveUploadUrl(uris[safeIndex]!) : '';
 
   const handlePrev = useCallback(() => {
-    setIndex((prev) => Math.max(0, prev - 1));
-  }, []);
+    setViewerState((prev) => {
+      const current = prev.syncKey === syncKey ? prev.index : (initialIndex ?? 0);
+      return { syncKey, index: Math.max(0, current - 1) };
+    });
+  }, [initialIndex, syncKey]);
   const handleNext = useCallback(() => {
-    setIndex((prev) => Math.min(urisCount - 1, prev + 1));
-  }, [urisCount]);
+    setViewerState((prev) => {
+      const current = prev.syncKey === syncKey ? prev.index : (initialIndex ?? 0);
+      return { syncKey, index: Math.min(urisCount - 1, current + 1) };
+    });
+  }, [initialIndex, syncKey, urisCount]);
   const handleClose = useCallback(() => {
     onCloseRef.current();
   }, []);
@@ -617,7 +625,6 @@ const styles = StyleSheet.create({
   },
   wrap: { gap: space.small },
   label: { fontSize: font.body, fontWeight: '600', color: color.text },
-  hint: { fontSize: 12, color: color.muted },
   empty: { fontSize: 14, color: color.muted },
   thumbRow: { gap: space.small, paddingVertical: 4 },
   thumbCard: {

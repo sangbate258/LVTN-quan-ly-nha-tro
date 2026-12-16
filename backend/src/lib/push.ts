@@ -1,4 +1,5 @@
 import type { LoaiThongBao } from '@lvtn/shared';
+import { prisma } from './prisma.js';
 
 export interface PushPayload {
   maThongBao: number;
@@ -20,6 +21,7 @@ const EXPO_CHUNK_SIZE = 100;
 interface ExpoPushTicket {
   status?: string;
   message?: string;
+  details?: { error?: string };
 }
 
 const defaultPushSender: PushSender = {
@@ -38,6 +40,7 @@ const defaultPushSender: PushSender = {
       return;
     }
 
+    const invalidTokens = new Set<string>();
     for (let i = 0; i < validTokens.length; i += EXPO_CHUNK_SIZE) {
       const chunk = validTokens.slice(i, i + EXPO_CHUNK_SIZE);
       const messages = chunk.map((to) => ({
@@ -53,27 +56,52 @@ const defaultPushSender: PushSender = {
         },
       }));
 
-      const res = await fetch(EXPO_PUSH_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(messages),
-        signal: AbortSignal.timeout(5000),
-      });
+      try {
+        const res = await fetch(EXPO_PUSH_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(messages),
+          signal: AbortSignal.timeout(5000),
+        });
 
-      if (!res.ok) {
-        throw new Error(`Expo Push API lỗi HTTP ${res.status}`);
-      }
+        if (!res.ok) {
+          console.warn(`[PUSH_WARN] Thông báo #${payload.maThongBao}: Expo Push API lỗi HTTP ${res.status}`);
+          continue;
+        }
 
-      const body = (await res.json().catch(() => null)) as {
-        data?: ExpoPushTicket[];
-      } | null;
-      const failedTicket = body?.data?.find((item) => item.status === 'error');
-      if (failedTicket) {
-        throw new Error(failedTicket.message ?? 'Expo Push trả về ticket lỗi');
+        const body = (await res.json().catch(() => null)) as {
+          data?: ExpoPushTicket[];
+        } | null;
+        for (const [idx, ticket] of (body?.data ?? []).entries()) {
+          if (ticket.status !== 'error') continue;
+          const token = chunk[idx];
+          if (ticket.details?.error === 'DeviceNotRegistered' && token) {
+            invalidTokens.add(token);
+          } else {
+            console.warn(
+              `[PUSH_WARN] Thông báo #${payload.maThongBao}:`,
+              ticket.message ?? 'Expo Push trả về ticket lỗi',
+            );
+          }
+        }
+      } catch (err: unknown) {
+        console.warn(
+          `[PUSH_WARN] Thông báo #${payload.maThongBao} chunk ${i}:`,
+          err instanceof Error ? err.message : 'Unknown error',
+        );
       }
+    }
+
+    if (invalidTokens.size > 0) {
+      await prisma.taiKhoan
+        .updateMany({
+          where: { maThietBiNhanThongBao: { in: Array.from(invalidTokens) } },
+          data: { maThietBiNhanThongBao: null },
+        })
+        .catch(() => undefined);
     }
   },
 };

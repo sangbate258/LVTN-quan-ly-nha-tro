@@ -12,12 +12,18 @@ interface MixRow {
   barColor: string;
 }
 
-export function RevenueMixCard({ mix }: { mix: ThongKeRevenueMixDto }) {
+export function RevenueMixCard({
+  mix,
+  hoanTienThanhLy = 0,
+}: {
+  mix: ThongKeRevenueMixDto;
+  hoanTienThanhLy?: number;
+}) {
   const { color } = theme;
   const rows: MixRow[] = [
     { key: 'tienPhong', label: 'Tiền phòng', amount: mix.tienPhong, barColor: color.primary },
     { key: 'dien', label: 'Điện', amount: mix.dien, barColor: color.warning },
-    { key: 'nuoc', label: 'Nước', amount: mix.nuoc, barColor: color.infoText },
+    { key: 'nuoc', label: 'Nước', amount: mix.nuoc, barColor: color.chartWater },
     {
       key: 'dichVuKhac',
       label: 'Dịch vụ khác',
@@ -90,8 +96,8 @@ export function RevenueMixCard({ mix }: { mix: ThongKeRevenueMixDto }) {
         </View>
       )}
 
-      {mix.tienCocDaDung < 0 ? (
-        <InfoBanner message="Tiền cọc đã dùng âm do kỳ này có phiếu thanh lý hoàn thêm tiền phòng/chi trả cho khách." />
+      {mix.tienCocDaDung < 0 || hoanTienThanhLy > 0 ? (
+        <InfoBanner message="Kỳ này có phiếu thanh lý hoàn thêm tiền phòng/chi trả cho khách; phần hoàn vượt cọc được tính vào Tổng chi." />
       ) : null}
     </Card>
   );

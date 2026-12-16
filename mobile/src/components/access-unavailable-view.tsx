@@ -5,10 +5,11 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Body, Button, theme } from '@/components/auth-ui';
 import { Card } from '@/components/property-ui';
-import { ApiError } from '@/lib/api';
+import { isApiError } from '@/lib/api';
+import { safeBack } from '@/lib/navigation';
 
 export function isAccessUnavailableError(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+  return isApiError(error) && (error.status === 403 || error.status === 404);
 }
 
 export function AccessUnavailableView({
@@ -40,7 +41,7 @@ export function AccessUnavailableView({
           <Button
             title="Quay lại"
             secondary
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/trang-chu'))}
+            onPress={() => safeBack(router, '/trang-chu')}
           />
         </View>
       </View>

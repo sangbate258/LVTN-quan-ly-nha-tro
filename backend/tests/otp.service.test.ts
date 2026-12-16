@@ -186,4 +186,39 @@ describe('Dịch vụ SMS và xử lý OTP (MAOTP)', () => {
     assert.ok(rejected[0]!.reason instanceof AppError);
     assert.equal((rejected[0]!.reason as AppError).code, 'GUI_OTP_QUA_NHANH');
   });
+
+  it('lỗi gửi SMS khi gửi lại không làm mất hiệu lực mã OTP cũ còn hạn (#6-F18)', async () => {
+    let firstCode = '';
+    setSmsSenderForTest({
+      async sendOtp(_phone, maOtp) {
+        firstCode = maOtp;
+      },
+    });
+    await issueOtp('0911111112', MucDichOtp.DANG_KY);
+
+    // Lùi thời gian tạo để qua cooldown 60s
+    await prisma.maOtp.updateMany({
+      where: { soDienThoai: '0911111112' },
+      data: { ngayTao: new Date(Date.now() - 90_000) },
+    });
+
+    setSmsSenderForTest({
+      async sendOtp() {
+        throw new AppError(503, 'SMS_TAM_LOI', 'Lỗi cổng SMS thử nghiệm.');
+      },
+    });
+
+    await assert.rejects(
+      () => issueOtp('0911111112', MucDichOtp.DANG_KY),
+      (err: unknown) => err instanceof AppError && err.code === 'SMS_TAM_LOI',
+    );
+
+    const verifiedOld = await verifyAndConsumeOtpInTx(
+      '0911111112',
+      MucDichOtp.DANG_KY,
+      firstCode,
+      async () => 'OLD_STILL_VALID',
+    );
+    assert.equal(verifiedOld, 'OLD_STILL_VALID');
+  });
 });

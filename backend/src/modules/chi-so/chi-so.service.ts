@@ -117,14 +117,18 @@ function splitRoomMeterSegments(allRows: ChiSoDienNuoc[]): ChiSoDienNuoc[][] {
   let current: ChiSoDienNuoc[] = [];
 
   for (const row of chronological) {
-    if (row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU && current.length > 0) {
+    if (current.length > 0) {
       const hasDifferentContract = current.some(
         (r) =>
           r.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU ||
           r.loaiGhiNhan === LoaiGhiNhanChiSo.TRA_PHONG ||
           (r.maHopDong !== null && row.maHopDong !== null && r.maHopDong !== row.maHopDong),
       );
-      if (hasDifferentContract) {
+      if (
+        (row.loaiGhiNhan === LoaiGhiNhanChiSo.BAN_DAU && hasDifferentContract) ||
+        (row.maHopDong !== null &&
+          current.some((r) => r.maHopDong !== null && r.maHopDong !== row.maHopDong))
+      ) {
         segments.push(current);
         current = [];
       }
@@ -181,6 +185,13 @@ export function selectContractMeterSegment(
 
   return selected.filter((row) => {
     if (options.excludeMaChiSo !== undefined && row.maChiSo === options.excludeMaChiSo) {
+      return false;
+    }
+    if (
+      options.targetHopDongId !== undefined &&
+      row.maHopDong !== null &&
+      row.maHopDong !== options.targetHopDongId
+    ) {
       return false;
     }
     if (
@@ -610,7 +621,7 @@ export async function listChiSoByNhaTro(
       chiSoDienNuoc: {
         where: { loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY, kyThang },
         include: { nguoiGui: { select: { hoTen: true } } },
-        take: 1,
+        orderBy: [{ maChiSo: 'desc' }],
       },
     },
   });
@@ -626,9 +637,7 @@ export async function listChiSoByNhaTro(
   });
 
   const roomIds = sortedRooms.map((r) => r.maPhong);
-  const recordIds = sortedRooms
-    .map((r) => r.chiSoDienNuoc[0]?.maChiSo)
-    .filter((id): id is number => id !== undefined);
+  const recordIds = sortedRooms.flatMap((r) => r.chiSoDienNuoc.map((c) => c.maChiSo));
 
   const [allMeterRows, lockedRecordRows] = await Promise.all([
     roomIds.length > 0
@@ -669,7 +678,20 @@ export async function listChiSoByNhaTro(
   const danhSach = [];
   for (const room of sortedRooms) {
     const hd = room.hopDong[0] ?? null;
-    const record = room.chiSoDienNuoc[0] ?? null;
+    const roomAllRows = rowsByRoom.get(room.maPhong) ?? [];
+    let record: (typeof room.chiSoDienNuoc)[number] | null = room.chiSoDienNuoc[0] ?? null;
+    if (hd) {
+      const scopedIds = new Set(
+        selectContractMeterSegment(roomAllRows, {
+          targetHopDongId: hd.maHopDong,
+          minContractMonth: getContractMinMeterMonth(hd),
+        }).map((r) => r.maChiSo),
+      );
+      record =
+        room.chiSoDienNuoc.find((r) => r.maHopDong === hd.maHopDong) ??
+        room.chiSoDienNuoc.find((r) => r.maHopDong === null && scopedIds.has(r.maChiSo)) ??
+        null;
+    }
 
     const { canDien, canNuoc } = hd
       ? resolveServiceMeterCapabilities(hd.dichVuHopDong)
@@ -685,9 +707,13 @@ export async function listChiSoByNhaTro(
       }
     }
 
-    const prevNext = computePrevNextFromRows(rowsByRoom.get(room.maPhong) ?? [], kyThang, {
+    const prevNext = computePrevNextFromRows(roomAllRows, kyThang, {
       ...(record ? { targetMaChiSo: record.maChiSo, excludeMaChiSo: record.maChiSo } : {}),
-      ...(hd ? { targetHopDongId: hd.maHopDong, minContractMonth: getContractMinMeterMonth(hd) } : {}),
+      ...(hd
+        ? { targetHopDongId: hd.maHopDong, minContractMonth: getContractMinMeterMonth(hd) }
+        : record?.maHopDong
+          ? { targetHopDongId: record.maHopDong }
+          : {}),
     });
     const coTheSua = record ? !lockedRecordSet.has(record.maChiSo) : true;
 
@@ -752,28 +778,6 @@ export async function createChiSo(
       throw new AppError(403, 'KHONG_CO_QUYEN', 'Bạn không có quyền chốt chỉ số phòng này.');
     }
 
-    const existing = await tx.chiSoDienNuoc.findFirst({
-      where: { maPhong, kyThang: input.kyThang },
-      select: {
-        maChiSo: true,
-        loaiGhiNhan: true,
-        trangThai: true,
-        hinhAnhDien: true,
-        hinhAnhNuoc: true,
-      },
-    });
-    if (
-      existing &&
-      (existing.trangThai === TrangThaiDuyet.DA_DUYET ||
-        existing.loaiGhiNhan !== LoaiGhiNhanChiSo.DINH_KY)
-    ) {
-      throw new AppError(
-        409,
-        'CHI_SO_KY_DA_CHOT',
-        `${formatTenPhongDisplay(room.tenPhong, true)} đã chốt chỉ số cho ${formatKyThangVi(input.kyThang)}. Vui lòng dùng chức năng sửa chỉ số.`,
-      );
-    }
-
     const { activeContract, hasLiquidationInvoice, canDien, canNuoc } =
       await resolveRoomMeterCapabilities(tx, maPhong);
     if (!activeContract) {
@@ -795,6 +799,32 @@ export async function createChiSo(
         400,
         'KHONG_CO_DICH_VU_CONG_TO',
         'Hợp đồng hiện tại của phòng không sử dụng dịch vụ điện hoặc nước tính theo công tơ.',
+      );
+    }
+
+    const existing = await tx.chiSoDienNuoc.findFirst({
+      where: {
+        maPhong,
+        maHopDong: activeContract.maHopDong,
+        kyThang: input.kyThang,
+      },
+      select: {
+        maChiSo: true,
+        loaiGhiNhan: true,
+        trangThai: true,
+        hinhAnhDien: true,
+        hinhAnhNuoc: true,
+      },
+    });
+    if (
+      existing &&
+      (existing.trangThai === TrangThaiDuyet.DA_DUYET ||
+        existing.loaiGhiNhan !== LoaiGhiNhanChiSo.DINH_KY)
+    ) {
+      throw new AppError(
+        409,
+        'CHI_SO_KY_DA_CHOT',
+        `${formatTenPhongDisplay(room.tenPhong, true)} đã chốt chỉ số cho ${formatKyThangVi(input.kyThang)}. Vui lòng dùng chức năng sửa chỉ số.`,
       );
     }
 
@@ -874,7 +904,7 @@ export async function createChiSo(
     const created = await tx.chiSoDienNuoc.create({
       data: {
         maPhong,
-        maHopDong: null,
+        maHopDong: activeContract.maHopDong,
         loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
         kyThang: input.kyThang,
         ngayGhi: isoDateOnlyToDate(ngayGhiStr),
@@ -914,13 +944,16 @@ export async function getChiSoDetail(maChiSo: number, maTaiKhoan: number) {
   const locked = await isChiSoLockedByIssuedInvoice(prisma, maChiSo);
   const kyThangRef = row.kyThang ?? dateToIsoDateOnly(row.ngayGhi).slice(0, 7);
   const activeCap = await resolveRoomMeterCapabilities(prisma, row.maPhong);
+  const targetHopDongId = row.maHopDong ?? activeCap.activeContract?.maHopDong;
   const prevNext = await resolvePreviousAndNextReadingsInTx(prisma, row.maPhong, kyThangRef, {
     targetMaChiSo: row.maChiSo,
     excludeMaChiSo: row.maChiSo,
-    ...(activeCap.activeContract
+    ...(targetHopDongId !== undefined
       ? {
-          targetHopDongId: activeCap.activeContract.maHopDong,
-          minContractMonth: getContractMinMeterMonth(activeCap.activeContract),
+          targetHopDongId,
+          ...(activeCap.activeContract?.maHopDong === targetHopDongId
+            ? { minContractMonth: getContractMinMeterMonth(activeCap.activeContract) }
+            : {}),
         }
       : {}),
   });
@@ -1038,6 +1071,7 @@ export async function updateChiSo(
       await resolvePreviousAndNextReadingsInTx(tx, current.maPhong, current.kyThang, {
         targetMaChiSo: current.maChiSo,
         excludeMaChiSo: current.maChiSo,
+        ...(current.maHopDong !== null ? { targetHopDongId: current.maHopDong } : {}),
       });
 
     const nextDien = input.chiSoDien !== undefined ? input.chiSoDien : current.chiSoDien;
@@ -1188,7 +1222,12 @@ export async function upsertChiSoBatch(
       existingIds.length > 0
         ? await tx.chiSoDienNuoc.findMany({ where: { maChiSo: { in: existingIds } } })
         : [];
-    const existingByPhong = new Map(existingRows.map((r) => [r.maPhong, r]));
+    const existingListByPhong = new Map<number, ChiSoDienNuoc[]>();
+    for (const r of existingRows) {
+      const bucket = existingListByPhong.get(r.maPhong) ?? [];
+      bucket.push(r);
+      existingListByPhong.set(r.maPhong, bucket);
+    }
 
     let soTaoMoi = 0;
     let soCapNhat = 0;
@@ -1197,9 +1236,14 @@ export async function upsertChiSoBatch(
       const item = itemByPhong.get(maPhong)!;
       const room = roomById.get(maPhong)!;
       const roomLabel = formatTenPhongDisplay(room.tenPhong, true);
-      const existing = existingByPhong.get(maPhong) ?? null;
       const { activeContract, hasLiquidationInvoice, canDien, canNuoc } =
         await resolveRoomMeterCapabilities(tx, maPhong);
+      const candidates = existingListByPhong.get(maPhong) ?? [];
+      const existing = activeContract
+        ? (candidates.find((r) => r.maHopDong === activeContract.maHopDong) ??
+            candidates.find((r) => r.maHopDong === null) ??
+            null)
+        : (candidates[0] ?? null);
       if (hasLiquidationInvoice) {
         throw new AppError(
           409,
@@ -1237,13 +1281,16 @@ export async function upsertChiSoBatch(
           );
         }
 
+        const targetHopDongId = activeContract?.maHopDong ?? existing.maHopDong ?? undefined;
         const prevNext = await resolvePreviousAndNextReadingsInTx(tx, maPhong, input.kyThang, {
           targetMaChiSo: existing.maChiSo,
           excludeMaChiSo: existing.maChiSo,
-          ...(activeContract
+          ...(targetHopDongId !== undefined
             ? {
-                targetHopDongId: activeContract.maHopDong,
-                minContractMonth: getContractMinMeterMonth(activeContract),
+                targetHopDongId,
+                ...(activeContract && activeContract.maHopDong === targetHopDongId
+                  ? { minContractMonth: getContractMinMeterMonth(activeContract) }
+                  : {}),
               }
             : {}),
         });
@@ -1282,6 +1329,9 @@ export async function upsertChiSoBatch(
           await tx.chiSoDienNuoc.update({
             where: { maChiSo: existing.maChiSo },
             data: {
+              ...(existing.maHopDong === null && activeContract
+                ? { maHopDong: activeContract.maHopDong }
+                : {}),
               chiSoDien: nextDien,
               chiSoNuoc: nextNuoc,
               ...(existing.trangThai !== TrangThaiDuyet.DA_DUYET
@@ -1366,7 +1416,7 @@ export async function upsertChiSoBatch(
       await tx.chiSoDienNuoc.create({
         data: {
           maPhong,
-          maHopDong: null,
+          maHopDong: activeContract.maHopDong,
           loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
           kyThang: input.kyThang,
           ngayGhi: isoDateOnlyToDate(ngayGhiStr),
@@ -1518,7 +1568,7 @@ export async function submitTenantChiSo(
     }
 
     const existing = await tx.chiSoDienNuoc.findFirst({
-      where: { maPhong: room.maPhong, kyThang },
+      where: { maPhong: room.maPhong, maHopDong, kyThang },
       select: {
         maChiSo: true,
         loaiGhiNhan: true,
@@ -1589,7 +1639,7 @@ export async function submitTenantChiSo(
       : await tx.chiSoDienNuoc.create({
           data: {
             maPhong: room.maPhong,
-            maHopDong: null,
+            maHopDong,
             loaiGhiNhan: LoaiGhiNhanChiSo.DINH_KY,
             kyThang,
             ngayGhi: isoDateOnlyToDate(ngayGhiStr),
@@ -1682,6 +1732,16 @@ export async function approveChiSo(
         'Hợp đồng hiện tại đã có phiếu thanh lý, không thể duyệt chỉ số định kỳ.',
       );
     }
+    if (
+      current.maHopDong !== null &&
+      (!activeContract || current.maHopDong !== activeContract.maHopDong)
+    ) {
+      throw new AppError(
+        409,
+        'HOP_DONG_DA_THAY_DOI',
+        'Hợp đồng của phòng đã thay đổi, không thể duyệt chỉ số thuộc hợp đồng cũ.',
+      );
+    }
     const needDien = canDien || current.chiSoDien !== null;
     const needNuoc = canNuoc || current.chiSoNuoc !== null;
 
@@ -1699,14 +1759,17 @@ export async function approveChiSo(
     const nextImgDien = input.hinhAnhDien !== undefined ? input.hinhAnhDien : currImgDien;
     const nextImgNuoc = input.hinhAnhNuoc !== undefined ? input.hinhAnhNuoc : currImgNuoc;
 
+    const targetHopDongId = current.maHopDong ?? activeContract?.maHopDong;
     const { chiSoDienTruoc, chiSoNuocTruoc, chiSoDienSau, chiSoNuocSau } =
       await resolvePreviousAndNextReadingsInTx(tx, current.maPhong, current.kyThang, {
         targetMaChiSo: current.maChiSo,
         excludeMaChiSo: current.maChiSo,
-        ...(activeContract
+        ...(targetHopDongId !== undefined
           ? {
-              targetHopDongId: activeContract.maHopDong,
-              minContractMonth: getContractMinMeterMonth(activeContract),
+              targetHopDongId,
+              ...(activeContract?.maHopDong === targetHopDongId
+                ? { minContractMonth: getContractMinMeterMonth(activeContract) }
+                : {}),
             }
           : {}),
       });
